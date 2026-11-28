@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using System.Threading;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -61,7 +62,12 @@ internal static class QrAndBarcodeScanner
     /// Scans a WPF <see cref="BitmapSource"/> for QR codes and 1D barcodes.
     /// </summary>
     public static IReadOnlyList<ScanResult> Scan(BitmapSource bitmap)
+        => Scan(bitmap, CancellationToken.None);
+
+    /// <summary>Scans a bitmap and stops promptly when the owner window closes.</summary>
+    public static IReadOnlyList<ScanResult> Scan(BitmapSource bitmap, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (bitmap == null || bitmap.PixelWidth < 21 || bitmap.PixelHeight < 8)
         {
             return Array.Empty<ScanResult>();
@@ -79,7 +85,7 @@ internal static class QrAndBarcodeScanner
         try
         {
             src.CopyPixels(rented, stride, 0);
-            return ScanBgra(rented.AsSpan(0, byteLen), w, h, stride);
+            return ScanBgra(rented.AsSpan(0, byteLen), w, h, stride, cancellationToken);
         }
         finally
         {
@@ -91,7 +97,17 @@ internal static class QrAndBarcodeScanner
     /// Scans a raw BGRA32 pixel buffer for QR codes and 1D Code-128B barcodes.
     /// </summary>
     public static IReadOnlyList<ScanResult> ScanBgra(ReadOnlySpan<byte> bgra, int width, int height, int stride)
+        => ScanBgra(bgra, width, height, stride, CancellationToken.None);
+
+    /// <summary>Scans BGRA pixels with cancellation checks between expensive regions.</summary>
+    public static IReadOnlyList<ScanResult> ScanBgra(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        int stride,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (bgra.IsEmpty || width < 21 || height < 8 || stride < width * 4 || bgra.Length < stride * height)
         {
             return Array.Empty<ScanResult>();
@@ -102,7 +118,7 @@ internal static class QrAndBarcodeScanner
         try
         {
             var bin = binary.AsSpan(0, pixelCount);
-            BinarizeBgra(bgra, width, height, stride, bin);
+            BinarizeBgra(bgra, width, height, stride, bin, cancellationToken);
             var results = new List<ScanResult>(2);
 
             // Multi-code collection: first try the whole image; if that fails
@@ -111,12 +127,12 @@ internal static class QrAndBarcodeScanner
             // still decoded individually. Bounded and deduplicated.
             if (width >= 21 && height >= 21)
             {
-                TryCollectQrCodes(bin, width, height, results, maxCodes: MaxCodesPerScan);
+                TryCollectQrCodes(bin, width, height, results, maxCodes: MaxCodesPerScan, cancellationToken);
             }
 
             // 1D barcodes: scan several horizontal bands so stacked or stacked-
             // layout barcodes are all found, not just the one crossing the midline.
-            if (TryDecodeCode128FromBinary(bin, width, height, out string barcodeText)
+            if (TryDecodeCode128FromBinary(bin, width, height, out string barcodeText, cancellationToken)
                 && !string.IsNullOrEmpty(barcodeText)
                 && !results.Any(r => r.Format == "CODE-128" && r.Text == barcodeText))
             {
@@ -150,14 +166,16 @@ internal static class QrAndBarcodeScanner
         int height,
         List<ScanResult> results,
         int maxCodes,
+        CancellationToken cancellationToken,
         int depth = 0)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (results.Count >= maxCodes || width < 21 || height < 21 || depth > 3)
         {
             return;
         }
 
-        if (TryDecodeQrFromBinary(bin, width, height, out string text, out RectInt box)
+        if (TryDecodeQrFromBinary(bin, width, height, out string text, out RectInt box, cancellationToken)
             && !string.IsNullOrEmpty(text)
             && !results.Any(r => r.Format == "QR" && r.Text == text))
         {
@@ -197,6 +215,7 @@ internal static class QrAndBarcodeScanner
             };
         foreach (var (qx, qy, qw, qh) in quads)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (results.Count >= maxCodes)
             {
                 return;
@@ -218,7 +237,7 @@ internal static class QrAndBarcodeScanner
                     bin.Slice(((qy + y) * width) + qx, qw).CopyTo(scratch.AsSpan(y * qw, qw));
                 }
 
-                TryCollectQrCodes(scratch.AsSpan(0, subPixels), qw, qh, results, maxCodes, depth + 1);
+                TryCollectQrCodes(scratch.AsSpan(0, subPixels), qw, qh, results, maxCodes, cancellationToken, depth + 1);
             }
             finally
             {
@@ -426,13 +445,20 @@ internal static class QrAndBarcodeScanner
         return bgra;
     }
 
-    private static void BinarizeBgra(ReadOnlySpan<byte> bgra, int width, int height, int stride, Span<byte> binary)
+    private static void BinarizeBgra(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        int stride,
+        Span<byte> binary,
+        CancellationToken cancellationToken)
     {
         // Single luminance pass: stash luma into `binary` while summing; the
         // threshold pass then reads bytes instead of recomputing 3-channel luma.
         long sum = 0;
         for (int y = 0; y < height; y++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var row = bgra.Slice(y * stride, width * 4);
             var bRow = binary.Slice(y * width, width);
             for (int x = 0; x < width; x++)
@@ -454,6 +480,11 @@ internal static class QrAndBarcodeScanner
             int vecEnd = binary.Length - (binary.Length % Vector<byte>.Count);
             for (int i = 0; i < vecEnd; i += Vector<byte>.Count)
             {
+                if ((i & 0xFFFFF) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 var v = new Vector<byte>(binary.Slice(i, Vector<byte>.Count));
                 (Vector.LessThan(v, threshVec) & one).CopyTo(binary.Slice(i, Vector<byte>.Count));
             }
@@ -467,12 +498,23 @@ internal static class QrAndBarcodeScanner
         {
             for (int i = 0; i < binary.Length; i++)
             {
+                if ((i & 0xFFFFF) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 binary[i] = binary[i] < threshold ? (byte)1 : (byte)0;
             }
         }
     }
 
-    private static bool TryDecodeQrFromBinary(ReadOnlySpan<byte> binary, int width, int height, out string decoded, out RectInt bbox)
+    private static bool TryDecodeQrFromBinary(
+        ReadOnlySpan<byte> binary,
+        int width,
+        int height,
+        out string decoded,
+        out RectInt bbox,
+        CancellationToken cancellationToken)
     {
         decoded = null;
         bbox = default;
@@ -481,6 +523,7 @@ internal static class QrAndBarcodeScanner
         int minX = width, minY = height, maxX = -1, maxY = -1;
         for (int y = 0; y < height; y++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var row = binary.Slice(y * width, width);
             for (int x = 0; x < width; x++)
             {
@@ -542,6 +585,7 @@ internal static class QrAndBarcodeScanner
         bool[,] grid = new bool[dim, dim];
         for (int r = 0; r < dim; r++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int sy = Math.Clamp(minY + (int)((r + 0.5) * stepY), 0, height - 1);
             for (int c = 0; c < dim; c++)
             {
@@ -782,8 +826,14 @@ internal static class QrAndBarcodeScanner
         }
     }
 
-    private static bool TryDecodeCode128FromBinary(ReadOnlySpan<byte> binary, int width, int height, out string text)
+    private static bool TryDecodeCode128FromBinary(
+        ReadOnlySpan<byte> binary,
+        int width,
+        int height,
+        out string text,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         text = null;
         int midY = height / 2;
         var row = binary.Slice(midY * width, width);

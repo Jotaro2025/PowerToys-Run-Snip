@@ -212,7 +212,40 @@ public static class HyMtModelDownloader
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetPath);
+        targetPath = Path.GetFullPath(targetPath);
 
+        try
+        {
+            using var lease = await DownloadPathLock.AcquireAsync(targetPath, cancellationToken).ConfigureAwait(false);
+            DownloadCacheTransaction.RecoverFile(targetPath);
+            return await EnsureDownloadedCoreAsync(httpClient, targetPath, progress, force, customDownloadUrl, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return (false, null, Properties.Resources.tr_err_download_cancelled);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (false, null, ex is IOException io && IsDiskFull(io)
+                ? Properties.Resources.tr_err_download_disk_full
+                : FormatNetworkError(ex.Message));
+        }
+    }
+
+    internal static async Task RecoverCacheAsync(CancellationToken cancellationToken)
+    {
+        using var lease = await DownloadPathLock.AcquireAsync(DefaultCachePath, cancellationToken).ConfigureAwait(false);
+        DownloadCacheTransaction.RecoverFile(DefaultCachePath);
+    }
+
+    private static async Task<(bool Ok, string Path, string Error)> EnsureDownloadedCoreAsync(
+        HttpClient httpClient,
+        string targetPath,
+        IProgress<HyMtDownloadProgress> progress,
+        bool force,
+        string customDownloadUrl,
+        CancellationToken cancellationToken)
+    {
         if (!force && IsValidCachedFile(targetPath))
         {
             progress?.Report(new HyMtDownloadProgress(ExpectedSizeBytes, ExpectedSizeBytes, done: true, sourceName: null));
@@ -264,12 +297,8 @@ public static class HyMtModelDownloader
 
                     if (ok)
                     {
-                        if (File.Exists(targetPath))
-                        {
-                            File.Delete(targetPath);
-                        }
-
-                        File.Move(tempPath, targetPath);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        DownloadCacheTransaction.CommitFile(tempPath, targetPath);
                         var length = new FileInfo(targetPath).Length;
                         progress?.Report(new HyMtDownloadProgress(length, ExpectedSizeBytes, done: true, sourceName: name));
                         Log.Info($"Snip Hy-MT2 GGUF downloaded from {name} → {targetPath}", typeof(HyMtModelDownloader));
@@ -524,6 +553,11 @@ public static class HyMtModelDownloader
         try
         {
             hash = await ComputeSha256HexAsync(tempPath, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancellation during hashing must preserve the resumable file too.
+            throw;
         }
         catch (Exception ex)
         {

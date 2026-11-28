@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -59,6 +60,9 @@ public class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
     private const string OptionCheckForUpdates = "CheckForUpdates";
     private const string OptionVerboseScrollLogging = "VerboseScrollLogging";
 
+    private readonly CancellationTokenSource _lifetimeCts = new();
+    private readonly object _lifecycleLock = new();
+    private Task _startupTask = Task.CompletedTask;
     private PluginInitContext _context;
     private string _iconPath;
     private SnipSettings _settings = new SnipSettings();
@@ -543,13 +547,23 @@ public class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         // and the WinRT capture D3D device after Run has settled, so the first
         // Alt+A skips both cold starts. Device prewarm runs off the STA thread
         // (plain thread-pool work, no Dispatcher affinity needed).
-        _ = System.Threading.Tasks.Task.Run(async () =>
+        var lifetimeToken = _lifetimeCts.Token;
+        _startupTask = Task.Run(async () =>
         {
             try
             {
-                await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(8)).ConfigureAwait(false);
-                SnipController.PrewarmUiThread();
-                Core.WinRtGraphicsCapture.PrewarmDevice();
+                await HyMtModelDownloader.RecoverCacheAsync(lifetimeToken).ConfigureAwait(false);
+                await OcrAssetsDownloader.RecoverCacheAsync(lifetimeToken).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(8), lifetimeToken).ConfigureAwait(false);
+                lock (_lifecycleLock)
+                {
+                    lifetimeToken.ThrowIfCancellationRequested();
+                    SnipController.PrewarmUiThread();
+                    Core.WinRtGraphicsCapture.PrewarmDevice();
+                }
+            }
+            catch (OperationCanceledException)
+            {
             }
             catch (Exception ex)
             {
@@ -916,6 +930,18 @@ public class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
     {
         if (!_disposed && disposing)
         {
+            lock (_lifecycleLock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _disposed = true;
+                _lifetimeCts.Cancel();
+            }
+
+            _ = DisposeLifetimeAsync();
             LocalTranslationApi.Stop();
             SnipSettingsPersister.FlushPending();
             TranslationMemory.Flush();
@@ -966,8 +992,18 @@ public class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
             // Release the PaddleOCR models held by the shared inference pipeline.
             SimdPaddleOcrService.ShutdownOcr();
+        }
+    }
 
-            _disposed = true;
+    private async Task DisposeLifetimeAsync()
+    {
+        try
+        {
+            await _startupTask.ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifetimeCts.Dispose();
         }
     }
 

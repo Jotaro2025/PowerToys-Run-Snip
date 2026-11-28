@@ -99,10 +99,44 @@ public static class OcrAssetsDownloader
         ArgumentException.ThrowIfNullOrWhiteSpace(cacheDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedSha256);
         ArgumentNullException.ThrowIfNull(sources);
+        cacheDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheDirectory));
 
+        try
+        {
+            using var lease = await DownloadPathLock.AcquireAsync(cacheDirectory, cancellationToken).ConfigureAwait(false);
+            DownloadCacheTransaction.RecoverDirectory(cacheDirectory, IsComplete);
+            return await EnsureDownloadedCoreAsync(httpClient, cacheDirectory, expectedSha256, sources, progress, force, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return (false, null, Properties.Resources.ocr_err_download_cancelled);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (false, null, $"{Properties.Resources.ocr_err_download_network} {ex.Message}".Trim());
+        }
+    }
+
+    internal static async Task RecoverCacheAsync(CancellationToken cancellationToken)
+    {
+        using var lease = await DownloadPathLock.AcquireAsync(DefaultCacheDirectory, cancellationToken).ConfigureAwait(false);
+        DownloadCacheTransaction.RecoverDirectory(DefaultCacheDirectory, IsComplete);
+    }
+
+    private static async Task<(bool Ok, string Path, string Error)> EnsureDownloadedCoreAsync(
+        HttpClient httpClient,
+        string cacheDirectory,
+        string expectedSha256,
+        (string Name, string Url)[] sources,
+        IProgress<OcrAssetsDownloadProgress> progress,
+        bool force,
+        CancellationToken cancellationToken)
+    {
         if (!force)
         {
-            var existing = WeChatOcrService.ResolveOcrDataDirectory();
+            var existing = IsComplete(cacheDirectory) ? cacheDirectory
+                : string.Equals(cacheDirectory, DefaultCacheDirectory, StringComparison.OrdinalIgnoreCase)
+                    ? WeChatOcrService.ResolveOcrDataDirectory() : null;
             if (existing != null)
             {
                 progress?.Report(new OcrAssetsDownloadProgress(0, 0, done: true, phase: "ready", sourceName: null));
@@ -126,10 +160,11 @@ public static class OcrAssetsDownloader
         }
 
         string staging = cacheDirectory + ".staging";
-        string nupkgPath = Path.Combine(parent, $"wechatocr-{PackageVersion}.nupkg.downloading");
+        string nupkgPath = cacheDirectory + $".wechatocr-{PackageVersion}.nupkg.downloading";
 
         try
         {
+            File.Delete(staging + DownloadCacheTransaction.ReadySuffix);
             if (Directory.Exists(staging))
             {
                 Directory.Delete(staging, recursive: true);
@@ -156,13 +191,8 @@ public static class OcrAssetsDownloader
                         throw new InvalidOperationException($"Extracted OCR assets incomplete: {missing}");
                     }
 
-                    // Replace cache atomically-ish: delete old, move staging into place.
-                    if (Directory.Exists(cacheDirectory))
-                    {
-                        Directory.Delete(cacheDirectory, recursive: true);
-                    }
-
-                    Directory.Move(staging, cacheDirectory);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    DownloadCacheTransaction.CommitDirectory(staging, cacheDirectory);
                     TryDeleteFile(nupkgPath);
 
                     progress?.Report(new OcrAssetsDownloadProgress(0, 0, done: true, phase: "ready", sourceName: name));
@@ -176,6 +206,7 @@ public static class OcrAssetsDownloader
                 {
                     lastError = ex;
                     Log.Exception($"Snip OCR assets download from {name} failed: {ex.Message}", ex, typeof(OcrAssetsDownloader));
+                    File.Delete(staging + DownloadCacheTransaction.ReadySuffix);
                     TryDeleteDirectory(staging);
                     Directory.CreateDirectory(staging);
                     TryDeleteFile(nupkgPath);
@@ -192,6 +223,7 @@ public static class OcrAssetsDownloader
         finally
         {
             TryDeleteDirectory(staging);
+            TryDeleteFile(staging + DownloadCacheTransaction.ReadySuffix);
             TryDeleteFile(nupkgPath);
         }
     }

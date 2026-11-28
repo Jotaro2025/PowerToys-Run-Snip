@@ -51,6 +51,7 @@ public sealed class OcrResultWindow : Window, IDisposable
     private bool _closed;
     private System.Collections.Generic.IReadOnlyList<OcrTextLine> _lines;
     private bool _disposed;
+    private Task _recognitionTask = Task.CompletedTask;
     private System.Windows.Threading.DispatcherTimer _statusClearTimer;
 
     public OcrResultWindow(BitmapSource image, byte[] png, SnipSettings settings)
@@ -63,7 +64,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         // pixel magnifier throws InvalidOperationException).
         _image = image.IsFrozen ? image : BitmapPreview.MaterializeFrozen(image);
         _png = png;
-        _settings = settings ?? new SnipSettings();
+        _settings = settings?.Clone() ?? new SnipSettings();
         _sourceHeight = _image.PixelHeight;
 
         Title = Properties.Resources.ocr_window_title;
@@ -236,7 +237,13 @@ public sealed class OcrResultWindow : Window, IDisposable
         UpdateCopyButtons();
 
         PreviewKeyDown += OnPreviewKeyDown;
-        Loaded += async (sender, e) => await RecognizeAsync();
+        Loaded += (sender, e) =>
+        {
+            if (!_closed && !_disposed)
+            {
+                _recognitionTask = RecognizeAsync();
+            }
+        };
         Closed += OnClosed;
     }
 
@@ -264,14 +271,22 @@ public sealed class OcrResultWindow : Window, IDisposable
         // QR scanning and OCR are independent: run them concurrently instead of
         // making the OCR wait for a full-image barcode scan.
         var image = _image;
-        var scanTask = Task.Run(() => QrAndBarcodeScanner.Scan(image));
+        var token = _cts.Token;
+        var scanTask = Task.Run(
+            () => QrAndBarcodeScanner.Scan(image, token),
+            token);
 
         try
         {
             var linesTask = _png != null
-                ? OcrService.RecognizeLinesAsync(_png, _settings, _cts.Token)
-                : OcrService.RecognizeLinesAsync(image, _settings, _cts.Token);
+                ? OcrService.RecognizeLinesAsync(_png, _settings, token)
+                : OcrService.RecognizeLinesAsync(image, _settings, token);
             await Task.WhenAll(scanTask, linesTask).ConfigureAwait(true);
+
+            if (_closed)
+            {
+                return;
+            }
 
             var scannedCodes = await scanTask.ConfigureAwait(true);
             ApplyDetectedCodes(scannedCodes);
@@ -326,6 +341,18 @@ public sealed class OcrResultWindow : Window, IDisposable
 
             Log.Exception($"Snip text extraction failed: {ex.Message}", ex, GetType());
             ShowMessage(WeChatOcrService.FailedMessage(ex.Message), isError: true);
+        }
+        finally
+        {
+            // Also observe the scanner if constructing the OCR task failed.
+            try
+            {
+                await scanTask.ConfigureAwait(true);
+            }
+            catch (Exception)
+            {
+                // Already reported by WhenAll above, or the owner has closed.
+            }
         }
     }
 
@@ -539,6 +566,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         }
 
         _disposed = true;
+        _closed = true;
         try
         {
             if (!_cts.IsCancellationRequested)
@@ -550,8 +578,24 @@ public sealed class OcrResultWindow : Window, IDisposable
         {
         }
 
-        _cts.Dispose();
+        _ = DisposeAfterRecognitionAsync();
         _statusClearTimer?.Stop();
         GC.SuppressFinalize(this);
+    }
+
+    private async Task DisposeAfterRecognitionAsync()
+    {
+        try
+        {
+            await _recognitionTask.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip OCR cleanup failed: {ex.Message}", ex, GetType());
+        }
+        finally
+        {
+            _cts.Dispose();
+        }
     }
 }

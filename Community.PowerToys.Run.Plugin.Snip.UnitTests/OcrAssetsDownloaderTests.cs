@@ -208,6 +208,50 @@ public class OcrAssetsDownloaderTests
         return ms.ToArray();
     }
 
+    [TestMethod]
+    public async Task ConcurrentDownloadsReuseCompletedCache()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "snip-ocr-concurrent-" + Guid.NewGuid().ToString("N"));
+        string cache = Path.Combine(temp, "wco_data");
+        byte[] package = BuildFakeNupkg();
+        string hash = Convert.ToHexStringLower(SHA256.HashData(package));
+        using var handler = new BlockingHandler(package);
+        using var http = new HttpClient(handler);
+        try
+        {
+            var first = OcrAssetsDownloader.EnsureDownloadedAsync(http, cache, hash, [("test", "https://example.test/ocr")]);
+            await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var second = OcrAssetsDownloader.EnsureDownloadedAsync(http, cache, hash, [("test", "https://example.test/ocr")]);
+            Assert.IsFalse(second.IsCompleted);
+            handler.Release.TrySetResult();
+            var results = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsTrue(results.All(r => r.Ok), string.Join(", ", results.Select(r => r.Error)));
+            Assert.AreEqual(1, handler.Calls);
+        }
+        finally
+        {
+            handler.Release.TrySetResult();
+            TryDelete(temp);
+        }
+    }
+
+    private sealed class BlockingHandler(byte[] package) : HttpMessageHandler
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Calls { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(package) };
+        }
+    }
+
     private static void TryDelete(string dir)
     {
         try
