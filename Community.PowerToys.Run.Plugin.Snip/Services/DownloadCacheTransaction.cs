@@ -19,7 +19,12 @@ internal static class DownloadCacheTransaction
         if (!File.Exists(target) && File.Exists(backup))
         {
             File.Move(backup, target);
+            return;
         }
+
+        // A leftover backup next to a complete target is dead weight (600 MB
+        // for the GGUF); its only consumer is a future CommitFile replace.
+        TryDeleteFile(backup);
     }
 
     public static void CommitFile(string verifiedSource, string target)
@@ -55,6 +60,10 @@ internal static class DownloadCacheTransaction
         {
             TryDeleteDirectory(backup);
             TryDeleteFile(staging + ReadySuffix);
+
+            // No download is in flight under the path lock, so any staging
+            // content is stale once the target verifies complete.
+            TryDeleteDirectory(staging);
         }
     }
 

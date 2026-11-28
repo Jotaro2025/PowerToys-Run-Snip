@@ -164,7 +164,7 @@ public static class OcrAssetsDownloader
 
         try
         {
-            File.Delete(staging + DownloadCacheTransaction.ReadySuffix);
+            TryDeleteFile(staging + DownloadCacheTransaction.ReadySuffix);
             if (Directory.Exists(staging))
             {
                 Directory.Delete(staging, recursive: true);
@@ -206,7 +206,7 @@ public static class OcrAssetsDownloader
                 {
                     lastError = ex;
                     Log.Exception($"Snip OCR assets download from {name} failed: {ex.Message}", ex, typeof(OcrAssetsDownloader));
-                    File.Delete(staging + DownloadCacheTransaction.ReadySuffix);
+                    TryDeleteFile(staging + DownloadCacheTransaction.ReadySuffix);
                     TryDeleteDirectory(staging);
                     Directory.CreateDirectory(staging);
                     TryDeleteFile(nupkgPath);

@@ -72,6 +72,17 @@ public class DownloadCacheTransactionTests
     }
 
     [TestMethod]
+    public void FileRecoveryCleansStaleBackupWhenTargetExists()
+    {
+        string target = Path.Combine(_root, "model");
+        File.WriteAllText(target, "current");
+        File.WriteAllText(target + DownloadCacheTransaction.BackupSuffix, "stale");
+        DownloadCacheTransaction.RecoverFile(target);
+        Assert.AreEqual("current", File.ReadAllText(target));
+        Assert.IsFalse(File.Exists(target + DownloadCacheTransaction.BackupSuffix));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void DirectoryRecoveryRequiresVerificationMarker(bool verified)
@@ -99,6 +110,22 @@ public class DownloadCacheTransactionTests
         File.WriteAllText(Path.Combine(backup, "asset"), "old");
         DownloadCacheTransaction.RecoverDirectory(target, p => File.Exists(Path.Combine(p, "asset")));
         Assert.AreEqual("old", File.ReadAllText(Path.Combine(target, "asset")));
+    }
+
+    [TestMethod]
+    public void DirectoryRecoveryRemovesLeftoverStagingOnceTargetComplete()
+    {
+        string target = Path.Combine(_root, "ocr");
+        string staging = target + ".staging";
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "asset"), "restored");
+        Directory.CreateDirectory(staging);
+        File.WriteAllText(Path.Combine(staging, "asset"), "verified-new");
+        File.WriteAllText(staging + DownloadCacheTransaction.ReadySuffix, "verified");
+
+        DownloadCacheTransaction.RecoverDirectory(target, p => File.Exists(Path.Combine(p, "asset")));
+        Assert.IsFalse(Directory.Exists(staging));
+        Assert.IsFalse(File.Exists(staging + DownloadCacheTransaction.ReadySuffix));
     }
 
     [TestMethod]
