@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Windows.Media;
@@ -69,7 +71,7 @@ internal sealed class BackgroundPlane
     /// remaining samples refit. Returns null when there are too few samples, the
     /// samples are degenerate (collinear), or the residual is too high.
     /// </summary>
-    public static BackgroundPlane Fit(IReadOnlyList<BackgroundSample> samples)
+    public static BackgroundPlane? Fit(IReadOnlyList<BackgroundSample> samples)
     {
         ArgumentNullException.ThrowIfNull(samples);
         if (samples.Count < MinSamples)
@@ -91,7 +93,7 @@ internal sealed class BackgroundPlane
         var used = new bool[samples.Count];
         Array.Fill(used, true);
         int usedCount = samples.Count;
-        double[] coefficients = null;
+        double[]? coefficients = null;
         double rms = double.MaxValue;
 
         for (int pass = 0; pass < 2; pass++)
@@ -267,7 +269,7 @@ internal sealed class BackgroundPlane
         int usedCount,
         double cx,
         double cy,
-        out double[] coefficients,
+        out double[]? coefficients,
         out double[] residuals)
     {
         coefficients = null;

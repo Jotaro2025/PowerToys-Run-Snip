@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -232,7 +234,7 @@ public static class GifEncoder
         while (boxes.Count < 256)
         {
             // Split the box with the largest channel range.
-            List<(byte B, byte G, byte R)> best = null;
+            List<(byte B, byte G, byte R)>? best = null;
             int bestRange = 0, bestChannel = 0;
             foreach (var box in boxes)
             {

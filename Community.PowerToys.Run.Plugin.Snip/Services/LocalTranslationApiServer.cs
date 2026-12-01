@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -54,8 +56,8 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
     private readonly TimeSpan _requestTimeout;
     private readonly TimeSpan _translationTimeout;
 
-    private TcpListener _listener;
-    private CancellationTokenSource _cts;
+    private TcpListener? _listener;
+    private CancellationTokenSource? _cts;
     private Task _acceptTask = Task.CompletedTask;
     private Task _shutdownTask = Task.CompletedTask;
     private volatile bool _running;
@@ -88,7 +90,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
     public bool IsRunning => _running;
 
     /// <summary>Last start failure message (null when healthy).</summary>
-    public string LastError { get; private set; }
+    public string? LastError { get; private set; }
 
     /// <summary>Starts listening; failure is reported through <see cref="LastError"/>.</summary>
     public void Start()
@@ -280,14 +282,14 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
 
         var stream = client.GetStream();
         var (method, target, headers, bodyPrefix) = await ReadRequestAsync(stream, cancellationToken).ConfigureAwait(false);
-        if (method == null)
+        if (method == null || target == null || headers == null)
         {
             await WriteJsonAsync(stream, 400, "Bad Request", "{\"error\":\"malformed request\"}", null, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        string origin = headers.TryGetValue("origin", out var originValue) ? originValue.Trim() : null;
-        string allowOrigin = ResolveAllowOrigin(origin);
+        string? origin = headers.TryGetValue("origin", out var originValue) ? originValue.Trim() : null;
+        string? allowOrigin = ResolveAllowOrigin(origin);
         if (origin != null && _allowedOrigins.Length > 0 && allowOrigin == null)
         {
             await WriteJsonAsync(stream, 403, "Forbidden", "{\"error\":\"origin not allowed\"}", null, cancellationToken).ConfigureAwait(false);
@@ -334,13 +336,13 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         // RST, which can discard the 429 and surface as a network error. Checked
         // after the body is read for that reason.
         var bodyReader = new RequestBodyReader(bodyPrefix, stream);
-        byte[] body;
+        byte[]? body;
         bool chunked = headers.TryGetValue("transfer-encoding", out var transferEncoding)
             && transferEncoding.Contains("chunked", StringComparison.OrdinalIgnoreCase);
         if (chunked)
         {
             var (chunkedBody, chunkedError) = await ReadChunkedBodyAsync(bodyReader, cancellationToken).ConfigureAwait(false);
-            if (chunkedError != 0)
+            if (chunkedError != 0 || chunkedBody == null)
             {
                 string reason = chunkedError == 413 ? "Payload Too Large" : "Bad Request";
                 string errorJson = chunkedError == 413
@@ -388,7 +390,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
             return;
         }
 
-        TranslateRequest request;
+        TranslateRequest? request;
         try
         {
             request = JsonSerializer.Deserialize<TranslateRequest>(body, JsonOptions);
@@ -417,17 +419,17 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         timeout.CancelAfter(Timeout.InfiniteTimeSpan);
         using var inferenceTimeout = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
         inferenceTimeout.CancelAfter(_translationTimeout);
-        Task<IReadOnlyList<string>> translationTask = null;
+        Task<IReadOnlyList<string>>? translationTask = null;
         try
         {
             translationTask = Task.Run(
-                () => _translate(request.Texts, request.Target ?? string.Empty, inferenceTimeout.Token),
+                () => _translate(request!.Texts!, request.Target ?? string.Empty, inferenceTimeout.Token),
                 inferenceTimeout.Token);
             var translations = await translationTask.WaitAsync(inferenceTimeout.Token).ConfigureAwait(false);
             inferenceTimeout.Token.ThrowIfCancellationRequested();
             timeout.CancelAfter(_requestTimeout);
 
-            if (translations == null || translations.Count != request.Texts.Count)
+            if (translations == null || translations.Count != request!.Texts!.Count)
             {
                 await WriteJsonAsync(stream, 502, "Bad Gateway", "{\"error\":\"translator returned an unexpected result\"}", allowOrigin, cancellationToken).ConfigureAwait(false);
                 return;
@@ -482,7 +484,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         }
     }
 
-    private static (int Status, string Error) ValidateTranslateRequest(TranslateRequest request)
+    private static (int Status, string? Error) ValidateTranslateRequest(TranslateRequest? request)
     {
         if (request?.Texts == null || request.Texts.Count == 0)
         {
@@ -517,7 +519,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         return (0, null);
     }
 
-    private static string ErrorJson(string message)
+    private static string ErrorJson(string? message)
         => JsonSerializer.Serialize(new { error = message ?? "unavailable" }, JsonOptions);
 
     private bool TryAcquireRateLimit()
@@ -573,7 +575,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
             || name.Equals("localhost", StringComparison.OrdinalIgnoreCase);
     }
 
-    private string ResolveAllowOrigin(string origin)
+    private string? ResolveAllowOrigin(string? origin)
     {
         if (_allowedOrigins.Length == 0)
         {
@@ -596,7 +598,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         return null;
     }
 
-    private async Task WritePreflightAsync(NetworkStream stream, string allowOrigin, CancellationToken cancellationToken)
+    private async Task WritePreflightAsync(NetworkStream stream, string? allowOrigin, CancellationToken cancellationToken)
     {
         if (allowOrigin == null)
         {
@@ -622,7 +624,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         int status,
         string reason,
         string json,
-        string allowOrigin,
+        string? allowOrigin,
         CancellationToken cancellationToken)
     {
         byte[] body = Encoding.UTF8.GetBytes(json);
@@ -647,14 +649,14 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         }
     }
 
-    private static async Task<(byte[] Body, int ErrorStatus)> ReadChunkedBodyAsync(
+    private static async Task<(byte[]? Body, int ErrorStatus)> ReadChunkedBodyAsync(
         RequestBodyReader reader,
         CancellationToken cancellationToken)
     {
         using var output = new MemoryStream();
         while (true)
         {
-            string line = await reader.ReadLineAsync(8192, cancellationToken).ConfigureAwait(false);
+            string? line = await reader.ReadLineAsync(8192, cancellationToken).ConfigureAwait(false);
             if (line == null)
             {
                 return (null, 400);
@@ -673,7 +675,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
                 // Consume optional trailers up to the terminating empty line.
                 while (true)
                 {
-                    string trailer = await reader.ReadLineAsync(8192, cancellationToken).ConfigureAwait(false);
+                    string? trailer = await reader.ReadLineAsync(8192, cancellationToken).ConfigureAwait(false);
                     if (trailer == null)
                     {
                         return (null, 400);
@@ -693,8 +695,8 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
                 return (null, 413);
             }
 
-            byte[] chunk = await reader.ReadExactAsync(size, cancellationToken).ConfigureAwait(false);
-            byte[] crlf = await reader.ReadExactAsync(2, cancellationToken).ConfigureAwait(false);
+            byte[]? chunk = await reader.ReadExactAsync(size, cancellationToken).ConfigureAwait(false);
+            byte[]? crlf = await reader.ReadExactAsync(2, cancellationToken).ConfigureAwait(false);
             if (chunk == null || crlf == null || crlf[0] != '\r' || crlf[1] != '\n')
             {
                 return (null, 400);
@@ -706,7 +708,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         return (output.ToArray(), 0);
     }
 
-    private static async Task<(string Method, string Target, Dictionary<string, string> Headers, byte[] BodyPrefix)> ReadRequestAsync(
+    private static async Task<(string? Method, string? Target, Dictionary<string, string>? Headers, byte[] BodyPrefix)> ReadRequestAsync(
         NetworkStream stream,
         CancellationToken cancellationToken)
     {
@@ -794,9 +796,13 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
 
     private sealed class RequestBodyReader
     {
+        private const int ReadBufferSize = 4096;
         private readonly byte[] _prefix;
         private readonly NetworkStream _stream;
         private int _position;
+        private byte[]? _readBuffer;
+        private int _readOffset;
+        private int _readCount;
 
         public RequestBodyReader(byte[] prefix, NetworkStream stream)
         {
@@ -804,7 +810,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
             _stream = stream;
         }
 
-        public async Task<byte[]> ReadExactAsync(int count, CancellationToken cancellationToken)
+        public async Task<byte[]?> ReadExactAsync(int count, CancellationToken cancellationToken)
         {
             if (count == 0)
             {
@@ -827,7 +833,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
             return buffer;
         }
 
-        public async Task<string> ReadLineAsync(int maxLength, CancellationToken cancellationToken)
+        public async Task<string?> ReadLineAsync(int maxLength, CancellationToken cancellationToken)
         {
             var builder = new StringBuilder();
             while (true)
@@ -868,6 +874,14 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
                 return n;
             }
 
+            if (_readOffset < _readCount)
+            {
+                int n = Math.Min(destination.Length, _readCount - _readOffset);
+                _readBuffer.AsSpan(_readOffset, n).CopyTo(destination.Span);
+                _readOffset += n;
+                return n;
+            }
+
             return await _stream.ReadAsync(destination, cancellationToken).ConfigureAwait(false);
         }
 
@@ -878,16 +892,26 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
                 return _prefix[_position++];
             }
 
-            var one = new byte[1];
-            int n = await _stream.ReadAsync(one.AsMemory(), cancellationToken).ConfigureAwait(false);
-            return n == 1 ? one[0] : -1;
+            if (_readOffset >= _readCount)
+            {
+                _readBuffer ??= new byte[ReadBufferSize];
+                _readOffset = 0;
+                _readCount = await _stream.ReadAsync(_readBuffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                if (_readCount <= 0)
+                {
+                    _readCount = 0;
+                    return -1;
+                }
+            }
+
+            return _readBuffer![_readOffset++];
         }
     }
 
     private sealed class TranslateRequest
     {
-        public List<string> Texts { get; set; }
+        public List<string>? Texts { get; set; }
 
-        public string Target { get; set; }
+        public string? Target { get; set; }
     }
 }

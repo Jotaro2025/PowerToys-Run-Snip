@@ -67,10 +67,12 @@ public class ScrollCaptureControllerTests
     [TestMethod]
     public void DuplicateStopThresholds_AreSoftenedForChromiumSettle()
     {
+#pragma warning disable MSTEST0032
         Assert.IsTrue(ScrollCaptureController.ConsecutiveDuplicateStopThreshold >= 4);
         Assert.IsTrue(ScrollCaptureController.MinSuccessfulWheelsBeforeDuplicateStop >= 5);
         Assert.IsTrue(ScrollCaptureController.EarlyTileExtraSettleMs >= 250);
         Assert.IsTrue(Win32CaptureService.ScrollPointerSettleMs >= 80);
+#pragma warning restore MSTEST0032
     }
 
     [TestMethod]

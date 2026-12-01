@@ -69,7 +69,7 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
     public async Task<IReadOnlyList<string>> TranslateAsync(
         IReadOnlyList<string> texts,
         string targetLanguage,
-        IProgress<TranslatorProgress> progress = null,
+        IProgress<TranslatorProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(texts);

@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -79,7 +81,7 @@ internal sealed class TranslateParagraph
                 continue;
             }
 
-            List<Entry> best = null;
+            List<Entry>? best = null;
             double bestGap = double.MaxValue;
             foreach (var group in groups)
             {

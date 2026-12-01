@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -105,7 +107,7 @@ internal static class UiaScrollFallback
                 return false;
             }
 
-            ScrollPattern scroll = FindScrollPattern(element);
+            ScrollPattern? scroll = FindScrollPattern(element);
             if (scroll == null)
             {
                 Log.Info(
@@ -154,9 +156,9 @@ internal static class UiaScrollFallback
         }
     }
 
-    private static ScrollPattern FindScrollPattern(AutomationElement start)
+    private static ScrollPattern? FindScrollPattern(AutomationElement start)
     {
-        AutomationElement current = start;
+        AutomationElement? current = start;
         for (int depth = 0; depth < 12 && current != null; depth++)
         {
             if (current.TryGetCurrentPattern(ScrollPattern.Pattern, out object pattern)

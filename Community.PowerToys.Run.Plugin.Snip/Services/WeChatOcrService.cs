@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -56,7 +58,7 @@ public static class WeChatOcrService
     /// model per call costs seconds. Owned by <see cref="Gate"/>; a task that
     /// silently drops is retried on the same healthy instance.
     /// </summary>
-    private static ImageOcr _sharedOcr;
+    private static ImageOcr? _sharedOcr;
 
     /// <summary>
     /// Idle auto-recycle for the shared component's WeChatOCR.exe child process,
@@ -65,7 +67,7 @@ public static class WeChatOcrService
     /// </summary>
     private static TimeSpan _idleTimeout = TimeSpan.FromMinutes(HyMT2SharpTranslatorCache.DefaultIdleUnloadMinutes);
     private static DateTime _lastUseUtc = DateTime.UtcNow;
-    private static Timer _idleTimer;
+    private static Timer? _idleTimer;
 
     /// <summary>True when another recognition currently holds the process-wide gate.</summary>
     public static bool IsBusy => Gate.CurrentCount == 0;
@@ -198,7 +200,7 @@ public static class WeChatOcrService
     /// Returns a complete <c>wco_data</c> directory (plugin folder preferred), or
     /// <c>null</c> when OCR assets still need to be installed / downloaded.
     /// </summary>
-    public static string ResolveOcrDataDirectory()
+    public static string? ResolveOcrDataDirectory()
     {
         if (IsComplete(PluginOcrDataDirectory))
         {
@@ -400,7 +402,7 @@ public static class WeChatOcrService
                 continue;
             }
 
-            IReadOnlyList<Point> corners = null;
+            IReadOnlyList<Point>? corners = null;
             var pos = line.SinglePos?.Pos;
             if (pos != null && pos.Count >= 4)
             {

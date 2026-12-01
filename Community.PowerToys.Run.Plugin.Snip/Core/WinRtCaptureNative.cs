@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Buffers;
 using System.Runtime.InteropServices;
@@ -128,7 +130,7 @@ internal static class WinRtCaptureNative
         int cropHeight,
         double whiteScale,
         bool useFp16,
-        out CapturedFrame frame)
+        out CapturedFrame? frame)
     {
         frame = null;
         if (key == IntPtr.Zero || !IsSupportedPlatform)
@@ -204,7 +206,7 @@ internal static class WinRtCaptureNative
         int cropHeight,
         double whiteScale,
         bool useFp16,
-        out CapturedFrame frame)
+        out CapturedFrame? frame)
     {
         frame = null;
         if (!EnsureFactories())
@@ -226,7 +228,7 @@ internal static class WinRtCaptureNative
         IntPtr texture = IntPtr.Zero;
         IntPtr staging = IntPtr.Zero;
         bool mapped = false;
-        byte[] pixels = null;
+        byte[]? pixels = null;
         try
         {
             int hr = isWindow
@@ -901,7 +903,7 @@ internal static class WinRtCaptureNative
         int driverType,
         IntPtr software,
         uint flags,
-        int[] featureLevels,
+        int[]? featureLevels,
         uint featureLevelsCount,
         uint sdkVersion,
         out IntPtr device,

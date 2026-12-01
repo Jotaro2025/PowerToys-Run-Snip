@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Buffers;
 using System.Windows;
@@ -17,7 +19,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Core;
 /// </summary>
 public sealed class ScrollTilePixels : IDisposable
 {
-    private byte[] _pixels;
+    private byte[]? _pixels;
     private bool _rented;
     private bool _disposed;
 
@@ -59,7 +61,7 @@ public sealed class ScrollTilePixels : IDisposable
     internal byte[] DangerousGetArray()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return _pixels;
+        return _pixels!;
     }
 
     /// <summary>UI STA only — copies into a new WriteableBitmap.</summary>

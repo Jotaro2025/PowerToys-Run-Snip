@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Globalization;
 using System.IO;
@@ -92,7 +94,7 @@ public static class ScreenshotFileSaver
         return Path.Combine(directory, string.Format(CultureInfo.InvariantCulture, "{0}_{1}_{2:N}.png", FileNamePrefix, stamp, Guid.NewGuid()));
     }
 
-    public static async Task<(bool Ok, string Path, string Error)> SavePngAsync(
+    public static async Task<(bool Ok, string? Path, string? Error)> SavePngAsync(
         byte[] pngBytes, string configuredDirectory, string fallbackDirectory)
     {
         var directory = ResolveDirectory(configuredDirectory, fallbackDirectory);

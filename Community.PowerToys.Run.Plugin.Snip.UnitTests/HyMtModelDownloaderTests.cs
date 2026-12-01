@@ -100,7 +100,9 @@ public class HyMtModelDownloaderTests
     public void DownloadUrlPrefersModelScope()
     {
         StringAssert.Contains(HyMtModelDownloader.DownloadUrl, "modelscope.cn");
+#pragma warning disable MSTEST0032
         Assert.AreEqual(HyMtModelDownloader.ModelScopeUrl, HyMtModelDownloader.DownloadUrl);
+#pragma warning restore MSTEST0032
     }
 
     [TestMethod]

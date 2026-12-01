@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 
 using Community.PowerToys.Run.Plugin.Snip.Models;
@@ -15,7 +17,7 @@ public static class TranslatorFactory
     /// Returns a localized Chinese/English error when the provider is off or
     /// misconfigured; otherwise <c>null</c>.
     /// </summary>
-    public static string Validate(SnipSettings settings)
+    public static string? Validate(SnipSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
 

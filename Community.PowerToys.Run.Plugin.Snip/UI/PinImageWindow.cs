@@ -557,43 +557,50 @@ public sealed class PinImageWindow : Window
 
     private async void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape)
+        try
         {
-            if (_isClickThrough)
+            if (e.Key == Key.Escape)
             {
-                SetClickThrough(false);
-            }
-            else
-            {
-                Close();
+                if (_isClickThrough)
+                {
+                    SetClickThrough(false);
+                }
+                else
+                {
+                    Close();
+                }
+
+                e.Handled = true;
+                return;
             }
 
-            e.Handled = true;
-            return;
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+            {
+                if (e.Key == Key.C)
+                {
+                    e.Handled = true;
+                    await CopyImageAsync().ConfigureAwait(true);
+                }
+                else if (e.Key == Key.S)
+                {
+                    e.Handled = true;
+                    await SaveImageAsync().ConfigureAwait(true);
+                }
+                else if (e.Key == Key.D0 || e.Key == Key.NumPad0)
+                {
+                    e.Handled = true;
+                    ResetZoomAndOpacity();
+                }
+                else if (e.Key == Key.T)
+                {
+                    e.Handled = true;
+                    SetClickThrough(!_isClickThrough);
+                }
+            }
         }
-
-        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        catch (Exception ex)
         {
-            if (e.Key == Key.C)
-            {
-                e.Handled = true;
-                await CopyImageAsync().ConfigureAwait(true);
-            }
-            else if (e.Key == Key.S)
-            {
-                e.Handled = true;
-                await SaveImageAsync().ConfigureAwait(true);
-            }
-            else if (e.Key == Key.D0 || e.Key == Key.NumPad0)
-            {
-                e.Handled = true;
-                ResetZoomAndOpacity();
-            }
-            else if (e.Key == Key.T)
-            {
-                e.Handled = true;
-                SetClickThrough(!_isClickThrough);
-            }
+            Log.Exception($"PinImageWindow key handler failed: {ex.Message}", ex, GetType());
         }
     }
 

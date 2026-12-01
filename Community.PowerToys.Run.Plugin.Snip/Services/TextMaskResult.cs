@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Windows;
 using System.Windows.Media;
@@ -15,7 +17,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// </summary>
 internal sealed class TextMaskResult
 {
-    public byte[] Mask { get; init; }
+    public required byte[] Mask { get; init; }
 
     public int Width { get; init; }
 
@@ -38,7 +40,7 @@ internal sealed class TextMaskResult
     /// <summary>True when the box sits on a plate (pill/code block) with its own flat color.</summary>
     public bool HasPlate { get; init; }
 
-    public BackgroundPlane Plane { get; init; }
+    public BackgroundPlane? Plane { get; init; }
 
     public MaskFillKind FillKind { get; init; }
 

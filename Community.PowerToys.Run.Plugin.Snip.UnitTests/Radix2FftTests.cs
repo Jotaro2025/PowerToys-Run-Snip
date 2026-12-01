@@ -55,7 +55,7 @@ public class Radix2FftTests
     public void Forward_RejectsNonPowerOfTwoLength()
     {
         var data = new ComplexF[12];
-        Assert.ThrowsException<ArgumentException>(() => Radix2Fft.Forward(data));
+        Assert.ThrowsExactly<ArgumentException>(() => Radix2Fft.Forward(data));
     }
 }
 

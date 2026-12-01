@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Runtime.InteropServices;
 
@@ -85,7 +87,7 @@ internal static class WinRtGraphicsCapture
     /// Capture a physical monitor (HMONITOR) into a managed BGRA <see cref="CapturedFrame"/>.
     /// Returns false on any failure (caller should use GDI).
     /// </summary>
-    public static bool TryCaptureMonitor(IntPtr hMonitor, bool captureCursor, out CapturedFrame frame)
+    public static bool TryCaptureMonitor(IntPtr hMonitor, bool captureCursor, out CapturedFrame? frame)
     {
         frame = null;
         if (hMonitor == IntPtr.Zero || !IsSupported)
@@ -120,7 +122,7 @@ internal static class WinRtGraphicsCapture
         int physicalY,
         int width,
         int height,
-        out CapturedFrame frame)
+        out CapturedFrame? frame)
     {
         frame = null;
         if (hMonitor == IntPtr.Zero || !IsSupported || width <= 0 || height <= 0)
@@ -152,7 +154,7 @@ internal static class WinRtGraphicsCapture
     /// Capture a top-level window (including its non-client area) into a managed
     /// BGRA <see cref="CapturedFrame"/>. Returns false on any failure.
     /// </summary>
-    public static bool TryCaptureWindow(IntPtr hwnd, bool captureCursor, out CapturedFrame frame)
+    public static bool TryCaptureWindow(IntPtr hwnd, bool captureCursor, out CapturedFrame? frame)
     {
         frame = null;
         if (hwnd == IntPtr.Zero || !IsSupported)
@@ -185,7 +187,7 @@ internal static class WinRtGraphicsCapture
         int localY,
         int width,
         int height,
-        out CapturedFrame frame)
+        out CapturedFrame? frame)
     {
         frame = null;
         if (hwnd == IntPtr.Zero || !IsSupported || width <= 0 || height <= 0)
@@ -235,7 +237,7 @@ internal static class WinRtGraphicsCapture
     /// Logs the active capture backend once per process so support logs show
     /// whether WinRT capture (and the HDR path) is actually in use.
     /// </summary>
-    private static void LogFirstSuccess(string kind, bool toneMapped, CapturedFrame frame)
+    private static void LogFirstSuccess(string kind, bool toneMapped, CapturedFrame? frame)
     {
         if (frame == null)
         {

@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -36,7 +38,7 @@ internal static partial class TranslatorBatch
 
     public const int HyMtMaxChars = 2000;
 
-    private static string _pendingPartialWarning;
+    private static string? _pendingPartialWarning;
 
     [GeneratedRegex(@"^\s*(\d+)\s*[\.\)\:\、]\s*(.*)$", RegexOptions.CultureInvariant)]
     private static partial Regex NumberedLineRegex();
@@ -74,7 +76,7 @@ internal static partial class TranslatorBatch
     /// Tries to parse a numbered reply into <paramref name="expectedCount"/> strings (1-based indices).
     /// Returns false when alignment cannot be recovered safely.
     /// </summary>
-    public static bool TryParseNumberedReply(string reply, int expectedCount, out string[] translations)
+    public static bool TryParseNumberedReply(string reply, int expectedCount, out string[]? translations)
     {
         translations = null;
         if (expectedCount <= 0 || string.IsNullOrWhiteSpace(reply))
@@ -143,7 +145,7 @@ internal static partial class TranslatorBatch
             return chunks;
         }
 
-        List<(int Index, string Text)> current = null;
+        List<(int Index, string Text)>? current = null;
         int currentChars = 0;
         foreach (var item in items)
         {
@@ -158,7 +160,7 @@ internal static partial class TranslatorBatch
                 currentChars = 0;
             }
 
-            current.Add(item);
+            current!.Add(item);
             currentChars += len;
         }
 
@@ -200,7 +202,7 @@ internal static partial class TranslatorBatch
     }
 
     /// <summary>Consumes and clears the most recent partial-fallback warning message, if any.</summary>
-    public static string ConsumePartialFallbackWarning()
+    public static string? ConsumePartialFallbackWarning()
         => Interlocked.Exchange(ref _pendingPartialWarning, null);
 
     /// <summary>

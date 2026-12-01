@@ -2,7 +2,10 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Threading;
 
@@ -92,23 +95,30 @@ public static class LightInpaint
         }
 
         // Region-local mask only (not bool[width*height]).
-        var unknown = new bool[interior];
-        LastRegionMaskLength = interior;
-        Array.Fill(unknown, true);
-        return TryInpaintCore(
-            pixels,
-            stride,
-            width,
-            height,
-            x0,
-            y0,
-            rw,
-            rh,
-            unknown,
-            interior,
-            radius,
-            filledMask: null,
-            cancellationToken);
+        bool[] unknown = ArrayPool<bool>.Shared.Rent(interior);
+        try
+        {
+            LastRegionMaskLength = interior;
+            Array.Fill(unknown, true, 0, interior);
+            return TryInpaintCore(
+                pixels,
+                stride,
+                width,
+                height,
+                x0,
+                y0,
+                rw,
+                rh,
+                unknown,
+                interior,
+                radius,
+                filledMask: null,
+                cancellationToken);
+        }
+        finally
+        {
+            ArrayPool<bool>.Shared.Return(unknown);
+        }
     }
 
     /// <summary>
@@ -169,57 +179,69 @@ public static class LightInpaint
             return false;
         }
 
-        var unknown = new bool[interior];
-        LastRegionMaskLength = interior;
-        int unknownCount = 0;
-        for (int y = 0; y < rh; y++)
+        bool[] unknown = ArrayPool<bool>.Shared.Rent(interior);
+        byte[]? filledMask = null;
+        try
         {
-            int maskRow = y * maskStride;
-            int localRow = y * rw;
-            for (int x = 0; x < rw; x++)
+            LastRegionMaskLength = interior;
+            int unknownCount = 0;
+            for (int y = 0; y < rh; y++)
             {
-                bool isInk = mask[maskRow + x] != 0;
-                unknown[localRow + x] = isInk;
-                if (isInk)
+                int maskRow = y * maskStride;
+                int localRow = y * rw;
+                for (int x = 0; x < rw; x++)
                 {
-                    unknownCount++;
+                    bool isInk = mask[maskRow + x] != 0;
+                    unknown[localRow + x] = isInk;
+                    if (isInk)
+                    {
+                        unknownCount++;
+                    }
                 }
             }
-        }
 
-        if (unknownCount == 0)
+            if (unknownCount == 0)
+            {
+                // Nothing marked: a successful no-op (caller keeps the real background).
+                return true;
+            }
+
+            if (unknownCount < MinInteriorPixels)
+            {
+                // Too few glyph pixels to peel; caller can solid-fill instead.
+                return false;
+            }
+
+            // Snapshot of the erased pixels for masked smoothing (unknown is mutated below).
+            filledMask = ArrayPool<byte>.Shared.Rent(interior);
+            for (int i = 0; i < interior; i++)
+            {
+                filledMask[i] = unknown[i] ? (byte)1 : (byte)0;
+            }
+
+            return TryInpaintCore(
+                pixels,
+                stride,
+                width,
+                height,
+                x0,
+                y0,
+                rw,
+                rh,
+                unknown,
+                unknownCount,
+                radius,
+                filledMask,
+                cancellationToken);
+        }
+        finally
         {
-            // Nothing marked: a successful no-op (caller keeps the real background).
-            return true;
+            ArrayPool<bool>.Shared.Return(unknown);
+            if (filledMask != null)
+            {
+                ArrayPool<byte>.Shared.Return(filledMask);
+            }
         }
-
-        if (unknownCount < MinInteriorPixels)
-        {
-            // Too few glyph pixels to peel; caller can solid-fill instead.
-            return false;
-        }
-
-        // Snapshot of the erased pixels for masked smoothing (unknown is mutated below).
-        var filledMask = new byte[interior];
-        for (int i = 0; i < interior; i++)
-        {
-            filledMask[i] = unknown[i] ? (byte)1 : (byte)0;
-        }
-
-        return TryInpaintCore(
-            pixels,
-            stride,
-            width,
-            height,
-            x0,
-            y0,
-            rw,
-            rh,
-            unknown,
-            unknownCount,
-            radius,
-            filledMask,
-            cancellationToken);
     }
 
     /// <summary>
@@ -239,7 +261,7 @@ public static class LightInpaint
         bool[] unknown,
         int unknownCount,
         int radius,
-        byte[] filledMask,
+        byte[]? filledMask,
         CancellationToken cancellationToken)
     {
         if (radius < 1)
@@ -249,96 +271,115 @@ public static class LightInpaint
 
         // Onion-peel frontier: seed from every unknown pixel that touches a known
         // one (rect mode: the perimeter; mask mode: every glyph outline).
-        var frontier = new List<int>(Math.Min(rw * rh, 4096));
-        var nextFrontier = new List<int>(Math.Min(rw * rh, 4096));
-        var queued = new bool[rw * rh];
-        SeedFrontier(unknown, queued, frontier, rw, rh, x0, y0, width, height);
-
-        int guard = unknownCount + 8;
-        byte[] estimates = Array.Empty<byte>();
-        while (unknownCount > 0 && guard-- > 0)
+        int area = rw * rh;
+        var frontier = new List<int>(Math.Min(area, 4096));
+        var nextFrontier = new List<int>(Math.Min(area, 4096));
+        bool[] queued = ArrayPool<bool>.Shared.Rent(area);
+        byte[]? estimates = null;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (frontier.Count == 0)
-            {
-                // Isolated islands — cannot propagate; caller should median-fill.
-                return false;
-            }
+            Array.Clear(queued, 0, area);
+            SeedFrontier(unknown, queued, frontier, rw, rh, x0, y0, width, height);
 
-            // Estimate all band pixels from the *current* known set, then commit,
-            // then expand the frontier (so same-band neighbors are not re-queued).
-            if (estimates.Length < frontier.Count * 4)
+            int guard = unknownCount + 8;
+            while (unknownCount > 0 && guard-- > 0)
             {
-                estimates = new byte[frontier.Count * 4];
-            }
-
-            for (int i = 0; i < frontier.Count; i++)
-            {
-                if ((i & 255) == 0)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (frontier.Count == 0)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
+                    // Isolated islands — cannot propagate; caller should median-fill.
+                    return false;
                 }
 
-                int li = frontier[i];
-                int lx = li % rw;
-                int ly = li / rw;
-                int x = x0 + lx;
-                int y = y0 + ly;
-                EstimatePixel(
-                    pixels,
-                    unknown,
-                    stride,
-                    width,
-                    height,
-                    x0,
-                    y0,
-                    rw,
-                    rh,
-                    x,
-                    y,
-                    radius,
-                    estimates,
-                    i * 4);
-            }
+                // Estimate all band pixels from the *current* known set, then commit,
+                // then expand the frontier (so same-band neighbors are not re-queued).
+                int needed = frontier.Count * 4;
+                if (estimates == null || estimates.Length < needed)
+                {
+                    if (estimates != null)
+                    {
+                        ArrayPool<byte>.Shared.Return(estimates);
+                    }
 
-            for (int i = 0; i < frontier.Count; i++)
+                    estimates = ArrayPool<byte>.Shared.Rent(needed);
+                }
+
+                for (int i = 0; i < frontier.Count; i++)
+                {
+                    if ((i & 255) == 0)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+
+                    int li = frontier[i];
+                    int lx = li % rw;
+                    int ly = li / rw;
+                    int x = x0 + lx;
+                    int y = y0 + ly;
+                    EstimatePixel(
+                        pixels,
+                        unknown,
+                        stride,
+                        width,
+                        height,
+                        x0,
+                        y0,
+                        rw,
+                        rh,
+                        x,
+                        y,
+                        radius,
+                        estimates,
+                        i * 4);
+                }
+
+                for (int i = 0; i < frontier.Count; i++)
+                {
+                    int li = frontier[i];
+                    int lx = li % rw;
+                    int ly = li / rw;
+                    int x = x0 + lx;
+                    int y = y0 + ly;
+                    int pi = (y * stride) + (x * 4);
+                    int ei = i * 4;
+                    pixels[pi] = estimates[ei];
+                    pixels[pi + 1] = estimates[ei + 1];
+                    pixels[pi + 2] = estimates[ei + 2];
+                    pixels[pi + 3] = 255;
+                    unknown[li] = false;
+                    queued[li] = false;
+                    unknownCount--;
+                }
+
+                nextFrontier.Clear();
+                for (int i = 0; i < frontier.Count; i++)
+                {
+                    int li = frontier[i];
+                    int lx = li % rw;
+                    int ly = li / rw;
+                    EnqueueUnknownNeighbors(
+                        unknown,
+                        queued,
+                        nextFrontier,
+                        rw,
+                        rh,
+                        lx,
+                        ly);
+                }
+
+                // Swap bands.
+                var swap = frontier;
+                frontier = nextFrontier;
+                nextFrontier = swap;
+            }
+        }
+        finally
+        {
+            ArrayPool<bool>.Shared.Return(queued);
+            if (estimates != null)
             {
-                int li = frontier[i];
-                int lx = li % rw;
-                int ly = li / rw;
-                int x = x0 + lx;
-                int y = y0 + ly;
-                int pi = (y * stride) + (x * 4);
-                int ei = i * 4;
-                pixels[pi] = estimates[ei];
-                pixels[pi + 1] = estimates[ei + 1];
-                pixels[pi + 2] = estimates[ei + 2];
-                pixels[pi + 3] = 255;
-                unknown[li] = false;
-                queued[li] = false;
-                unknownCount--;
+                ArrayPool<byte>.Shared.Return(estimates);
             }
-
-            nextFrontier.Clear();
-            for (int i = 0; i < frontier.Count; i++)
-            {
-                int li = frontier[i];
-                int lx = li % rw;
-                int ly = li / rw;
-                EnqueueUnknownNeighbors(
-                    unknown,
-                    queued,
-                    nextFrontier,
-                    rw,
-                    rh,
-                    lx,
-                    ly);
-            }
-
-            // Swap bands.
-            var swap = frontier;
-            frontier = nextFrontier;
-            nextFrontier = swap;
         }
 
         if (unknownCount != 0)
@@ -387,59 +428,66 @@ public static class LightInpaint
     {
         int rw = x1 - x0;
         int rh = y1 - y0;
-        var temp = new byte[rw * rh * 3];
-        for (int p = 0; p < passes; p++)
+        byte[] temp = ArrayPool<byte>.Shared.Rent(rw * rh * 3);
+        try
         {
-            for (int y = 0; y < rh; y++)
+            for (int p = 0; p < passes; p++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                int sy = y0 + y;
-                for (int x = 0; x < rw; x++)
+                for (int y = 0; y < rh; y++)
                 {
-                    int sx = x0 + x;
-                    int sb = 0, sg = 0, sr = 0, n = 0;
-                    for (int dy = -1; dy <= 1; dy++)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int sy = y0 + y;
+                    for (int x = 0; x < rw; x++)
                     {
-                        int qy = sy + dy;
-                        if (qy < 0 || qy >= height)
+                        int sx = x0 + x;
+                        int sb = 0, sg = 0, sr = 0, n = 0;
+                        for (int dy = -1; dy <= 1; dy++)
                         {
-                            continue;
-                        }
-
-                        for (int dx = -1; dx <= 1; dx++)
-                        {
-                            int qx = sx + dx;
-                            if (qx < 0 || qx >= width)
+                            int qy = sy + dy;
+                            if (qy < 0 || qy >= height)
                             {
                                 continue;
                             }
 
-                            int qi = (qy * stride) + (qx * 4);
-                            sb += pixels[qi];
-                            sg += pixels[qi + 1];
-                            sr += pixels[qi + 2];
-                            n++;
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int qx = sx + dx;
+                                if (qx < 0 || qx >= width)
+                                {
+                                    continue;
+                                }
+
+                                int qi = (qy * stride) + (qx * 4);
+                                sb += pixels[qi];
+                                sg += pixels[qi + 1];
+                                sr += pixels[qi + 2];
+                                n++;
+                            }
                         }
+
+                        int ti = ((y * rw) + x) * 3;
+                        temp[ti] = (byte)(sb / n);
+                        temp[ti + 1] = (byte)(sg / n);
+                        temp[ti + 2] = (byte)(sr / n);
                     }
-
-                    int ti = ((y * rw) + x) * 3;
-                    temp[ti] = (byte)(sb / n);
-                    temp[ti + 1] = (byte)(sg / n);
-                    temp[ti + 2] = (byte)(sr / n);
                 }
-            }
 
-            for (int y = 0; y < rh; y++)
-            {
-                for (int x = 0; x < rw; x++)
+                for (int y = 0; y < rh; y++)
                 {
-                    int pi = ((y0 + y) * stride) + ((x0 + x) * 4);
-                    int ti = ((y * rw) + x) * 3;
-                    pixels[pi] = temp[ti];
-                    pixels[pi + 1] = temp[ti + 1];
-                    pixels[pi + 2] = temp[ti + 2];
+                    for (int x = 0; x < rw; x++)
+                    {
+                        int pi = ((y0 + y) * stride) + ((x0 + x) * 4);
+                        int ti = ((y * rw) + x) * 3;
+                        pixels[pi] = temp[ti];
+                        pixels[pi + 1] = temp[ti + 1];
+                        pixels[pi + 2] = temp[ti + 2];
+                    }
                 }
             }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(temp);
         }
     }
 
@@ -461,69 +509,76 @@ public static class LightInpaint
         int passes,
         CancellationToken cancellationToken)
     {
-        var temp = new byte[rw * rh * 3];
-        for (int p = 0; p < passes; p++)
+        byte[] temp = ArrayPool<byte>.Shared.Rent(rw * rh * 3);
+        try
         {
-            for (int y = 0; y < rh; y++)
+            for (int p = 0; p < passes; p++)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                int sy = y0 + y;
-                for (int x = 0; x < rw; x++)
+                for (int y = 0; y < rh; y++)
                 {
-                    int ti = ((y * rw) + x) * 3;
-                    if (filledMask[(y * rw) + x] == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int sy = y0 + y;
+                    for (int x = 0; x < rw; x++)
                     {
-                        continue;
-                    }
-
-                    int sx = x0 + x;
-                    int sb = 0, sg = 0, sr = 0, n = 0;
-                    for (int dy = -1; dy <= 1; dy++)
-                    {
-                        int qy = sy + dy;
-                        if (qy < 0 || qy >= height)
+                        int ti = ((y * rw) + x) * 3;
+                        if (filledMask[(y * rw) + x] == 0)
                         {
                             continue;
                         }
 
-                        for (int dx = -1; dx <= 1; dx++)
+                        int sx = x0 + x;
+                        int sb = 0, sg = 0, sr = 0, n = 0;
+                        for (int dy = -1; dy <= 1; dy++)
                         {
-                            int qx = sx + dx;
-                            if (qx < 0 || qx >= width)
+                            int qy = sy + dy;
+                            if (qy < 0 || qy >= height)
                             {
                                 continue;
                             }
 
-                            int qi = (qy * stride) + (qx * 4);
-                            sb += pixels[qi];
-                            sg += pixels[qi + 1];
-                            sr += pixels[qi + 2];
-                            n++;
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int qx = sx + dx;
+                                if (qx < 0 || qx >= width)
+                                {
+                                    continue;
+                                }
+
+                                int qi = (qy * stride) + (qx * 4);
+                                sb += pixels[qi];
+                                sg += pixels[qi + 1];
+                                sr += pixels[qi + 2];
+                                n++;
+                            }
                         }
+
+                        temp[ti] = (byte)(sb / n);
+                        temp[ti + 1] = (byte)(sg / n);
+                        temp[ti + 2] = (byte)(sr / n);
                     }
-
-                    temp[ti] = (byte)(sb / n);
-                    temp[ti + 1] = (byte)(sg / n);
-                    temp[ti + 2] = (byte)(sr / n);
                 }
-            }
 
-            for (int y = 0; y < rh; y++)
-            {
-                for (int x = 0; x < rw; x++)
+                for (int y = 0; y < rh; y++)
                 {
-                    if (filledMask[(y * rw) + x] == 0)
+                    for (int x = 0; x < rw; x++)
                     {
-                        continue;
-                    }
+                        if (filledMask[(y * rw) + x] == 0)
+                        {
+                            continue;
+                        }
 
-                    int pi = ((y0 + y) * stride) + ((x0 + x) * 4);
-                    int ti = ((y * rw) + x) * 3;
-                    pixels[pi] = temp[ti];
-                    pixels[pi + 1] = temp[ti + 1];
-                    pixels[pi + 2] = temp[ti + 2];
+                        int pi = ((y0 + y) * stride) + ((x0 + x) * 4);
+                        int ti = ((y * rw) + x) * 3;
+                        pixels[pi] = temp[ti];
+                        pixels[pi + 1] = temp[ti + 1];
+                        pixels[pi + 2] = temp[ti + 2];
+                    }
                 }
             }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(temp);
         }
     }
 
@@ -791,7 +846,7 @@ public static class LightInpaint
     }
 
     private static void EstimatePixel(
-        Span<byte> pixels,
+        ReadOnlySpan<byte> pixels,
         bool[] unknown,
         int stride,
         int width,

@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Buffers;
 using System.Runtime.InteropServices;
@@ -44,7 +46,7 @@ internal static class ScrollWindowCapture
         int physicalY,
         int width,
         int height,
-        out CapturedFrame frame)
+        out CapturedFrame? frame)
     {
         frame = null;
         if (windowHwnd == IntPtr.Zero || width <= 0 || height <= 0)
@@ -219,16 +221,16 @@ internal static class ScrollWindowCapture
         int cropY,
         int width,
         int height,
-        out CapturedFrame frame)
+        out CapturedFrame? frame)
     {
         frame = null;
-        if (!WinRtGraphicsCapture.TryCaptureWindow(windowHwnd, captureCursor: false, out CapturedFrame full)
+        if (!WinRtGraphicsCapture.TryCaptureWindow(windowHwnd, captureCursor: false, out CapturedFrame? full)
             || full == null)
         {
             return false;
         }
 
-        byte[] crop = null;
+        byte[]? crop = null;
         try
         {
             if (full.Width < cropX + width || full.Height < cropY + height)
@@ -291,7 +293,7 @@ internal static class ScrollWindowCapture
         int cropY,
         int width,
         int height,
-        out CapturedFrame frame)
+        out CapturedFrame? frame)
     {
         frame = null;
         IntPtr screenDc = Win32.GetDC(IntPtr.Zero);
@@ -303,7 +305,7 @@ internal static class ScrollWindowCapture
         IntPtr memDc = IntPtr.Zero;
         IntPtr dib = IntPtr.Zero;
         IntPtr old = IntPtr.Zero;
-        byte[] crop = null;
+        byte[]? crop = null;
         try
         {
             memDc = Win32.CreateCompatibleDC(screenDc);

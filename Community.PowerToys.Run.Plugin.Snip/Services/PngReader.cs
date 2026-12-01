@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.IO;
 using System.Windows.Media.Imaging;
@@ -45,7 +47,7 @@ public static class PngReader
     /// calling thread (no WPF control affinity needed). Null when the bytes are
     /// not a decodable image.
     /// </summary>
-    public static BitmapSource DecodeFrozen(byte[] png)
+    public static BitmapSource? DecodeFrozen(byte[] png)
     {
         ArgumentNullException.ThrowIfNull(png);
         try

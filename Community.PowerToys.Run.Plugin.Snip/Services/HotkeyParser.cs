@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -26,7 +28,7 @@ internal static class HotkeyParser
     /// Tries to parse a display string into Win32 modifiers + virtual-key code.
     /// </summary>
     /// <returns>True when empty (disabled) or a valid modifier+key combination.</returns>
-    public static bool TryParse(string text, out uint modifiers, out uint virtualKey, out string error)
+    public static bool TryParse(string text, out uint modifiers, out uint virtualKey, out string? error)
     {
         modifiers = 0;
         virtualKey = 0;

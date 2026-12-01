@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -42,6 +44,7 @@ public sealed class TencentTranslateTranslator : ITranslator, IDisposable
         "ru", "pt", "vi", "id", "th", "ms", "ar", "hi",
     };
 
+    private static readonly SocketsHttpHandler SharedHandler = new() { PooledConnectionLifetime = TimeSpan.FromMinutes(10) };
     private readonly HttpClient _http;
     private readonly bool _ownsClient;
     private readonly string _secretId;
@@ -56,8 +59,8 @@ public sealed class TencentTranslateTranslator : ITranslator, IDisposable
         string secretId,
         string secretKey,
         string region,
-        HttpClient httpClient = null,
-        Func<DateTimeOffset> clock = null)
+        HttpClient? httpClient = null,
+        Func<DateTimeOffset>? clock = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(secretId);
         ArgumentException.ThrowIfNullOrWhiteSpace(secretKey);
@@ -74,7 +77,7 @@ public sealed class TencentTranslateTranslator : ITranslator, IDisposable
         }
         else
         {
-            _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            _http = new HttpClient(SharedHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
             _ownsClient = true;
         }
     }
@@ -193,7 +196,7 @@ public sealed class TencentTranslateTranslator : ITranslator, IDisposable
     public async Task<IReadOnlyList<string>> TranslateAsync(
         IReadOnlyList<string> texts,
         string targetLanguage,
-        IProgress<TranslatorProgress> progress = null,
+        IProgress<TranslatorProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(texts);
@@ -226,7 +229,7 @@ public sealed class TencentTranslateTranslator : ITranslator, IDisposable
         LastPartialFallbackCount = 0;
         int completed = 0;
         int failedLines = 0;
-        TranslatorException firstFailure = null;
+        TranslatorException? firstFailure = null;
         var chunks = TranslatorBatch.Chunk(work, TranslatorBatch.HttpMaxLines, TranslatorBatch.HttpMaxChars);
 
         // Remote round-trips dominate; run a few chunks at a time (3 keeps the
@@ -403,8 +406,8 @@ public sealed class TencentTranslateTranslator : ITranslator, IDisposable
 
             if (body.TryGetProperty("Error", out var error))
             {
-                string code = error.TryGetProperty("Code", out var c) ? c.GetString() : null;
-                string message = error.TryGetProperty("Message", out var m) ? m.GetString() : null;
+                string? code = error.TryGetProperty("Code", out var c) ? c.GetString() : null;
+                string? message = error.TryGetProperty("Message", out var m) ? m.GetString() : null;
                 throw new TranslatorException($"{Properties.Resources.tr_err_tencent} {code}: {message}".TrimEnd());
             }
 

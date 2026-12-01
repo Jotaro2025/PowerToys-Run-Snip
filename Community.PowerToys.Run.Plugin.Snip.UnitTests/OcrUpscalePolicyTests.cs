@@ -163,7 +163,7 @@ public class PngReaderTests
     {
         var decoded = await System.Threading.Tasks.Task.Run(() => PngReader.DecodeFrozen(new byte[] { 1, 2, 3, 4 }));
         Assert.IsNull(decoded);
-        await Assert.ThrowsExceptionAsync<ArgumentNullException>(
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(
             () => System.Threading.Tasks.Task.Run(() => PngReader.DecodeFrozen(null)));
     }
 }

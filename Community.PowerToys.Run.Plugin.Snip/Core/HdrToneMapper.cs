@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -29,7 +31,7 @@ internal static class HdrToneMapper
 
     /// <summary>LUT cache: white level changes only when the HDR display state does.</summary>
     private static readonly object LutLock = new();
-    private static byte[] _cachedLut;
+    private static byte[]? _cachedLut;
     private static double _cachedScale;
     private static double _cachedMaxInput;
 

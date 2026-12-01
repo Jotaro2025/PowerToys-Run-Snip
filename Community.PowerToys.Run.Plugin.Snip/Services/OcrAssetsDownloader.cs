@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.IO;
 using System.IO.Compression;
@@ -49,6 +51,7 @@ public static class OcrAssetsDownloader
     public static string AzureChinaCdnUrl
         => $"https://nuget.cdn.azure.cn/v3/flatcontainer/{PackageId}/{PackageVersion}/{PackageId}.{PackageVersion}.nupkg";
 
+    private static readonly SocketsHttpHandler SharedHandler = new() { PooledConnectionLifetime = TimeSpan.FromMinutes(10) };
     private static readonly HttpClient Http = CreateClient();
 
     private static readonly (string Name, string Url)[] DownloadSources =
@@ -70,28 +73,28 @@ public static class OcrAssetsDownloader
     /// Ensures a usable <c>wco_data</c> exists (plugin folder or LocalAppData cache).
     /// Downloads the WeChatOcr nupkg and extracts <c>content/wco_data</c> when needed.
     /// </summary>
-    public static Task<(bool Ok, string Path, string Error)> EnsureDownloadedAsync(
-        IProgress<OcrAssetsDownloadProgress> progress = null,
+    public static Task<(bool Ok, string? Path, string? Error)> EnsureDownloadedAsync(
+        IProgress<OcrAssetsDownloadProgress>? progress = null,
         bool force = false,
         CancellationToken cancellationToken = default)
         => EnsureDownloadedAsync(Http, DefaultCacheDirectory, progress, force, cancellationToken);
 
     /// <summary>Test / DI entry with injectable client and target directory.</summary>
-    internal static Task<(bool Ok, string Path, string Error)> EnsureDownloadedAsync(
+    internal static Task<(bool Ok, string? Path, string? Error)> EnsureDownloadedAsync(
         HttpClient httpClient,
         string cacheDirectory,
-        IProgress<OcrAssetsDownloadProgress> progress = null,
+        IProgress<OcrAssetsDownloadProgress>? progress = null,
         bool force = false,
         CancellationToken cancellationToken = default)
         => EnsureDownloadedAsync(httpClient, cacheDirectory, ExpectedSha256, DownloadSources, progress, force, cancellationToken);
 
     /// <summary>Test entry: injectable expected hash and download sources.</summary>
-    internal static async Task<(bool Ok, string Path, string Error)> EnsureDownloadedAsync(
+    internal static async Task<(bool Ok, string? Path, string? Error)> EnsureDownloadedAsync(
         HttpClient httpClient,
         string cacheDirectory,
         string expectedSha256,
         (string Name, string Url)[] sources,
-        IProgress<OcrAssetsDownloadProgress> progress = null,
+        IProgress<OcrAssetsDownloadProgress>? progress = null,
         bool force = false,
         CancellationToken cancellationToken = default)
     {
@@ -123,12 +126,12 @@ public static class OcrAssetsDownloader
         DownloadCacheTransaction.RecoverDirectory(DefaultCacheDirectory, IsComplete);
     }
 
-    private static async Task<(bool Ok, string Path, string Error)> EnsureDownloadedCoreAsync(
+    private static async Task<(bool Ok, string? Path, string? Error)> EnsureDownloadedCoreAsync(
         HttpClient httpClient,
         string cacheDirectory,
         string expectedSha256,
         (string Name, string Url)[] sources,
-        IProgress<OcrAssetsDownloadProgress> progress,
+        IProgress<OcrAssetsDownloadProgress>? progress,
         bool force,
         CancellationToken cancellationToken)
     {
@@ -144,7 +147,7 @@ public static class OcrAssetsDownloader
             }
         }
 
-        string parent = Path.GetDirectoryName(cacheDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        string? parent = Path.GetDirectoryName(cacheDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrEmpty(parent))
         {
             return (false, null, "Invalid OCR cache path.");
@@ -172,7 +175,7 @@ public static class OcrAssetsDownloader
 
             Directory.CreateDirectory(staging);
 
-            Exception lastError = null;
+            Exception? lastError = null;
             foreach (var (name, url) in sources)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -283,7 +286,7 @@ public static class OcrAssetsDownloader
                 }
             }
 
-            string relative = TryGetWcoRelativePath(entry.FullName);
+            string? relative = TryGetWcoRelativePath(entry.FullName);
             if (relative == null)
             {
                 continue;
@@ -300,7 +303,7 @@ public static class OcrAssetsDownloader
                 throw new InvalidOperationException($"Refusing to extract outside OCR cache: {entry.FullName}");
             }
 
-            string destDir = Path.GetDirectoryName(dest);
+            string? destDir = Path.GetDirectoryName(dest);
             if (!string.IsNullOrEmpty(destDir))
             {
                 Directory.CreateDirectory(destDir);
@@ -311,7 +314,7 @@ public static class OcrAssetsDownloader
     }
 
     /// <summary>Maps a nupkg entry path to a path relative to <c>wco_data</c>, or null if not an OCR asset.</summary>
-    internal static string TryGetWcoRelativePath(string entryFullName)
+    internal static string? TryGetWcoRelativePath(string entryFullName)
     {
         if (string.IsNullOrEmpty(entryFullName))
         {
@@ -366,7 +369,7 @@ public static class OcrAssetsDownloader
         string url,
         string targetPath,
         string sourceName,
-        IProgress<OcrAssetsDownloadProgress> progress,
+        IProgress<OcrAssetsDownloadProgress>? progress,
         CancellationToken cancellationToken)
     {
         using var response = await httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
@@ -398,7 +401,7 @@ public static class OcrAssetsDownloader
 
     private static HttpClient CreateClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+        var client = new HttpClient(SharedHandler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(30) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("PowerToys-Run-Snip-OCR/" + PackageVersion);
         return client;
     }
@@ -435,7 +438,7 @@ public static class OcrAssetsDownloader
 /// <summary>Progress snapshot for <see cref="OcrAssetsDownloader.EnsureDownloadedAsync"/>.</summary>
 public readonly struct OcrAssetsDownloadProgress
 {
-    public OcrAssetsDownloadProgress(long downloadedBytes, long? totalBytes, bool done, string phase, string sourceName = null)
+    public OcrAssetsDownloadProgress(long downloadedBytes, long? totalBytes, bool done, string phase, string? sourceName = null)
     {
         DownloadedBytes = downloadedBytes;
         TotalBytes = totalBytes;
@@ -453,7 +456,7 @@ public readonly struct OcrAssetsDownloadProgress
     /// <summary><c>download</c>, <c>extract</c>, or <c>ready</c>.</summary>
     public string Phase { get; }
 
-    public string SourceName { get; }
+    public string? SourceName { get; }
 
     public double Percent
         => TotalBytes is > 0 ? Math.Clamp(100.0 * DownloadedBytes / TotalBytes.Value, 0, 100) : 0;

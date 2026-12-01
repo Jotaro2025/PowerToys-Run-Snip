@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -46,7 +48,7 @@ public sealed class PreferWinRtCaptureService : ICaptureService
             IReadOnlyList<ScreenInfo> physical = Win32CaptureService.PhysicalScreens(_gdi.GetScreens());
             if (physical.Any(s => WinRtGraphicsCapture.NeedsHdrToneMapping(s.Handle)))
             {
-                CapturedFrame composed = TryComposeVirtualDesktop(physical, screen.Bounds);
+                CapturedFrame? composed = TryComposeVirtualDesktop(physical, screen.Bounds);
                 if (composed != null)
                 {
                     return composed;
@@ -78,7 +80,7 @@ public sealed class PreferWinRtCaptureService : ICaptureService
     /// monitor is HDR: a single GDI BitBlt of the union would clip SDR white on
     /// that monitor and produce washed-out colors.
     /// </summary>
-    private static CapturedFrame TryComposeVirtualDesktop(IReadOnlyList<ScreenInfo> physical, Rect bounds)
+    private static CapturedFrame? TryComposeVirtualDesktop(IReadOnlyList<ScreenInfo> physical, Rect bounds)
     {
         int width = (int)Math.Round(bounds.Width);
         int height = (int)Math.Round(bounds.Height);
@@ -98,7 +100,7 @@ public sealed class PreferWinRtCaptureService : ICaptureService
 
             foreach (ScreenInfo monitor in physical)
             {
-                if (!WinRtGraphicsCapture.TryCaptureMonitor(monitor.Handle, captureCursor: true, out CapturedFrame frame)
+                if (!WinRtGraphicsCapture.TryCaptureMonitor(monitor.Handle, captureCursor: true, out CapturedFrame? frame)
                     || frame == null)
                 {
                     return null;

@@ -28,7 +28,7 @@ public static class ClipboardService
     /// non-empty, clipboard PNG is taken from this buffer — no second
     /// <see cref="PngBitmapEncoder"/> pass.
     /// </param>
-    public static void CopyBitmap(BitmapSource bitmap, byte[] pngBytes = null)
+    public static void CopyBitmap(BitmapSource bitmap, byte[]? pngBytes = null)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
 
@@ -71,7 +71,7 @@ public static class ClipboardService
     /// </summary>
     public static async Task CopyBitmapAsync(
         BitmapSource bitmap,
-        byte[] pngBytes = null,
+        byte[]? pngBytes = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
@@ -114,11 +114,11 @@ public static class ClipboardService
 
     private sealed class ClipboardPayload : IDisposable
     {
-        public byte[] RentedDib { get; set; }
+        public byte[]? RentedDib { get; set; }
 
         public int DibLength { get; init; }
 
-        public byte[] Png { get; init; }
+        public byte[]? Png { get; init; }
 
         public void Dispose()
         {
@@ -130,7 +130,7 @@ public static class ClipboardService
         }
     }
 
-    private static ClipboardPayload BuildClipboardPayload(BitmapSource bitmap, byte[] existingPng)
+    private static ClipboardPayload BuildClipboardPayload(BitmapSource bitmap, byte[]? existingPng)
     {
         int width = bitmap.PixelWidth;
         int height = bitmap.PixelHeight;

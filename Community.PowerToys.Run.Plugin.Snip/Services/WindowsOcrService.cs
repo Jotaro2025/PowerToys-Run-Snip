@@ -116,7 +116,7 @@ public static class WindowsOcrService
     /// <summary>
     /// Soft tip when the PNG is taller than one MaxImageDimension (Windows tiles; WeChat may struggle).
     /// </summary>
-    internal static string TryBuildTallPreferWindowsHint(int pixelHeight, int maxImageDimension = 0)
+    internal static string? TryBuildTallPreferWindowsHint(int pixelHeight, int maxImageDimension = 0)
     {
         int max = maxImageDimension > 0 ? maxImageDimension : 10000;
         if (pixelHeight <= max)
@@ -131,7 +131,7 @@ public static class WindowsOcrService
     }
 
     /// <summary>Consumes the last truncate tip from <see cref="RecognizeLinesAsync"/> (UI status).</summary>
-    public static string ConsumeTallImageHint()
+    public static string? ConsumeTallImageHint()
     {
         var tip = _tallImageHint;
         _tallImageHint = null;

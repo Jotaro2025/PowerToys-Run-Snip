@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Community.PowerToys.Run.Plugin.Snip.Benchmarks/Community.PowerToys.Run.Plugin.Snip.Benchmarks.csproj" />
+  <Project Path="Community.PowerToys.Run.Plugin.Snip.UnitTests/Community.PowerToys.Run.Plugin.Snip.UnitTests.csproj" />
+  <Project Path="Community.PowerToys.Run.Plugin.Snip/Community.PowerToys.Run.Plugin.Snip.csproj" />
+</Solution>

@@ -175,11 +175,11 @@ internal static class QrAndBarcodeScanner
             return;
         }
 
-        if (TryDecodeQrFromBinary(bin, width, height, out string text, out RectInt box, cancellationToken)
+        if (TryDecodeQrFromBinary(bin, width, height, out string? text, out RectInt box, cancellationToken)
             && !string.IsNullOrEmpty(text)
             && !results.Any(r => r.Format == "QR" && r.Text == text))
         {
-            TryNormalizeHttpUrl(text, out Uri uri);
+            TryNormalizeHttpUrl(text, out Uri? uri);
             results.Add(new ScanResult("QR", text, uri));
         }
 
@@ -263,7 +263,7 @@ internal static class QrAndBarcodeScanner
     /// <summary>
     /// Checks whether <paramref name="text"/> is a valid <c>http://</c> or <c>https://</c> URL.
     /// </summary>
-    public static bool TryNormalizeHttpUrl(string text, out Uri uri)
+    public static bool TryNormalizeHttpUrl(string text, out Uri? uri)
     {
         uri = null;
         if (string.IsNullOrWhiteSpace(text))
@@ -512,7 +512,7 @@ internal static class QrAndBarcodeScanner
         ReadOnlySpan<byte> binary,
         int width,
         int height,
-        out string decoded,
+        out string? decoded,
         out RectInt bbox,
         CancellationToken cancellationToken)
     {
@@ -646,7 +646,7 @@ internal static class QrAndBarcodeScanner
         return TryDecodeQrBitstream(codewords, version, out decoded);
     }
 
-    private static bool TryDecodeQrBitstream(ReadOnlySpan<byte> codewords, int version, out string text)
+    private static bool TryDecodeQrBitstream(ReadOnlySpan<byte> codewords, int version, out string? text)
     {
         text = null;
         int bitPos = 0;
@@ -830,7 +830,7 @@ internal static class QrAndBarcodeScanner
         ReadOnlySpan<byte> binary,
         int width,
         int height,
-        out string text,
+        out string? text,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

@@ -40,20 +40,20 @@ public sealed class AnnotationCanvas : FrameworkElement
 
     private Point? _start;
     private bool _dragging;
-    private Annotation _livePreview;
+    private Annotation? _livePreview;
 
     private AnnotationEditor.HandleKind? _editHandle;
     private Point _editStartPoint;
-    private Annotation _editSnapshot;
+    private Annotation? _editSnapshot;
     private Rect _editStartBounds;
     private DateTime _lastClickUtc;
     private int _lastClickIndex = -1;
 
-    private TextBox _inlineTextBox;
+    private TextBox? _inlineTextBox;
     private int _inlineTextIndex = -1;
 
     /// <summary>Reusable BGRA overlay for mosaic tiles (avoids per-tile SolidColorBrush).</summary>
-    private WriteableBitmap _mosaicOverlay;
+    private WriteableBitmap? _mosaicOverlay;
 
     /// <summary>Throttle mosaic drag invalidates (~1/frame).</summary>
     private DateTime _lastMosaicInvalidateUtc = DateTime.MinValue;
@@ -71,7 +71,7 @@ public sealed class AnnotationCanvas : FrameworkElement
 
     public string ActiveTool { get; set; } = ToolIds.Rect;
 
-    public System.Windows.Media.Imaging.WriteableBitmap SourceBitmap { get; set; }
+    public System.Windows.Media.Imaging.WriteableBitmap? SourceBitmap { get; set; }
 
     /// <summary>Offset of the source bitmap inside this canvas (logical units).</summary>
     public Point SourceOffset { get; set; }
@@ -87,7 +87,7 @@ public sealed class AnnotationCanvas : FrameworkElement
 
     public int UndoLimit { get; set; } = 50;
 
-    public event EventHandler<Annotation> Committed;
+    public event EventHandler<Annotation>? Committed;
 
     /// <summary>Raised when undo/redo availability changes. Argument is unused; query <see cref="UndoDepth"/> / <see cref="RedoDepth"/>.</summary>
     public event EventHandler HistoryChanged;

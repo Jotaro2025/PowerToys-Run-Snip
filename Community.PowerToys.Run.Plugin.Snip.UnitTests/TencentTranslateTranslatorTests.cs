@@ -71,8 +71,8 @@ public class TencentTranslateTranslatorTests
         Assert.AreEqual("ja", TencentTranslateTranslator.ResolveLanguageCode("日语"));
         Assert.AreEqual("ko", TencentTranslateTranslator.ResolveLanguageCode("한국어"));
         Assert.AreEqual("de", TencentTranslateTranslator.ResolveLanguageCode("德语"));
-        Assert.ThrowsException<TranslatorException>(() => TencentTranslateTranslator.ResolveLanguageCode("Klingon"));
-        Assert.ThrowsException<TranslatorException>(() => TencentTranslateTranslator.ResolveLanguageCode(" "));
+        Assert.ThrowsExactly<TranslatorException>(() => TencentTranslateTranslator.ResolveLanguageCode("Klingon"));
+        Assert.ThrowsExactly<TranslatorException>(() => TencentTranslateTranslator.ResolveLanguageCode(" "));
     }
 
     [TestMethod]
@@ -120,7 +120,7 @@ public class TencentTranslateTranslatorTests
         using var http = new HttpClient(handler);
         using var translator = new TencentTranslateTranslator("id", "key", "ap-guangzhou", http);
 
-        var ex = await Assert.ThrowsExceptionAsync<TranslatorException>(
+        var ex = await Assert.ThrowsExactlyAsync<TranslatorException>(
             () => translator.TranslateAsync(new[] { "one" }, "en"));
         StringAssert.Contains(ex.Message, "AuthFailure.SignatureFailure");
     }
@@ -136,7 +136,7 @@ public class TencentTranslateTranslatorTests
         using var http = new HttpClient(handler);
         using var translator = new TencentTranslateTranslator("id", "key", "ap-guangzhou", http);
 
-        await Assert.ThrowsExceptionAsync<TranslatorException>(
+        await Assert.ThrowsExactlyAsync<TranslatorException>(
             () => translator.TranslateAsync(new[] { "one", "two" }, "en"));
     }
 

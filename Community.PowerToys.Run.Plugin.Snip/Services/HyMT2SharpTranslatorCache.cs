@@ -22,13 +22,13 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 public static class HyMT2SharpTranslatorCache
 {
     private static readonly object Sync = new object();
-    private static HyMT2SharpTranslator _instance;
-    private static string _ggufPath;
-    private static string _modelIdentity;
+    private static HyMT2SharpTranslator? _instance;
+    private static string? _ggufPath;
+    private static string? _modelIdentity;
     private static HyMtBackendKind _backend;
     private static TimeSpan _idleTimeout = TimeSpan.FromMinutes(DefaultIdleUnloadMinutes);
     private static DateTime _lastTouchUtc = DateTime.UtcNow;
-    private static Timer _idleTimer;
+    private static Timer? _idleTimer;
 
     /// <summary>Default idle minutes before the cached model is unloaded (0 = never).</summary>
     public const int DefaultIdleUnloadMinutes = 10;

@@ -22,9 +22,9 @@ public class CaptureBuffersTests
     [TestMethod]
     public void BgraByteCountRejectsNonPositive()
     {
-        _ = Assert.ThrowsException<ArgumentOutOfRangeException>(() => CaptureBuffers.BgraStride(0));
-        _ = Assert.ThrowsException<ArgumentOutOfRangeException>(() => CaptureBuffers.BgraByteCount(16, 0));
-        _ = Assert.ThrowsException<ArgumentOutOfRangeException>(() => CaptureBuffers.BgraByteCount(-1, 10));
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => CaptureBuffers.BgraStride(0));
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => CaptureBuffers.BgraByteCount(16, 0));
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => CaptureBuffers.BgraByteCount(-1, 10));
     }
 
     [TestMethod]
@@ -42,9 +42,9 @@ public class CaptureBuffersTests
     [TestMethod]
     public void TopDownBgraInfoRejectsEmpty()
     {
-        _ = Assert.ThrowsException<ArgumentOutOfRangeException>(
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(
             () => CaptureBuffers.CreateTopDownBgraInfo(0, 10));
-        _ = Assert.ThrowsException<ArgumentOutOfRangeException>(
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(
             () => CaptureBuffers.CreateTopDownBgraInfo(10, -1));
     }
 }

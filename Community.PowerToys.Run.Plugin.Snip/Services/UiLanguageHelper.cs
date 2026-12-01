@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Globalization;
 
@@ -68,7 +70,7 @@ internal static class UiLanguageHelper
     /// Culture name Apply would force, or <c>null</c> when following system
     /// (<see cref="Properties.Resources.Culture"/> cleared).
     /// </summary>
-    public static string ResolveCultureName(string uiLanguage)
+    public static string? ResolveCultureName(string uiLanguage)
     {
         return Normalize(uiLanguage) switch
         {
@@ -82,7 +84,7 @@ internal static class UiLanguageHelper
     /// Culture Apply would assign to <see cref="Properties.Resources.Culture"/>,
     /// or <c>null</c> for system (follow <see cref="CultureInfo.CurrentUICulture"/>).
     /// </summary>
-    public static CultureInfo ResolveCulture(string uiLanguage)
+    public static CultureInfo? ResolveCulture(string uiLanguage)
     {
         var name = ResolveCultureName(uiLanguage);
         return name == null ? null : CultureInfo.GetCultureInfo(name);

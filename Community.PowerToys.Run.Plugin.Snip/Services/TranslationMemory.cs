@@ -38,8 +38,8 @@ public static class TranslationMemory
     private static long _revision;
     private static long _writtenRevision;
 
-    private static Dictionary<string, Entry> _entries;
-    private static string _pathOverride;
+    private static Dictionary<string, Entry>? _entries;
+    private static string? _pathOverride;
 
     /// <summary>Number of cached pairs currently held in memory.</summary>
     public static int Count
@@ -203,7 +203,7 @@ public static class TranslationMemory
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                string directory = Path.GetDirectoryName(path);
+                string? directory = Path.GetDirectoryName(path);
                 if (string.IsNullOrEmpty(directory))
                 {
                     return;
@@ -348,16 +348,16 @@ public static class TranslationMemory
 
     private sealed class Entry
     {
-        public string Value { get; set; }
+        public string Value { get; set; } = string.Empty;
 
         public long LastUsedUtcTicks { get; set; }
     }
 
     private sealed class EntryDto
     {
-        public string Key { get; set; }
+        public string Key { get; set; } = string.Empty;
 
-        public string Value { get; set; }
+        public string Value { get; set; } = string.Empty;
 
         public long LastUsedUtcTicks { get; set; }
     }

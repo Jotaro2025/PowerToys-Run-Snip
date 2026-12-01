@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -167,7 +169,7 @@ internal sealed class GifRecordingSession : IDisposable
         }
     }
 
-    public Task<byte[]> StopAndEncodeAsync()
+    public Task<byte[]?> StopAndEncodeAsync()
     {
         lock (_sync)
         {
@@ -188,7 +190,7 @@ internal sealed class GifRecordingSession : IDisposable
         }
     }
 
-    private async Task<byte[]> EncodeBytesAsync()
+    private async Task<byte[]?> EncodeBytesAsync()
     {
         await _loop.ConfigureAwait(false);
         try

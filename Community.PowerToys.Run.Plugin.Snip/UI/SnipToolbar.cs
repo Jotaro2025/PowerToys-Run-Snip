@@ -46,9 +46,9 @@ public sealed class SnipToolbar : Border
     private readonly ToolbarButton _cancelButton;
     private readonly ToolbarButton _confirmButton;
     private readonly ToolbarButton _saveButton;
-    private string _tipCancelDefault;
-    private string _tipDoneDefault;
-    private string _tipSaveDefault;
+    private string _tipCancelDefault = string.Empty;
+    private string _tipDoneDefault = string.Empty;
+    private string _tipSaveDefault = string.Empty;
     private bool _scrollTilesPending;
 
     public SnipToolbar(EditRequest request)

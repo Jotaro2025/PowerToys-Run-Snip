@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -24,7 +26,7 @@ public static class TranslationPipeline
         ITranslator translator,
         SnipSettings settings,
         IReadOnlyList<string> sources,
-        IProgress<TranslatorProgress> progress = null,
+        IProgress<TranslatorProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(translator);

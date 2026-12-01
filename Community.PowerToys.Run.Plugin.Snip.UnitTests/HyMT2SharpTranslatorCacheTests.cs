@@ -99,7 +99,7 @@ public class HyMT2SharpTranslatorCacheTests
         Assert.IsTrue(HyMT2SharpTranslatorCache.IsCached(path, HyMtBackendKind.Vulkan));
         Assert.IsFalse(HyMT2SharpTranslatorCache.IsCached(path, HyMtBackendKind.Cpu));
 
-        await Assert.ThrowsExceptionAsync<ObjectDisposedException>(
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(
             () => first.TranslateAsync(new[] { "hi" }, "English"));
     }
 
@@ -145,7 +145,7 @@ public class HyMT2SharpTranslatorCacheTests
 
         Assert.IsFalse(HyMT2SharpTranslatorCache.IsCached(path, HyMtBackendKind.Cpu));
 
-        await Assert.ThrowsExceptionAsync<ObjectDisposedException>(
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(
             () => instance.TranslateAsync(new[] { "hi" }, "English"));
     }
 

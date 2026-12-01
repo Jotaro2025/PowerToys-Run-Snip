@@ -2,7 +2,10 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -38,7 +41,7 @@ public static class SimdPaddleOcrService
     /// Reused OCR pipeline: loading the DET/CLS/REC models costs the most on the
     /// first call. Owned by <see cref="Gate"/>; disposed on plugin teardown.
     /// </summary>
-    private static PaddleOcrAll _sharedOcr;
+    private static PaddleOcrAll? _sharedOcr;
 
     /// <summary>Backend the current <see cref="_sharedOcr"/> was built for.</summary>
     private static OcrBackendKind _activeBackend = OcrBackendKind.Cpu;
@@ -199,18 +202,26 @@ public static class SimdPaddleOcrService
             }
 
             int stride = bgra.PixelWidth * 4;
-            var pixels = new byte[stride * bgra.PixelHeight];
-            bgra.CopyPixels(pixels, stride, 0);
+            int byteCount = checked(stride * bgra.PixelHeight);
+            byte[] pixels = ArrayPool<byte>.Shared.Rent(byteCount);
+            try
+            {
+                bgra.CopyPixels(pixels, stride, 0);
 
-            var ocr = GetOrCreateOcr(backend);
-            cancellationToken.ThrowIfCancellationRequested();
-            PaddleOcrResult result = ocr.Run(
-                pixels,
-                bgra.PixelWidth,
-                bgra.PixelHeight,
-                stride,
-                ImagePixelFormat.Bgra32);
-            return ExtractLines(result);
+                var ocr = GetOrCreateOcr(backend);
+                cancellationToken.ThrowIfCancellationRequested();
+                PaddleOcrResult result = ocr.Run(
+                    pixels.AsSpan(0, byteCount),
+                    bgra.PixelWidth,
+                    bgra.PixelHeight,
+                    stride,
+                    ImagePixelFormat.Bgra32);
+                return ExtractLines(result);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(pixels);
+            }
         }
         catch (Exception ex) when (ex is not OcrException && ex is not OperationCanceledException)
         {

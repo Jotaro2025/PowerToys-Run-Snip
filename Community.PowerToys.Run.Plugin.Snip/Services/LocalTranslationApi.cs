@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,9 +21,9 @@ public static class LocalTranslationApi
 {
     private static readonly object Sync = new();
 
-    private static LocalTranslationApiServer _server;
-    private static SnipSettings _settings;
-    private static string _serverSignature;
+    private static LocalTranslationApiServer? _server;
+    private static SnipSettings? _settings;
+    private static string? _serverSignature;
     private static Task _shutdownTask = Task.CompletedTask;
 
     /// <summary>Applies the current settings (starts, restarts or stops the loopback server).</summary>
@@ -157,7 +159,7 @@ public static class LocalTranslationApi
             throw new LocalApiUnavailableException(Properties.Resources.local_api_err_provider);
         }
 
-        string resolved = HyMtModelDownloader.ResolveGgufPath(settings);
+        string? resolved = HyMtModelDownloader.ResolveGgufPath(settings);
         if (string.IsNullOrEmpty(resolved))
         {
             throw new LocalApiUnavailableException(Properties.Resources.local_api_err_model);

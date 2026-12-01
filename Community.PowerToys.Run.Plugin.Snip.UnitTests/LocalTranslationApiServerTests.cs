@@ -375,4 +375,39 @@ public class LocalTranslationApiServerTests
         Assert.AreNotEqual(a, b);
         Assert.IsTrue(a.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f'));
     }
+
+    [TestMethod]
+    public async Task ChunkedRequestSpanningReadBufferIsParsedAccurately()
+    {
+        await using var server = Start(Echo());
+        string[] items = Enumerable.Range(0, 20).Select(i => $"item-{i:D2}-" + new string((char)('a' + i), 300)).ToArray();
+        string body = System.Text.Json.JsonSerializer.Serialize(new { texts = items, target = "English" });
+        int split = body.Length / 2;
+        string part1 = body[..split];
+        string part2 = body[split..];
+
+        string rawRequest =
+            $"POST /v1/translate HTTP/1.1\r\n" +
+            $"Host: 127.0.0.1:{server.Port}\r\n" +
+            $"Authorization: Bearer {Token}\r\n" +
+            $"Content-Type: application/json\r\n" +
+            $"Transfer-Encoding: chunked\r\n" +
+            $"Connection: close\r\n\r\n" +
+            $"{System.Text.Encoding.UTF8.GetByteCount(part1):X}\r\n{part1}\r\n" +
+            $"{System.Text.Encoding.UTF8.GetByteCount(part2):X}\r\n{part2}\r\n" +
+            $"0\r\n\r\n";
+
+        using var tcp = new System.Net.Sockets.TcpClient();
+        await tcp.ConnectAsync(System.Net.IPAddress.Loopback, server.Port);
+        await using var stream = tcp.GetStream();
+        byte[] requestBytes = System.Text.Encoding.UTF8.GetBytes(rawRequest);
+        await stream.WriteAsync(requestBytes);
+        await stream.FlushAsync();
+
+        using var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8);
+        string response = await reader.ReadToEndAsync();
+        StringAssert.Contains(response, "200 OK");
+        StringAssert.Contains(response, items[0]);
+        StringAssert.Contains(response, items[19]);
+    }
 }

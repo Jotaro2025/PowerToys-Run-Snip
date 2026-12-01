@@ -130,7 +130,7 @@ public class LightInpaintTests
     public void RegionMaskLengthHelperMatchesProduct()
     {
         Assert.AreEqual(40 * 30, LightInpaint.RegionMaskLength(40, 30));
-        _ = Assert.ThrowsException<ArgumentOutOfRangeException>(() => LightInpaint.RegionMaskLength(0, 10));
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => LightInpaint.RegionMaskLength(0, 10));
     }
 
     [TestMethod]

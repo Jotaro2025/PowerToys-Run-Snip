@@ -237,7 +237,7 @@ public class ImageTranslateRendererTests
         {
             var source = CreateSolidBitmap(16, 16, Colors.White);
             var lines = new[] { new OcrTextLine("a", new Rect(1, 1, 10, 8), 1f) };
-            Assert.ThrowsException<ArgumentException>(() =>
+            Assert.ThrowsExactly<ArgumentException>(() =>
                 ImageTranslateRenderer.Render(source, lines, new[] { "one", "two" }));
         });
     }

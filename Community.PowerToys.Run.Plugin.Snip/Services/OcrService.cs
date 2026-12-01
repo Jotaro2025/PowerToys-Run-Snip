@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -287,7 +289,7 @@ public static class OcrService
         return MapLinesToSource(lines, scale);
     }
 
-    private static async Task<(byte[] Png, double Scale)> UpscalePngAsync(
+    private static async Task<(byte[]? Png, double Scale)> UpscalePngAsync(
         byte[] png,
         CancellationToken cancellationToken)
     {
@@ -297,13 +299,13 @@ public static class OcrService
                 var source = PngReader.DecodeFrozen(png);
                 if (source == null)
                 {
-                    return ((byte[])null, 1.0);
+                    return ((byte[]?)null, 1.0);
                 }
 
                 var plan = OcrUpscalePolicy.PlanUpscale(source.PixelWidth, source.PixelHeight);
                 if (plan == null)
                 {
-                    return ((byte[])null, 1.0);
+                    return ((byte[]?)null, 1.0);
                 }
 
                 var scaled = new TransformedBitmap(

@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Windows;
@@ -77,7 +79,7 @@ public static class OcrUpscalePolicy
     }
 
     /// <summary>Maps corner points from upscaled space back to source space.</summary>
-    internal static IReadOnlyList<Point> MapCorners(IReadOnlyList<Point> corners, double scale)
+    internal static IReadOnlyList<Point>? MapCorners(IReadOnlyList<Point>? corners, double scale)
     {
         if (corners == null || corners.Count < 4)
         {

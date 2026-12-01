@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -34,9 +36,9 @@ internal sealed class ScrollCaptureStopGuard : IDisposable
     private readonly double _dpiScale;
     private readonly bool _isGifRecording;
 
-    private HwndSource _source;
-    private DispatcherTimer _pollTimer;
-    private ScrollStopStripWindow _strip;
+    private HwndSource? _source;
+    private DispatcherTimer? _pollTimer;
+    private ScrollStopStripWindow? _strip;
     private bool _escRegistered;
     private bool _spaceRegistered;
     private bool _escWasDown;

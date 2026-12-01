@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -53,6 +55,7 @@ public static class HyMtModelDownloader
     /// <summary>SHA-256 of the official GGUF. Mismatch rejects (deletes) the download by default.</summary>
     public const string ExpectedSha256 = "dcc33bbae9b28d923c8c76a64f6157840841d26f8774f3dfd770d5fabeeb1cd7";
 
+    private static readonly SocketsHttpHandler SharedHandler = new() { PooledConnectionLifetime = TimeSpan.FromMinutes(10) };
     private static readonly HttpClient Http = CreateClient();
 
     private static readonly (string Name, string Url)[] DownloadSources =
@@ -62,7 +65,7 @@ public static class HyMtModelDownloader
         ("Hugging Face", HuggingFaceUrl),
     ];
 
-    private static string _cachePathOverride;
+    private static string? _cachePathOverride;
 
     /// <summary>
     /// <c>%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\models\Hy-MT2-1.8B-2Bit.gguf</c>
@@ -71,7 +74,7 @@ public static class HyMtModelDownloader
     {
         get
         {
-            string overridden = Volatile.Read(ref _cachePathOverride);
+            string? overridden = Volatile.Read(ref _cachePathOverride);
             if (!string.IsNullOrEmpty(overridden))
             {
                 return overridden;
@@ -122,7 +125,7 @@ public static class HyMtModelDownloader
     /// <summary>
     /// Returns an existing usable GGUF path: explicit settings path first, then the default cache.
     /// </summary>
-    public static string ResolveGgufPath(SnipSettings settings)
+    public static string? ResolveGgufPath(SnipSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
@@ -149,9 +152,9 @@ public static class HyMtModelDownloader
     /// Builds the download source list. A non-empty HTTPS <paramref name="customUrl"/>
     /// is tried first; otherwise (or when invalid) the China-friendly defaults remain.
     /// </summary>
-    public static (string Name, string Url)[] BuildDownloadSources(string customUrl = null)
+    public static (string Name, string Url)[] BuildDownloadSources(string? customUrl = null)
     {
-        if (TryNormalizeHttpsUrl(customUrl, out var url, out _))
+        if (TryNormalizeHttpsUrl(customUrl, out var url, out _) && url != null)
         {
             return
             [
@@ -166,7 +169,7 @@ public static class HyMtModelDownloader
     }
 
     /// <summary>Accepts only absolute <c>https://</c> URLs (rejects http / relative).</summary>
-    public static bool TryNormalizeHttpsUrl(string raw, out string url, out string error)
+    public static bool TryNormalizeHttpsUrl(string? raw, out string? url, out string? error)
     {
         url = null;
         error = null;
@@ -194,20 +197,20 @@ public static class HyMtModelDownloader
     /// hf-mirror, then Hugging Face. Keeps a <c>.downloading</c> partial and resumes with
     /// HTTP Range when possible. SHA-256 mismatch deletes the partial and tries the next source.
     /// </summary>
-    public static Task<(bool Ok, string Path, string Error)> EnsureDownloadedAsync(
-        IProgress<HyMtDownloadProgress> progress = null,
+    public static Task<(bool Ok, string? Path, string? Error)> EnsureDownloadedAsync(
+        IProgress<HyMtDownloadProgress>? progress = null,
         bool force = false,
-        string customDownloadUrl = null,
+        string? customDownloadUrl = null,
         CancellationToken cancellationToken = default)
         => EnsureDownloadedAsync(Http, DefaultCachePath, progress, force, customDownloadUrl, cancellationToken);
 
     /// <summary>Test / DI entry: same as <see cref="EnsureDownloadedAsync"/> with injectable client and target path.</summary>
-    internal static async Task<(bool Ok, string Path, string Error)> EnsureDownloadedAsync(
+    internal static async Task<(bool Ok, string? Path, string? Error)> EnsureDownloadedAsync(
         HttpClient httpClient,
         string targetPath,
-        IProgress<HyMtDownloadProgress> progress = null,
+        IProgress<HyMtDownloadProgress>? progress = null,
         bool force = false,
-        string customDownloadUrl = null,
+        string? customDownloadUrl = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
@@ -238,12 +241,12 @@ public static class HyMtModelDownloader
         DownloadCacheTransaction.RecoverFile(DefaultCachePath);
     }
 
-    private static async Task<(bool Ok, string Path, string Error)> EnsureDownloadedCoreAsync(
+    private static async Task<(bool Ok, string? Path, string? Error)> EnsureDownloadedCoreAsync(
         HttpClient httpClient,
         string targetPath,
-        IProgress<HyMtDownloadProgress> progress,
+        IProgress<HyMtDownloadProgress>? progress,
         bool force,
-        string customDownloadUrl,
+        string? customDownloadUrl,
         CancellationToken cancellationToken)
     {
         if (!force && IsValidCachedFile(targetPath))
@@ -252,7 +255,7 @@ public static class HyMtModelDownloader
             return (true, targetPath, null);
         }
 
-        string directory = Path.GetDirectoryName(targetPath);
+        string? directory = Path.GetDirectoryName(targetPath);
         if (!string.IsNullOrEmpty(directory))
         {
             try
@@ -360,12 +363,12 @@ public static class HyMtModelDownloader
     /// <summary>
     /// Attempts one URL with optional Range resume. Returns <c>fatal=true</c> for cancel / disk-full.
     /// </summary>
-    internal static async Task<(bool Ok, string Error, bool Fatal)> TryDownloadFromSourceAsync(
+    internal static async Task<(bool Ok, string? Error, bool Fatal)> TryDownloadFromSourceAsync(
         HttpClient httpClient,
         string url,
         string sourceName,
         string tempPath,
-        IProgress<HyMtDownloadProgress> progress,
+        IProgress<HyMtDownloadProgress>? progress,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
@@ -473,12 +476,12 @@ public static class HyMtModelDownloader
         }
     }
 
-    private static async Task<(bool Ok, string Error, bool Fatal)> WriteResponseToPartialAsync(
+    private static async Task<(bool Ok, string? Error, bool Fatal)> WriteResponseToPartialAsync(
         HttpResponseMessage response,
         string sourceName,
         string tempPath,
         long resumeFrom,
-        IProgress<HyMtDownloadProgress> progress,
+        IProgress<HyMtDownloadProgress>? progress,
         CancellationToken cancellationToken)
     {
         if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.PartialContent)
@@ -530,14 +533,14 @@ public static class HyMtModelDownloader
     /// Size + SHA-256 check. On SHA mismatch the partial is deleted and the error is non-fatal
     /// so the next mirror can start clean.
     /// </summary>
-    internal static Task<(bool Ok, string Error, bool Fatal)> FinalizePartialAsync(
+    internal static Task<(bool Ok, string? Error, bool Fatal)> FinalizePartialAsync(
         string tempPath,
         string sourceName,
         CancellationToken cancellationToken)
         => FinalizePartialAsync(tempPath, sourceName, MinValidSizeBytes, cancellationToken);
 
     /// <param name="minValidSizeBytes">Overridable for unit tests; production uses <see cref="MinValidSizeBytes"/>.</param>
-    internal static async Task<(bool Ok, string Error, bool Fatal)> FinalizePartialAsync(
+    internal static async Task<(bool Ok, string? Error, bool Fatal)> FinalizePartialAsync(
         string tempPath,
         string sourceName,
         long minValidSizeBytes,
@@ -586,7 +589,7 @@ public static class HyMtModelDownloader
 
     private static HttpClient CreateClient()
     {
-        var client = new HttpClient
+        var client = new HttpClient(SharedHandler, disposeHandler: false)
         {
             Timeout = TimeSpan.FromHours(2),
         };
@@ -650,7 +653,7 @@ public static class HyMtModelDownloader
 /// <summary>Progress snapshot for <see cref="HyMtModelDownloader.EnsureDownloadedAsync"/>.</summary>
 public readonly struct HyMtDownloadProgress
 {
-    public HyMtDownloadProgress(long downloadedBytes, long? totalBytes, bool done, string sourceName = null)
+    public HyMtDownloadProgress(long downloadedBytes, long? totalBytes, bool done, string? sourceName = null)
     {
         DownloadedBytes = downloadedBytes;
         TotalBytes = totalBytes;
@@ -665,7 +668,7 @@ public readonly struct HyMtDownloadProgress
     public bool Done { get; }
 
     /// <summary>Current mirror label (ModelScope / hf-mirror / Hugging Face), if known.</summary>
-    public string SourceName { get; }
+    public string? SourceName { get; }
 
     public double Percent
         => TotalBytes is > 0 ? Math.Clamp(100.0 * DownloadedBytes / TotalBytes.Value, 0, 100) : 0;

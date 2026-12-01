@@ -2,7 +2,10 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
@@ -48,7 +51,7 @@ internal static class TextMaskAnalyzer
     /// is too small to analyze; otherwise <see cref="TextMaskResult.IsUsable"/> says
     /// whether the mask may replace whole-box erase.
     /// </summary>
-    public static TextMaskResult TryBuild(
+    public static TextMaskResult? TryBuild(
         ReadOnlySpan<byte> pixels,
         int stride,
         int width,
@@ -79,7 +82,7 @@ internal static class TextMaskAnalyzer
         Color ringBg = MedianOf(ring);
         Color innerBg = MedianInside(pixels, stride, x0, y0, x1, y1);
         int innerRoughness = InteriorRoughness(pixels, stride, x0, y0, x1, y1, innerBg);
-        BackgroundPlane plane = BackgroundPlane.Fit(ring);
+        BackgroundPlane? plane = BackgroundPlane.Fit(ring);
         int roughness = RingRoughness(ring, ringBg);
 
         // A plate only counts when the interior is actually a flat surface; on a noisy
@@ -95,109 +98,132 @@ internal static class TextMaskAnalyzer
         //  · a dense box can push the interior median onto the ink itself, in which case
         //    its candidate is implausible and the plane/ring wins.
         var candidates = new List<EvaluatedCandidate>(3);
-        if (hasPlate)
+        byte[]? core = null;
+        try
         {
-            candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(null, innerBg, usePlane: false)));
-            if (plane != null)
+            if (hasPlate)
             {
-                candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(plane, default, usePlane: true)));
+                candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(null, innerBg, usePlane: false)));
+                if (plane != null)
+                {
+                    candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(plane, default, usePlane: true)));
+                }
             }
-        }
-        else
-        {
-            if (plane != null)
+            else
             {
-                candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(plane, default, usePlane: true)));
-            }
+                if (plane != null)
+                {
+                    candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(plane, default, usePlane: true)));
+                }
 
-            candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(null, innerBg, usePlane: false)));
-        }
-
-        if (MaxChannelDelta(innerBg, ringBg) >= 4)
-        {
-            candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(null, ringBg, usePlane: false)));
-        }
-
-        EvaluatedCandidate chosen = candidates[0];
-        foreach (var candidate in candidates)
-        {
-            if (!candidate.Plausible)
-            {
-                continue;
+                candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(null, innerBg, usePlane: false)));
             }
 
-            chosen = candidate;
-            break;
-        }
-
-        byte[] chosenDistances = chosen.Distances;
-        int chosenThreshold = chosen.Threshold;
-        bool chosenUsePlane = chosen.Candidate.UsePlane;
-        Color chosenBackground = chosenUsePlane
-            ? chosen.Candidate.Plane.At((x0 + x1) / 2, (y0 + y1) / 2)
-            : chosen.Candidate.Background;
-
-        // Core mask (before dilation): used for foreground color, stroke width, ink stats.
-        var core = new byte[total];
-        int coreCount = 0;
-        for (int i = 0; i < total; i++)
-        {
-            if (chosenDistances[i] >= chosenThreshold)
+            if (MaxChannelDelta(innerBg, ringBg) >= 4)
             {
-                core[i] = 1;
-                coreCount++;
+                candidates.Add(Evaluate(pixels, stride, x0, y0, rw, rh, total, new MaskCandidate(null, ringBg, usePlane: false)));
+            }
+
+            EvaluatedCandidate chosen = candidates[0];
+            foreach (var candidate in candidates)
+            {
+                if (!candidate.Plausible)
+                {
+                    continue;
+                }
+
+                chosen = candidate;
+                break;
+            }
+
+            byte[] chosenDistances = chosen.Distances;
+            int chosenThreshold = chosen.Threshold;
+            bool chosenUsePlane = chosen.Candidate.UsePlane;
+            Color chosenBackground = chosenUsePlane
+                ? chosen.Candidate.Plane!.At((x0 + x1) / 2, (y0 + y1) / 2)
+                : chosen.Candidate.Background;
+
+            // Core mask (before dilation): used for foreground color, stroke width, ink stats.
+            core = ArrayPool<byte>.Shared.Rent(total);
+            int coreCount = 0;
+            for (int i = 0; i < total; i++)
+            {
+                if (chosenDistances[i] >= chosenThreshold)
+                {
+                    core[i] = 1;
+                    coreCount++;
+                }
+                else
+                {
+                    core[i] = 0;
+                }
+            }
+
+            bool isUsable = coreCount >= MinCorePixels
+                && coreCount <= total * MaxInkFraction;
+
+            (Color foreground, double strokeWidth) = ExtractForeground(
+                pixels, stride, core, chosenDistances, chosenThreshold, coreCount, x0, y0, rw, rh, chosenBackground);
+
+            // Dilation covers the anti-aliased fringe that fell below the threshold.
+            byte[] mask = Dilate(core, rw, rh, out Int32Rect bounds, out int maskPixels);
+
+            MaskFillKind fillKind;
+            if (chosenUsePlane)
+            {
+                fillKind = MaskFillKind.Plane;
+            }
+            else if (hasPlate || roughness <= FlatRoughness)
+            {
+                fillKind = MaskFillKind.Solid;
+            }
+            else
+            {
+                fillKind = MaskFillKind.Inpaint;
+            }
+
+            bool bold = coreCount >= 20
+                && strokeWidth >= Math.Max(2.8, 0.115 * rh);
+
+            return new TextMaskResult
+            {
+                Mask = mask,
+                Width = rw,
+                Height = rh,
+                Left = x0,
+                Top = y0,
+                Background = chosenBackground,
+                Foreground = foreground,
+                Bold = bold,
+                InkFraction = (double)coreCount / total,
+                HasPlate = hasPlate,
+                Plane = chosenUsePlane ? chosen.Candidate.Plane : null,
+                FillKind = fillKind,
+                InpaintRadius = Math.Clamp((int)Math.Ceiling(strokeWidth) + 2, 4, MaxInpaintRadius),
+                MaskPixelCount = maskPixels,
+                Bounds = new Int32Rect(
+                    x0 + bounds.X,
+                    y0 + bounds.Y,
+                    bounds.Width,
+                    bounds.Height),
+                IsUsable = isUsable,
+            };
+        }
+        finally
+        {
+            if (core != null)
+            {
+                ArrayPool<byte>.Shared.Return(core);
+            }
+
+            foreach (var candidate in candidates)
+            {
+                if (candidate.Distances != null)
+                {
+                    ArrayPool<byte>.Shared.Return(candidate.Distances);
+                }
             }
         }
-
-        bool isUsable = coreCount >= MinCorePixels
-            && coreCount <= total * MaxInkFraction;
-
-        (Color foreground, double strokeWidth) = ExtractForeground(
-            pixels, stride, core, chosenDistances, chosenThreshold, coreCount, x0, y0, rw, rh, chosenBackground);
-
-        // Dilation covers the anti-aliased fringe that fell below the threshold.
-        byte[] mask = Dilate(core, rw, rh, out Int32Rect bounds, out int maskPixels);
-
-        MaskFillKind fillKind;
-        if (chosenUsePlane)
-        {
-            fillKind = MaskFillKind.Plane;
-        }
-        else if (hasPlate || roughness <= FlatRoughness)
-        {
-            fillKind = MaskFillKind.Solid;
-        }
-        else
-        {
-            fillKind = MaskFillKind.Inpaint;
-        }
-
-        bool bold = coreCount >= 20
-            && strokeWidth >= Math.Max(2.8, 0.115 * rh);
-
-        return new TextMaskResult
-        {
-            Mask = mask,
-            Width = rw,
-            Height = rh,
-            Left = x0,
-            Top = y0,
-            Background = chosenBackground,
-            Foreground = foreground,
-            Bold = bold,
-            InkFraction = (double)coreCount / total,
-            HasPlate = hasPlate,
-            Plane = chosenUsePlane ? chosen.Candidate.Plane : null,
-            FillKind = fillKind,
-            InpaintRadius = Math.Clamp((int)Math.Ceiling(strokeWidth) + 2, 4, MaxInpaintRadius),
-            MaskPixelCount = maskPixels,
-            Bounds = new Int32Rect(
-                x0 + bounds.X,
-                y0 + bounds.Y,
-                bounds.Width,
-                bounds.Height),
-            IsUsable = isUsable,
-        };
     }
 
     private static EvaluatedCandidate Evaluate(
@@ -210,10 +236,11 @@ internal static class TextMaskAnalyzer
         int total,
         MaskCandidate candidate)
     {
+        Span<int> histogram = stackalloc int[256];
         byte[] distances = BuildDistances(
-            pixels, stride, x0, y0, rw, rh, candidate, out int[] histogram);
+            pixels, stride, x0, y0, rw, rh, total, candidate, histogram);
         int threshold = Math.Clamp(Otsu(histogram, total), MinThreshold, MaxThreshold);
-        int core = CountAtLeast(distances, threshold);
+        int core = CountAtLeast(distances.AsSpan(0, total), threshold);
         double fraction = total == 0 ? 0 : (double)core / total;
         bool plausible = core >= MinCorePixels
             && fraction >= MinInkFraction
@@ -228,11 +255,11 @@ internal static class TextMaskAnalyzer
         int y0,
         int rw,
         int rh,
+        int total,
         MaskCandidate candidate,
-        out int[] histogram)
+        Span<int> histogram)
     {
-        histogram = new int[256];
-        var distances = new byte[rw * rh];
+        byte[] distances = ArrayPool<byte>.Shared.Rent(total);
         for (int y = 0; y < rh; y++)
         {
             int row = (y0 + y) * stride;
@@ -241,7 +268,7 @@ internal static class TextMaskAnalyzer
             {
                 int i = row + ((x0 + x) * 4);
                 int distance = candidate.UsePlane
-                    ? candidate.Plane.Distance(pixels[i], pixels[i + 1], pixels[i + 2], x0 + x, y0 + y)
+                    ? candidate.Plane!.Distance(pixels[i], pixels[i + 1], pixels[i + 2], x0 + x, y0 + y)
                     : MaxChannelDelta(pixels[i], pixels[i + 1], pixels[i + 2], candidate.Background);
                 byte value = (byte)Math.Min(255, distance);
                 distances[local + x] = value;
@@ -300,33 +327,45 @@ internal static class TextMaskAnalyzer
 
         inkPixels.Sort((a, b) => b.Distance.CompareTo(a.Distance));
         int take = Math.Max(4, inkPixels.Count / 4);
-        var rs = new byte[take];
-        var gs = new byte[take];
-        var bs = new byte[take];
-        for (int i = 0; i < take; i++)
+        const int stackCap = 512;
+        byte[]? rented = take > stackCap ? ArrayPool<byte>.Shared.Rent(take * 3) : null;
+        try
         {
-            bs[i] = inkPixels[i].B;
-            gs[i] = inkPixels[i].G;
-            rs[i] = inkPixels[i].R;
+            Span<byte> rs = rented != null ? rented.AsSpan(0, take) : stackalloc byte[take];
+            Span<byte> gs = rented != null ? rented.AsSpan(take, take) : stackalloc byte[take];
+            Span<byte> bs = rented != null ? rented.AsSpan(take * 2, take) : stackalloc byte[take];
+            for (int i = 0; i < take; i++)
+            {
+                bs[i] = inkPixels[i].B;
+                gs[i] = inkPixels[i].G;
+                rs[i] = inkPixels[i].R;
+            }
+
+            rs.Sort();
+            gs.Sort();
+            bs.Sort();
+            int mid = take / 2;
+            Color ink = Color.FromRgb(rs[mid], gs[mid], bs[mid]);
+
+            double strokeWidth = runs > 0 ? (double)coreCount / runs : 0;
+
+            // Keep the original color only when it reads clearly against the background;
+            // otherwise black/white is safer than a low-contrast sampled hue.
+            double ratio = ContrastRatio(ink, background);
+            if (ratio < MinContrastRatio)
+            {
+                return (ImageTranslateRenderer.ContrastingText(background), strokeWidth);
+            }
+
+            return (ink, strokeWidth);
         }
-
-        Array.Sort(rs);
-        Array.Sort(gs);
-        Array.Sort(bs);
-        int mid = take / 2;
-        Color ink = Color.FromRgb(rs[mid], gs[mid], bs[mid]);
-
-        double strokeWidth = runs > 0 ? (double)coreCount / runs : 0;
-
-        // Keep the original color only when it reads clearly against the background;
-        // otherwise black/white is safer than a low-contrast sampled hue.
-        double ratio = ContrastRatio(ink, background);
-        if (ratio < MinContrastRatio)
+        finally
         {
-            return (ImageTranslateRenderer.ContrastingText(background), strokeWidth);
+            if (rented != null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
         }
-
-        return (ink, strokeWidth);
     }
 
     private static byte[] Dilate(byte[] core, int rw, int rh, out Int32Rect bounds, out int maskPixels)
@@ -455,9 +494,10 @@ internal static class TextMaskAnalyzer
     private static Color MedianOf(IReadOnlyList<BackgroundSample> samples)
     {
         int n = samples.Count;
-        var rs = new byte[n];
-        var gs = new byte[n];
-        var bs = new byte[n];
+        const int stackCap = 512;
+        Span<byte> rs = n <= stackCap ? stackalloc byte[n] : new byte[n];
+        Span<byte> gs = n <= stackCap ? stackalloc byte[n] : new byte[n];
+        Span<byte> bs = n <= stackCap ? stackalloc byte[n] : new byte[n];
         for (int i = 0; i < n; i++)
         {
             rs[i] = samples[i].R;
@@ -465,9 +505,9 @@ internal static class TextMaskAnalyzer
             bs[i] = samples[i].B;
         }
 
-        Array.Sort(rs);
-        Array.Sort(gs);
-        Array.Sort(bs);
+        rs.Sort();
+        gs.Sort();
+        bs.Sort();
         int mid = n / 2;
         return Color.FromRgb(rs[mid], gs[mid], bs[mid]);
     }
@@ -481,9 +521,9 @@ internal static class TextMaskAnalyzer
         int x1,
         int y1)
     {
-        int[] histogramB = new int[256];
-        int[] histogramG = new int[256];
-        int[] histogramR = new int[256];
+        Span<int> histogramB = stackalloc int[256];
+        Span<int> histogramG = stackalloc int[256];
+        Span<int> histogramR = stackalloc int[256];
         int total = 0;
         for (int y = y0; y < y1; y += 2)
         {
@@ -539,7 +579,7 @@ internal static class TextMaskAnalyzer
         int y1,
         Color median)
     {
-        int[] histogram = new int[256];
+        Span<int> histogram = stackalloc int[256];
         int total = 0;
         for (int y = y0; y < y1; y += 2)
         {
@@ -559,16 +599,18 @@ internal static class TextMaskAnalyzer
     /// <summary>Median absolute deviation of the ring samples (max channel, 0–255).</summary>
     private static int RingRoughness(IReadOnlyList<BackgroundSample> samples, Color median)
     {
-        var deviations = new byte[samples.Count];
-        for (int i = 0; i < samples.Count; i++)
+        const int stackCap = 512;
+        int n = samples.Count;
+        Span<byte> deviations = n <= stackCap ? stackalloc byte[n] : new byte[n];
+        for (int i = 0; i < n; i++)
         {
             deviations[i] = (byte)MaxChannelDelta(
                 Color.FromRgb(samples[i].R, samples[i].G, samples[i].B),
                 median);
         }
 
-        Array.Sort(deviations);
-        return deviations[deviations.Length / 2];
+        deviations.Sort();
+        return deviations[n / 2];
     }
 
     private static int MaxChannelDelta(Color a, Color b)
@@ -604,14 +646,14 @@ internal static class TextMaskAnalyzer
 
     private readonly struct MaskCandidate
     {
-        public MaskCandidate(BackgroundPlane plane, Color background, bool usePlane)
+        public MaskCandidate(BackgroundPlane? plane, Color background, bool usePlane)
         {
             Plane = plane;
             Background = background;
             UsePlane = usePlane;
         }
 
-        public BackgroundPlane Plane { get; }
+        public BackgroundPlane? Plane { get; }
 
         public Color Background { get; }
 

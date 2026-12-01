@@ -9,9 +9,9 @@
 ;
 ; Install target (PowerToys doc "Installing and upgrading third-party PowerToys Run plugins"):
 ;   %LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip
-; Per-user, PrivilegesRequired=lowest (no UAC). PowerToys must already be installed, >= 0.100.0:
-; the first release whose host runs on .NET 10 (microsoft/PowerToys#41280). This plugin targets
-; net10.0-windows, so older (.NET 9) hosts cannot load it.
+; Per-user, PrivilegesRequired=lowest (no UAC). PowerToys must already be installed, >= 0.100.0
+; with a .NET 11 host runtime. This plugin targets net11.0-windows, so older (.NET 9/10) hosts
+; cannot load it.
 
 #if Ver < EncodeVer(6, 5, 0)
   #error Inno Setup 6.5 or newer is required (Languages\ChineseSimplified.isl targets 6.5+).

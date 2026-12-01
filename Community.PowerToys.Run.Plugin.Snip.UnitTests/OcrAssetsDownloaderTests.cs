@@ -174,7 +174,7 @@ public class OcrAssetsDownloaderTests
         await File.WriteAllBytesAsync(file, [1, 2, 3]);
         try
         {
-            var ex = await Assert.ThrowsExceptionAsync<InvalidDataException>(
+            var ex = await Assert.ThrowsExactlyAsync<InvalidDataException>(
                 () => OcrAssetsDownloader.VerifyNupkgAsync(file, OcrAssetsDownloader.ExpectedSha256, "nuget.org", CancellationToken.None));
             StringAssert.Contains(ex.Message, "nuget.org");
             StringAssert.Contains(ex.Message, OcrAssetsDownloader.ExpectedSha256);

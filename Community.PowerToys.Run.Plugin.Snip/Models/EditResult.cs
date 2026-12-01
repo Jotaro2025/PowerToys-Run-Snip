@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Windows;
@@ -25,11 +27,11 @@ public sealed record EditResult
     public IReadOnlyList<Annotation> Annotations { get; init; } = [];
 
     /// <summary>Final rendered bitmap (size = selection size). <c>null</c> when cancelled.</summary>
-    public BitmapSource Result { get; init; }
+    public BitmapSource? Result { get; init; }
 
     /// <summary>PNG bytes of <see cref="Result"/>. <c>null</c> when cancelled.</summary>
-    public byte[] PngBytes { get; init; }
+    public byte[]? PngBytes { get; init; }
 
     /// <summary>File path the user saved to (only when <see cref="EditOutcome.Saved"/>).</summary>
-    public string SavedPath { get; init; }
+    public string? SavedPath { get; init; }
 }

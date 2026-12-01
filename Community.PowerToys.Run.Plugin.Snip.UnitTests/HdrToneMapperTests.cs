@@ -125,13 +125,13 @@ public sealed class HdrToneMapperTests
         byte[] source = Rgba16(0.0f, 0.0f, 0.0f, 1.0f);
         var destination = new byte[4];
 
-        _ = Assert.ThrowsException<ArgumentOutOfRangeException>(
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(
             () => HdrToneMapper.ConvertRgba16ToBgra8(source, sourceStride: 8, destination, width: 0, height: 1, whiteScale: 1.0));
-        _ = Assert.ThrowsException<ArgumentOutOfRangeException>(
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(
             () => HdrToneMapper.ConvertRgba16ToBgra8(source, sourceStride: 4, destination, width: 1, height: 1, whiteScale: 1.0));
-        _ = Assert.ThrowsException<ArgumentException>(
+        _ = Assert.ThrowsExactly<ArgumentException>(
             () => HdrToneMapper.ConvertRgba16ToBgra8(source.AsSpan(0, 4), sourceStride: 8, destination, width: 1, height: 1, whiteScale: 1.0));
-        _ = Assert.ThrowsException<ArgumentException>(
+        _ = Assert.ThrowsExactly<ArgumentException>(
             () => HdrToneMapper.ConvertRgba16ToBgra8(source, sourceStride: 8, destination.AsSpan(0, 2), width: 1, height: 1, whiteScale: 1.0));
     }
 

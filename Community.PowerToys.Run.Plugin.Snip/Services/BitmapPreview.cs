@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Windows;
 using System.Windows.Media;
@@ -133,20 +135,15 @@ public static class BitmapPreview
             ? source
             : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
 
-        int stride = w * 4;
-        var pixels = new byte[checked(stride * h)];
-        evaluated.CopyPixels(pixels, stride, 0);
-
         var wb = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
         wb.Lock();
         try
         {
-            unsafe
-            {
-                pixels.AsSpan()
-                    .CopyTo(new Span<byte>((void*)wb.BackBuffer, pixels.Length));
-            }
-
+            evaluated.CopyPixels(
+                new Int32Rect(0, 0, w, h),
+                wb.BackBuffer,
+                checked(wb.BackBufferStride * h),
+                wb.BackBufferStride);
             wb.AddDirtyRect(new Int32Rect(0, 0, w, h));
         }
         finally
@@ -171,20 +168,15 @@ public static class BitmapPreview
         var scaled = new TransformedBitmap(fullRes, new ScaleTransform(scale, scale));
         int w = scaled.PixelWidth;
         int h = scaled.PixelHeight;
-        int stride = w * 4;
-        var pixels = new byte[checked(stride * h)];
-        scaled.CopyPixels(pixels, stride, 0);
-
         var wb = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
         wb.Lock();
         try
         {
-            unsafe
-            {
-                pixels.AsSpan()
-                    .CopyTo(new Span<byte>((void*)wb.BackBuffer, pixels.Length));
-            }
-
+            scaled.CopyPixels(
+                new Int32Rect(0, 0, w, h),
+                wb.BackBuffer,
+                checked(wb.BackBufferStride * h),
+                wb.BackBufferStride);
             wb.AddDirtyRect(new Int32Rect(0, 0, w, h));
         }
         finally

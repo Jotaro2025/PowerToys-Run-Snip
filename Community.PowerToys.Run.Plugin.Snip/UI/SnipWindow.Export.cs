@@ -83,7 +83,7 @@ public sealed partial class SnipWindow
     /// thread pool. Full-res source is always used — OCR / translate / save must
     /// not see the overlay preview downsample.
     /// </summary>
-    private async Task<(BitmapSource Bitmap, byte[] Png)?> BuildAndEncodeAsync(bool includePng = true)
+    private async Task<(BitmapSource Bitmap, byte[]? Png)?> BuildAndEncodeAsync(bool includePng = true)
     {
         if (_disposed || !_hasSelection || _exportBusy)
         {

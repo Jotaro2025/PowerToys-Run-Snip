@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -30,14 +32,14 @@ public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
     private static readonly SocketsHttpHandler SharedHandler = new() { PooledConnectionLifetime = TimeSpan.FromMinutes(10) };
     private readonly HttpClient _http;
     private readonly Uri _endpoint;
-    private readonly string _apiKey;
+    private readonly string? _apiKey;
     private readonly string _model;
     private readonly bool _ownsClient;
 
     /// <summary>Number of lines that fell back to original source text in the last <see cref="TranslateAsync"/> call.</summary>
     public int LastPartialFallbackCount { get; private set; }
 
-    public HttpOpenAiTranslator(string baseUrl, string apiKey, string model, HttpClient httpClient = null)
+    public HttpOpenAiTranslator(string baseUrl, string? apiKey, string model, HttpClient? httpClient = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(baseUrl);
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
@@ -66,7 +68,7 @@ public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
     public async Task<IReadOnlyList<string>> TranslateAsync(
         IReadOnlyList<string> texts,
         string targetLanguage,
-        IProgress<TranslatorProgress> progress = null,
+        IProgress<TranslatorProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(texts);
@@ -104,7 +106,7 @@ public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
         LastPartialFallbackCount = 0;
         int completed = 0;
         int failedLines = 0;
-        TranslatorException firstFailure = null;
+        TranslatorException? firstFailure = null;
         var chunks = TranslatorBatch.Chunk(work, TranslatorBatch.HttpMaxLines, TranslatorBatch.HttpMaxChars);
 
         // Remote round-trips dominate; run a few chunks at a time. Result slots
@@ -120,7 +122,7 @@ public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
                     maxTokens: Math.Clamp(lines.Sum(l => l.Length) * 4, 128, 4096),
                     token).ConfigureAwait(false);
 
-                if (TranslatorBatch.TryParseNumberedReply(reply, lines.Count, out var parsed))
+                if (TranslatorBatch.TryParseNumberedReply(reply, lines.Count, out var parsed) && parsed != null)
                 {
                     for (int i = 0; i < chunk.Count; i++)
                     {
@@ -321,7 +323,7 @@ public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
         }
 
         output.Position = 0;
-        string charset = response.Content.Headers.ContentType?.CharSet?.Trim('"');
+        string? charset = response.Content.Headers.ContentType?.CharSet?.Trim('"');
         var encoding = string.IsNullOrEmpty(charset) ? Encoding.UTF8 : Encoding.GetEncoding(charset);
         using var reader = new StreamReader(output, encoding, detectEncodingFromByteOrderMarks: true);
         return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);

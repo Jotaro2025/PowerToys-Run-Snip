@@ -176,7 +176,7 @@ public class BitmapServiceTests
         RunOnStaThread(() =>
         {
             var bitmap = CreateTestBitmap(10, 10);
-            _ = Assert.ThrowsException<ArgumentException>(() => BitmapCropper.Crop(bitmap, default));
+            _ = Assert.ThrowsExactly<ArgumentException>(() => BitmapCropper.Crop(bitmap, default));
         });
     }
 
@@ -297,7 +297,7 @@ public class BitmapServiceTests
             var pixels = new byte[stride * h];
             var frame = new CapturedFrame(pixels, w, h, stride);
             _ = frame.ToWriteableBitmap();
-            _ = Assert.ThrowsException<ObjectDisposedException>(() => frame.ToWriteableBitmap());
+            _ = Assert.ThrowsExactly<ObjectDisposedException>(() => frame.ToWriteableBitmap());
         });
     }
 
@@ -310,13 +310,13 @@ public class BitmapServiceTests
         var frame = new CapturedFrame(new byte[stride * h], w, h, stride);
         frame.Dispose();
         frame.Dispose();
-        _ = Assert.ThrowsException<ObjectDisposedException>(() => frame.ToWriteableBitmap());
+        _ = Assert.ThrowsExactly<ObjectDisposedException>(() => frame.ToWriteableBitmap());
     }
 
     [TestMethod]
     public void CapturedFrameRejectsShortBuffer()
     {
-        _ = Assert.ThrowsException<ArgumentException>(
+        _ = Assert.ThrowsExactly<ArgumentException>(
             () => new CapturedFrame(new byte[4], 4, 2, 16));
     }
 

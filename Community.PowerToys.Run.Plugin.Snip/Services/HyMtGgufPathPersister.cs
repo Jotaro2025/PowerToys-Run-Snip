@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.IO;
 
@@ -39,7 +41,7 @@ internal static class HyMtGgufPathPersister
     /// download checkbox in JSON when present, and updates the LocalAppData sidecar.
     /// </summary>
     /// <returns>True when the PowerToys settings.json patch succeeded.</returns>
-    public static bool Persist(string ggufPath, string settingsFilePath = null)
+    public static bool Persist(string ggufPath, string? settingsFilePath = null)
     {
         if (string.IsNullOrWhiteSpace(ggufPath))
         {
@@ -51,7 +53,7 @@ internal static class HyMtGgufPathPersister
     }
 
     /// <summary>Reads a previously persisted sidecar path when the file still looks valid.</summary>
-    public static string TryReadSidecarPath()
+    public static string? TryReadSidecarPath()
     {
         try
         {

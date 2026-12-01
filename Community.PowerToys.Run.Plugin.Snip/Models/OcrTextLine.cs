@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.Windows;
@@ -13,7 +15,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Models;
 /// </summary>
 public sealed class OcrTextLine
 {
-    public OcrTextLine(string text, Rect box, float confidence, IReadOnlyList<Point> corners = null)
+    public OcrTextLine(string text, Rect box, float confidence, IReadOnlyList<Point>? corners = null)
     {
         Text = text ?? string.Empty;
         Box = box;
@@ -41,5 +43,5 @@ public sealed class OcrTextLine
     /// Optional four corners from WeChat <c>SinglePos</c>, typically TL → TR → BR → BL.
     /// Null when unavailable; renderer then uses <see cref="Box"/>.
     /// </summary>
-    public IReadOnlyList<Point> Corners { get; }
+    public IReadOnlyList<Point>? Corners { get; }
 }

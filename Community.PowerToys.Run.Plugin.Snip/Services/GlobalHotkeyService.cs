@@ -21,8 +21,8 @@ internal sealed class GlobalHotkeyService : IDisposable
     private const int WmHotkey = 0x0312;
     private static readonly IntPtr HwndMessage = new IntPtr(-3);
 
-    private HwndSource _source;
-    private Action _onHotkey;
+    private HwndSource? _source;
+    private Action? _onHotkey;
     private bool _registered;
     private bool _disposed;
     private string _currentHotkey = string.Empty;
@@ -34,7 +34,7 @@ internal sealed class GlobalHotkeyService : IDisposable
     /// Unregisters any previous hotkey, then registers <paramref name="hotkey"/>.
     /// Empty string disables the hotkey (success with no registration).
     /// </summary>
-    public bool TryRegister(string hotkey, Action onFired, out string error)
+    public bool TryRegister(string hotkey, Action onFired, out string? error)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(onFired);
