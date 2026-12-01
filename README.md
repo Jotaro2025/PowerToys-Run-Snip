@@ -75,7 +75,7 @@ PowerToys Run（PowerToys 启动器）的**区域截屏**插件：框选标注�
 | `Snip-Setup-<ver>-arm64-slim.exe` | ARM64 | 同 x64-slim | 7 MB |
 | `Snip-Setup-<ver>-arm64-full.exe` | ARM64 | 同 x64-full；ARM64 上 OCR 使用 Windows OCR，内置的 `wco_data` 不会被使用，一般选 slim 即可 | 35 MB |
 
-- **前置条件：需先安装 PowerToys ≥ 0.100**（且需运行在 .NET 11 宿主环境，本插件目标为 `net11.0-windows`）。安装程序会检测 `%LOCALAPPDATA%\PowerToys\`、`%ProgramFiles%\PowerToys\` 与卸载注册表；未安装或版本过旧会提示 [PowerToys Releases](https://github.com/microsoft/PowerToys/releases) / `winget install Microsoft.PowerToys` 并退出。
+- **前置条件：需先安装 PowerToys ≥ 0.100**（首个 .NET 10 宿主版本，本插件目标为 `net10.0-windows`）。安装程序会检测 `%LOCALAPPDATA%\PowerToys\`、`%ProgramFiles%\PowerToys\` 与卸载注册表；未安装或版本过旧会提示 [PowerToys Releases](https://github.com/microsoft/PowerToys/releases) / `winget install Microsoft.PowerToys` 并退出。
 - **按用户安装、无需管理员（无 UAC）**，安装到 `%LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip\`。
 - 若 PowerToys 正在运行，会征得同意后关闭 `PowerToys.exe` / `PowerToys.PowerLauncher`，安装完成后从原路径重新启动（原本未运行则不启动）。卸载同理。
 - x64 与 ARM64 安装程序互不通用，架构不匹配时拒绝安装。

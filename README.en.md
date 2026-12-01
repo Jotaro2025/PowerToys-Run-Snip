@@ -75,7 +75,7 @@ Download the installer matching your **Windows architecture** from [Releases](ht
 | `Snip-Setup-<ver>-arm64-slim.exe` | ARM64 | Same as x64-slim | 7 MB |
 | `Snip-Setup-<ver>-arm64-full.exe` | ARM64 | Same as x64-full; on ARM64 OCR uses Windows OCR and the bundled `wco_data` is unused, so slim is usually enough | 35 MB |
 
-- **Prerequisite: PowerToys ≥ 0.100 must be installed** (with a .NET 11 host runtime; this plugin targets `net11.0-windows`). Setup checks `%LOCALAPPDATA%\PowerToys\`, `%ProgramFiles%\PowerToys\` and the Uninstall registry; if PowerToys is missing or too old it points to [PowerToys Releases](https://github.com/microsoft/PowerToys/releases) / `winget install Microsoft.PowerToys` and exits.
+- **Prerequisite: PowerToys ≥ 0.100 must be installed** (the first .NET 10 host; this plugin targets `net10.0-windows`). Setup checks `%LOCALAPPDATA%\PowerToys\`, `%ProgramFiles%\PowerToys\` and the Uninstall registry; if PowerToys is missing or too old it points to [PowerToys Releases](https://github.com/microsoft/PowerToys/releases) / `winget install Microsoft.PowerToys` and exits.
 - **Per-user, no admin rights (no UAC)**; installs to `%LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip\`.
 - If PowerToys is running, setup asks before closing `PowerToys.exe` / `PowerToys.PowerLauncher` and restarts it from the same path afterwards (only if it was running). Uninstall does the same.
 - The x64 and ARM64 installers are separate; setup refuses to run on the wrong architecture.
