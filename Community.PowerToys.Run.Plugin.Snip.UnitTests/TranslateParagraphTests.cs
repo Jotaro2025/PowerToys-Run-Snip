@@ -202,6 +202,22 @@ public class TranslateParagraphTests
         Assert.AreEqual(2, paragraphs[0].LineIndices.Count);
     }
 
+    [TestMethod]
+    public void Group_KeepsSeparateBulletListItemsOnOwnLines()
+    {
+        var lines = new[]
+        {
+            Line("• Fixed screen reader behavior.", 20, 20, 420, 18),
+            Line("• Fixed CLI refresh status.", 20, 44, 380, 18),
+            Line("• Fixed account windows.", 20, 68, 350, 18),
+            Line("• Fixed card display.", 20, 92, 360, 18),
+        };
+
+        var paragraphs = TranslateParagraph.Group(lines);
+
+        Assert.AreEqual(4, paragraphs.Count);
+    }
+
     private static OcrTextLine Line(string text, double left, double top, double width, double height)
         => new OcrTextLine(text, new Rect(left, top, width, height), 1f);
 }

@@ -63,7 +63,7 @@ internal sealed class TranslateParagraph
             }
 
             bool isQuad = ImageTranslateRenderer.IsRotatedQuad(line.Corners);
-            entries.Add(new Entry(i, line.Box, isQuad));
+            entries.Add(new Entry(i, line.Box, isQuad, StartsWithListMarker(line.Text)));
         }
 
         entries.Sort(static (a, b) =>
@@ -75,7 +75,7 @@ internal sealed class TranslateParagraph
         var groups = new List<List<Entry>>();
         foreach (var entry in entries)
         {
-            if (entry.IsQuad)
+            if (entry.IsQuad || entry.StartsListItem)
             {
                 groups.Add([entry]);
                 continue;
@@ -210,13 +210,47 @@ internal sealed class TranslateParagraph
             || centerDelta <= edgeTolerance;
     }
 
+    private static bool StartsWithListMarker(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> trimmed = text.AsSpan().TrimStart();
+        if (trimmed.IsEmpty)
+        {
+            return false;
+        }
+
+        char first = trimmed[0];
+        if (first is '•' or '·' or '◦' or '▪' or '●' or '○' or '‣')
+        {
+            return true;
+        }
+
+        if ((first is '-' or '*' or '–' or '—') && trimmed.Length >= 2 && char.IsWhiteSpace(trimmed[1]))
+        {
+            return true;
+        }
+
+        int i = 0;
+        while (i < trimmed.Length && i < 3 && char.IsDigit(trimmed[i]))
+        {
+            i++;
+        }
+
+        return i > 0 && i + 1 < trimmed.Length && (trimmed[i] is '.' or ')') && char.IsWhiteSpace(trimmed[i + 1]);
+    }
+
     private readonly struct Entry
     {
-        public Entry(int index, Rect box, bool isQuad)
+        public Entry(int index, Rect box, bool isQuad, bool startsListItem)
         {
             Index = index;
             Box = box;
             IsQuad = isQuad;
+            StartsListItem = startsListItem;
         }
 
         public int Index { get; }
@@ -224,5 +258,7 @@ internal sealed class TranslateParagraph
         public Rect Box { get; }
 
         public bool IsQuad { get; }
+
+        public bool StartsListItem { get; }
     }
 }
