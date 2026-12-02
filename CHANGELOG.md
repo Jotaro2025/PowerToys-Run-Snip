@@ -8,7 +8,12 @@ The single source of the version is `Version` in `plugin.json`; pushing a `v<Ver
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-02
+
 ### 修复 / Fixed
+
+- 下载缓存改为崩溃可恢复事务，恢复时清理残留 backup/staging，OCR 换源重试不再被标记删除中断；QR 扫描与识别支持取消 — Make download cache transactions crash-recoverable with backup/staging cleanup, keep OCR mirror retries from being aborted by delete markers, and support cancellation in QR scanning and recognition.
+- 目标框架回调为 `net10.0-windows` 以兼容 PowerToys 0.10x 宿主 — Target `net10.0-windows` for PowerToys 0.10x host compatibility.
 
 - 本地翻译 API 并发满时先读取有界请求体再返回带 CORS 的 429；请求读取与推理采用独立超时，推理超时返回 504；停止时跟踪并等待在途任务清理 — Drain bounded request bodies before concurrent-limit responses, separate I/O and inference deadlines, return 504 on inference timeout and track shutdown cleanup.
 - HyMT 模型切换与卸载在缓存锁外释放资源，设置界面异步等待卸载；同步关闭保留有界等待，后台继续完成原生资源释放 — Release retired models outside the cache lock, unload asynchronously from settings and retain bounded synchronous shutdown waits.
@@ -250,6 +255,7 @@ The single source of the version is `Version` in `plugin.json`; pushing a `v<Ver
 
 `plugin.json` has been 1.3.0 since #6; #1–#35 landed under that version without separate tags: region capture and annotation editor, text extraction (WeChatOcr, on-demand download for slim), image translation (HTTP OpenAI-compatible / in-process HyMT2Sharp with GGUF download, resume and SHA-256 check), pin image, the dedicated settings window and pack scripts, plus capture / clipboard / translate-render performance work (@Jotaro2025).
 
+[1.7.0]: https://github.com/Jotaro2025/PowerToys-Run-Snip/releases/tag/v1.7.0
 [1.6.0]: https://github.com/Jotaro2025/PowerToys-Run-Snip/releases/tag/v1.6.0
 [1.5.0]: https://github.com/Jotaro2025/PowerToys-Run-Snip/releases/tag/v1.5.0
 [1.4.0]: https://github.com/Jotaro2025/PowerToys-Run-Snip/releases/tag/v1.4.0
