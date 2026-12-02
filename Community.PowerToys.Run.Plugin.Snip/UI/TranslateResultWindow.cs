@@ -38,6 +38,7 @@ public sealed class TranslateResultWindow : Window, IDisposable
     private readonly SnipSettings _settings;
     private readonly int _sourceHeight;
     private readonly Image _imageView;
+    private readonly ScrollViewer _imageScroll;
     private readonly Border _imageHost;
     private readonly Grid _imageStage;
     private readonly Border _dimLayer;
@@ -69,6 +70,12 @@ public sealed class TranslateResultWindow : Window, IDisposable
     private bool _closed;
     private bool _disposed;
     private bool _actionBusy;
+    private bool _zoomFitMode = true;
+    private double _zoomFactor = 1.0;
+    private bool _panning;
+    private Point _panStart;
+    private double _panStartH;
+    private double _panStartV;
     private IReadOnlyList<OcrTextLine> _lines = [];
 
     public TranslateResultWindow(BitmapSource image, byte[] png, SnipSettings settings)
@@ -93,8 +100,11 @@ public sealed class TranslateResultWindow : Window, IDisposable
         _sourceHeight = _originalImage.PixelHeight;
 
         Title = Properties.Resources.tr_window_title;
-        Width = 860;
-        Height = 560;
+        var workArea = SystemParameters.WorkArea;
+        double maxW = Math.Max(640, workArea.Width * 0.88);
+        double maxH = Math.Max(440, workArea.Height * 0.88);
+        Width = Math.Clamp(_originalImage.PixelWidth + 48, 640, maxW);
+        Height = Math.Clamp(_originalImage.PixelHeight + 130, 440, maxH);
         MinWidth = 420;
         MinHeight = 280;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -120,8 +130,20 @@ public sealed class TranslateResultWindow : Window, IDisposable
         };
         RenderOptions.SetBitmapScalingMode(_imageView, BitmapScalingMode.HighQuality);
 
+        _imageScroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Background = Brushes.Transparent,
+            Content = _imageView,
+        };
+        _imageScroll.PreviewMouseWheel += OnImageMouseWheel;
+        _imageScroll.PreviewMouseLeftButtonDown += OnImageMouseDown;
+        _imageScroll.PreviewMouseMove += OnImageMouseMove;
+        _imageScroll.PreviewMouseLeftButtonUp += OnImageMouseUp;
+
         _imageStage = new Grid { ClipToBounds = true };
-        _imageStage.Children.Add(_imageView);
+        _imageStage.Children.Add(_imageScroll);
 
         // Soft dim while processing (kept under the scan/shimmer layers).
         _dimLayer = new Border
@@ -980,8 +1002,152 @@ public sealed class TranslateResultWindow : Window, IDisposable
         }
     }
 
+    private double CurrentEffectiveZoom()
+    {
+        if (!_zoomFitMode)
+        {
+            return _zoomFactor;
+        }
+
+        double vw = Math.Max(1, _imageScroll.ViewportWidth);
+        double vh = Math.Max(1, _imageScroll.ViewportHeight);
+        double pw = Math.Max(1, _originalImage.PixelWidth);
+        double ph = Math.Max(1, _originalImage.PixelHeight);
+        return Math.Min(1.0, Math.Min(vw / pw, vh / ph));
+    }
+
+    private void ApplyZoom(double newZoom, Point? anchorInScroll)
+    {
+        double oldZoom = CurrentEffectiveZoom();
+        double clamped = Math.Clamp(newZoom, 0.25, 5.0);
+        Point anchor = anchorInScroll ?? new Point(
+            _imageScroll.ViewportWidth / 2,
+            _imageScroll.ViewportHeight / 2);
+
+        double contentX = (_imageScroll.HorizontalOffset + anchor.X) / Math.Max(0.01, oldZoom);
+        double contentY = (_imageScroll.VerticalOffset + anchor.Y) / Math.Max(0.01, oldZoom);
+
+        _zoomFitMode = false;
+        _zoomFactor = clamped;
+        _imageView.Stretch = Stretch.Fill;
+        _imageView.StretchDirection = StretchDirection.Both;
+        _imageView.Width = _originalImage.PixelWidth * clamped;
+        _imageView.Height = _originalImage.PixelHeight * clamped;
+        _imageScroll.UpdateLayout();
+
+        _imageScroll.ScrollToHorizontalOffset((contentX * clamped) - anchor.X);
+        _imageScroll.ScrollToVerticalOffset((contentY * clamped) - anchor.Y);
+        UpdateZoomCursor();
+        _status.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+        _status.Text = $"{Math.Round(clamped * 100)}%";
+    }
+
+    private void ResetZoomToFit()
+    {
+        _zoomFitMode = true;
+        _zoomFactor = 1.0;
+        _imageView.Width = double.NaN;
+        _imageView.Height = double.NaN;
+        _imageView.Stretch = Stretch.Uniform;
+        _imageView.StretchDirection = StretchDirection.DownOnly;
+        UpdateZoomCursor();
+        _status.Text = string.Empty;
+    }
+
+    private void UpdateZoomCursor()
+    {
+        if (_overlay.Visibility == Visibility.Visible)
+        {
+            return;
+        }
+
+        bool canPan = !_zoomFitMode
+            && (_imageScroll.ExtentWidth > _imageScroll.ViewportWidth + 1
+                || _imageScroll.ExtentHeight > _imageScroll.ViewportHeight + 1);
+        _imageScroll.Cursor = canPan ? Cursors.Hand : null;
+    }
+
+    private void OnImageMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_overlay.Visibility == Visibility.Visible || e.Delta == 0)
+        {
+            return;
+        }
+
+        double current = CurrentEffectiveZoom();
+        double factor = e.Delta > 0 ? 1.15 : 1.0 / 1.15;
+        ApplyZoom(current * factor, e.GetPosition(_imageScroll));
+        e.Handled = true;
+    }
+
+    private void OnImageMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_overlay.Visibility == Visibility.Visible)
+        {
+            return;
+        }
+
+        if (e.ClickCount == 2)
+        {
+            if (_zoomFitMode)
+            {
+                ApplyZoom(1.0, e.GetPosition(_imageScroll));
+            }
+            else
+            {
+                ResetZoomToFit();
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (!_zoomFitMode
+            && (_imageScroll.ExtentWidth > _imageScroll.ViewportWidth + 1
+                || _imageScroll.ExtentHeight > _imageScroll.ViewportHeight + 1))
+        {
+            _panning = true;
+            _panStart = e.GetPosition(_imageScroll);
+            _panStartH = _imageScroll.HorizontalOffset;
+            _panStartV = _imageScroll.VerticalOffset;
+            _imageScroll.CaptureMouse();
+            e.Handled = true;
+        }
+    }
+
+    private void OnImageMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_panning)
+        {
+            return;
+        }
+
+        Point pos = e.GetPosition(_imageScroll);
+        _imageScroll.ScrollToHorizontalOffset(_panStartH - (pos.X - _panStart.X));
+        _imageScroll.ScrollToVerticalOffset(_panStartV - (pos.Y - _panStart.Y));
+    }
+
+    private void OnImageMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_panning)
+        {
+            return;
+        }
+
+        _panning = false;
+        _imageScroll.ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.D0 && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            ResetZoomToFit();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             Close();
