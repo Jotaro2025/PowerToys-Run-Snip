@@ -59,7 +59,7 @@ internal static partial class TranslatorBatch
         var sb = new StringBuilder();
         sb.Append("Translate each of the following numbered lines into ")
             .Append(targetLanguage)
-            .Append(" concisely (keep length close to the original for UI/image overlay), keeping the same numbers and order. Reply with one numbered line per input, without additional explanation：")
+            .Append(" concisely (keep length close to the original for UI/image overlay, preserve original punctuation without adding exclamation marks), keeping the same numbers and order. Reply with one numbered line per input, without additional explanation:")
             .AppendLine();
         for (int i = 0; i < lines.Count; i++)
         {

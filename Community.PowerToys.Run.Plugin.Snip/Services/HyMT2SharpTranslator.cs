@@ -119,10 +119,11 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
             if (work.Count == 1)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                results[work[0].Index] = await GenerateAsync(
+                string rawReply = await GenerateAsync(
                     TranslatorPrompts.Build(targetLanguage, work[0].Text),
                     maxTokens: Math.Clamp(work[0].Text.Length * 4, 64, 512),
                     cancellationToken).ConfigureAwait(false);
+                results[work[0].Index] = SanitizeTranslation(work[0].Text, rawReply);
                 completed = 1;
                 Report();
                 return results;
@@ -147,7 +148,7 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
                     {
                         for (int i = 0; i < chunk.Count; i++)
                         {
-                            results[chunk[i].Index] = parsed[i];
+                            results[chunk[i].Index] = SanitizeTranslation(chunk[i].Text, parsed[i]);
                         }
 
                         completed += chunk.Count;
@@ -350,6 +351,28 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
 
     private bool ShouldFallbackToCpu(Exception ex)
         => !_forceCpuFallback && _backendKind != HyMtBackendKind.Cpu && IsVulkanFailure(ex);
+
+    /// <summary>
+    /// Strips spurious trailing exclamation marks that small MT models often hallucinate
+    /// on short UI labels or headings when the source text has no exclamation mark.
+    /// </summary>
+    internal static string SanitizeTranslation(string source, string translation)
+    {
+        if (string.IsNullOrWhiteSpace(translation))
+        {
+            return translation ?? string.Empty;
+        }
+
+        string trimmed = translation.Trim();
+        string src = source?.TrimEnd() ?? string.Empty;
+        bool sourceHasBang = src.EndsWith('!') || src.EndsWith('！');
+        if (!sourceHasBang)
+        {
+            trimmed = trimmed.TrimEnd('!', '！').TrimEnd();
+        }
+
+        return trimmed;
+    }
 
     internal static bool IsVulkanFailure(Exception ex)
     {

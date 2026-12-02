@@ -50,6 +50,16 @@ public static partial class ImageTranslateRenderer
         FontWeights.Bold,
         FontStretches.Normal);
 
+    private static bool IsUnchangedTranslation(string source, string translation)
+    {
+        if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(translation))
+        {
+            return false;
+        }
+
+        return string.Equals(source.Trim(), translation.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
     private static Typeface SelectTypeface(TextWeightKind weight)
         => weight switch
         {
@@ -239,13 +249,19 @@ public static partial class ImageTranslateRenderer
     {
         var line = lines[index];
         var text = translations[index];
-        if (line == null || string.IsNullOrWhiteSpace(text))
+        if (line == null || string.IsNullOrWhiteSpace(text) || IsUnchangedTranslation(line.Text, text))
         {
             return;
         }
 
         if (TryGetUsableQuad(line, width, height, out var quad, out double localW, out double localH))
         {
+            if (localW < localH * 0.65 && text.Trim().Length >= 2)
+            {
+                quad = new[] { quad[3], quad[0], quad[1], quad[2] };
+                (localW, localH) = (localH, localW);
+            }
+
             var bounds = Clamp(BoundsOf(quad), width, height);
             if (bounds.Width < 2 || bounds.Height < 2)
             {
@@ -1286,7 +1302,7 @@ public static partial class ImageTranslateRenderer
         if (outlineColor is { } oc)
         {
             var geo = ft.BuildGeometry(origin);
-            var pen = new Pen(CreateFrozenBrush(oc), Math.Clamp(fontSize * 0.10, 1.2, 2.4))
+            var pen = new Pen(CreateFrozenBrush(oc), Math.Clamp(fontSize * 0.06, 0.8, 1.5))
             {
                 LineJoin = PenLineJoin.Round,
             };

@@ -43,7 +43,11 @@ public static class TranslateLineMerger
         }
 
         var candidates = lines
-            .Where(l => l != null && HasTranslatableText(l.Text) && l.Box.Width > 0 && l.Box.Height > 0)
+            .Where(l => l != null
+                && HasTranslatableText(l.Text)
+                && l.Box.Width > 0
+                && l.Box.Height > 0
+                && !(l.Confidence < 0.35f && l.Text.Trim().Length <= 3))
             .OrderBy(l => l.Box.Top)
             .ThenBy(l => l.Box.Left)
             .ToList();

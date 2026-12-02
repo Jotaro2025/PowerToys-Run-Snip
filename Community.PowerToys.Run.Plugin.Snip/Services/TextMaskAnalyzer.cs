@@ -876,8 +876,8 @@ internal static class TextMaskAnalyzer
         }
 
         return RelativeLuminance(foreground) >= 0.45
-            ? Color.FromArgb(185, 0, 0, 0)
-            : Color.FromArgb(185, 255, 255, 255);
+            ? Color.FromArgb(145, 0, 0, 0)
+            : Color.FromArgb(145, 255, 255, 255);
     }
 
     private static void IncludeInlineTintPills(
