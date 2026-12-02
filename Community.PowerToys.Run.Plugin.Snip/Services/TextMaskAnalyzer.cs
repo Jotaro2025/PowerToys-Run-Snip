@@ -177,6 +177,21 @@ internal static class TextMaskAnalyzer
             // Dilation covers the anti-aliased fringe that fell below the threshold.
             byte[] mask = Dilate(core, rw, rh, out Int32Rect bounds, out int maskPixels);
 
+            // On flat/plane backgrounds (e.g. white web pages), also include light tinted
+            // inline-code pills (delta >= TintDelta) inside the box so ghost pills are not
+            // left behind when the translated text is shorter than the original.
+            if (charBoxes != null && charBoxes.Count > 0 && !hasPlate && roughness <= FlatRoughness)
+            {
+                IncludeInlineTintPills(
+                    mask,
+                    chosenDistances,
+                    chosenThreshold,
+                    rw,
+                    rh,
+                    ref bounds,
+                    ref maskPixels);
+            }
+
             MaskFillKind fillKind;
             if (chosenUsePlane)
             {
@@ -863,6 +878,60 @@ internal static class TextMaskAnalyzer
         return RelativeLuminance(foreground) >= 0.45
             ? Color.FromArgb(185, 0, 0, 0)
             : Color.FromArgb(185, 255, 255, 255);
+    }
+
+    private static void IncludeInlineTintPills(
+        byte[] mask,
+        byte[] distances,
+        int threshold,
+        int rw,
+        int rh,
+        ref Int32Rect bounds,
+        ref int maskPixels)
+    {
+        int minX = bounds.IsEmpty ? rw : bounds.X;
+        int minY = bounds.IsEmpty ? rh : bounds.Y;
+        int maxX = bounds.IsEmpty ? -1 : bounds.X + bounds.Width - 1;
+        int maxY = bounds.IsEmpty ? -1 : bounds.Y + bounds.Height - 1;
+
+        for (int y = 0; y < rh; y++)
+        {
+            int row = y * rw;
+            for (int x = 0; x < rw; x++)
+            {
+                int idx = row + x;
+                int d = distances[idx];
+                if (mask[idx] == 0 && d >= ImageTranslateRenderer.TintDelta && d < threshold)
+                {
+                    mask[idx] = 1;
+                    maskPixels++;
+                    if (x < minX)
+                    {
+                        minX = x;
+                    }
+
+                    if (y < minY)
+                    {
+                        minY = y;
+                    }
+
+                    if (x > maxX)
+                    {
+                        maxX = x;
+                    }
+
+                    if (y > maxY)
+                    {
+                        maxY = y;
+                    }
+                }
+            }
+        }
+
+        if (maxX >= minX && maxY >= minY)
+        {
+            bounds = new Int32Rect(minX, minY, maxX - minX + 1, maxY - minY + 1);
+        }
     }
 
     private static int MaxChannelDelta(Color a, Color b)

@@ -355,10 +355,13 @@ public static partial class ImageTranslateRenderer
             }
 
             Array.Sort(heights);
-            double medianH = heights[heights.Length / 2];
-            if (medianH > 2)
+
+            // Use the 90th percentile so lowercase x-height glyphs do not pull the cap down.
+            int idx = Math.Min(heights.Length - 1, (int)Math.Floor(heights.Length * 0.90));
+            double capH = heights[idx];
+            if (capH > 2)
             {
-                cap = Math.Min(cap, Math.Max(MinFontSize + 0.5, medianH * 1.05));
+                cap = Math.Min(cap, Math.Max(MinFontSize + 0.5, capH * 1.12));
             }
         }
 
@@ -422,9 +425,11 @@ public static partial class ImageTranslateRenderer
         }
 
         // Separate UI rows can sit close enough to look like one paragraph. When every
-        // translation still fits its own line box at a readable size, keep the original
-        // line structure; only reflow when a translation genuinely does not fit.
-        if (TryRenderPerLine(entries, width, height, jobs))
+        // translation still fits its own line box at a readable size AND the lines do not
+        // look like a wrapped prose paragraph, keep the original line structure; otherwise
+        // reflow as one unified block.
+        if (!LooksLikeWrappedProse(entries, paragraph.Box.Width)
+            && TryRenderPerLine(entries, width, height, jobs))
         {
             return;
         }
@@ -528,6 +533,28 @@ public static partial class ImageTranslateRenderer
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// True when consecutive lines form a wrapped prose paragraph (at least one non-final
+    /// line spans most of the paragraph width) rather than short independent UI rows.
+    /// </summary>
+    private static bool LooksLikeWrappedProse(List<ParagraphLine> entries, double paragraphWidth)
+    {
+        if (entries.Count < 2 || paragraphWidth <= 0)
+        {
+            return false;
+        }
+
+        if (entries.Count >= 3)
+        {
+            return true;
+        }
+
+        double leftTolerance = Math.Max(20, entries[0].Raw.Height * 1.5);
+        return Math.Abs(entries[0].Raw.Left - entries[1].Raw.Left) <= leftTolerance
+            && entries[0].Raw.Width >= paragraphWidth * 0.72
+            && entries[1].Raw.Width < paragraphWidth * 0.72;
     }
 
     /// <summary>
@@ -960,6 +987,7 @@ public static partial class ImageTranslateRenderer
         var localBox = new Rect(job.Box.X - region.X, job.Box.Y - region.Y, job.Box.Width, job.Box.Height);
         var localAnchor = new Rect(job.Anchor.X - region.X, job.Anchor.Y - region.Y, job.Anchor.Width, job.Anchor.Height);
         var dv = new DrawingVisual();
+        TextOptions.SetTextFormattingMode(dv, TextFormattingMode.Display);
         using (var dc = dv.RenderOpen())
         {
             DrawAxisText(dc, localBox, localAnchor, job.Layout, job.Foreground, job.Weight, job.OutlineColor);
@@ -981,6 +1009,7 @@ public static partial class ImageTranslateRenderer
         var localBox = new Rect(job.Box.X - region.X, job.Box.Y - region.Y, job.Box.Width, job.Box.Height);
         var localAnchor = new Rect(job.Anchor.X - region.X, job.Anchor.Y - region.Y, job.Anchor.Width, job.Anchor.Height);
         var dv = new DrawingVisual();
+        TextOptions.SetTextFormattingMode(dv, TextFormattingMode.Display);
         using (var dc = dv.RenderOpen())
         {
             DrawParagraphText(dc, localBox, localAnchor, job.Layout, job.Foreground, job.Weight, job.Alignment, job.OutlineColor);
@@ -1008,6 +1037,7 @@ public static partial class ImageTranslateRenderer
         var localQuad = OffsetQuad(job.Quad, -region.X, -region.Y);
 
         var dv = new DrawingVisual();
+        TextOptions.SetTextFormattingMode(dv, TextFormattingMode.Display);
         using (var dc = dv.RenderOpen())
         {
             DrawQuadText(dc, localQuad, job.LocalWidth, job.LocalHeight, job.Layout, job.Foreground, job.Weight, job.OutlineColor);
