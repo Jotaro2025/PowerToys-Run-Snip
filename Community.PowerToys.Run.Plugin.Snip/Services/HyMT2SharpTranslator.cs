@@ -37,6 +37,7 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
     private readonly object _disposeLock = new();
     private Task _disposeTask;
     private HunyuanDenseModel _model;
+    private volatile bool _forceCpuFallback;
     private volatile bool _disposed;
     private long _lastUsedUtcTicks = DateTime.UtcNow.Ticks;
 
@@ -270,7 +271,21 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
             try
             {
                 ModelLoading?.Invoke(this, EventArgs.Empty);
-                IComputeBackend backend = CreateBackend(_backendKind);
+                HyMtBackendKind effective = _forceCpuFallback ? HyMtBackendKind.Cpu : _backendKind;
+                IComputeBackend backend;
+                try
+                {
+                    backend = CreateBackend(effective);
+                }
+                catch (Exception ex) when (effective != HyMtBackendKind.Cpu)
+                {
+                    Log.Warn(
+                        $"Snip HyMT2Sharp {effective} backend init failed ({ex.Message}); falling back to CPU.",
+                        typeof(HyMT2SharpTranslator));
+                    _forceCpuFallback = true;
+                    backend = CreateBackend(HyMtBackendKind.Cpu);
+                }
+
                 _model = new HunyuanDenseModel(_ggufPath, backend: backend);
             }
             catch (TranslatorException)
@@ -298,25 +313,57 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
 
     private async Task<string> GenerateAsync(string user, int maxTokens, CancellationToken cancellationToken)
     {
-        try
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            var pieces = new List<string>();
-            await foreach (var piece in GenerateStreamAsync(_model, user, maxTokens, cancellationToken).ConfigureAwait(false))
+            try
             {
-                pieces.Add(piece);
-            }
+                var pieces = new List<string>();
+                await foreach (var piece in GenerateStreamAsync(_model, user, maxTokens, cancellationToken).ConfigureAwait(false))
+                {
+                    pieces.Add(piece);
+                }
 
-            return string.Concat(pieces).Trim();
+                return string.Concat(pieces).Trim();
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (attempt == 0 && ShouldFallbackToCpu(ex))
+            {
+                Log.Warn(
+                    $"Snip HyMT2Sharp Vulkan inference failed ({ex.Message}); resetting model and retrying on CPU.",
+                    typeof(HyMT2SharpTranslator));
+                DisposeModel();
+                _forceCpuFallback = true;
+                EnsureModelLoaded();
+            }
+            catch (Exception ex)
+            {
+                Log.Exception($"Snip HyMT2Sharp generate failed: {ex.Message}", ex, typeof(HyMT2SharpTranslator));
+                throw new TranslatorException($"{Properties.Resources.tr_err_hymt_failed} {ex.Message}", ex);
+            }
         }
-        catch (OperationCanceledException)
+
+        throw new TranslatorException(Properties.Resources.tr_err_hymt_failed);
+    }
+
+    private bool ShouldFallbackToCpu(Exception ex)
+        => !_forceCpuFallback && _backendKind != HyMtBackendKind.Cpu && IsVulkanFailure(ex);
+
+    internal static bool IsVulkanFailure(Exception ex)
+    {
+        for (var cur = ex; cur != null; cur = cur.InnerException)
         {
-            throw;
+            if (cur.Message.Contains("ErrorDeviceLost", StringComparison.OrdinalIgnoreCase)
+                || cur.Message.Contains("vkQueueSubmit", StringComparison.OrdinalIgnoreCase)
+                || cur.Message.Contains("Vulkan", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
         }
-        catch (Exception ex)
-        {
-            Log.Exception($"Snip HyMT2Sharp generate failed: {ex.Message}", ex, typeof(HyMT2SharpTranslator));
-            throw new TranslatorException($"{Properties.Resources.tr_err_hymt_failed} {ex.Message}", ex);
-        }
+
+        return false;
     }
 
     private static async IAsyncEnumerable<string> GenerateStreamAsync(

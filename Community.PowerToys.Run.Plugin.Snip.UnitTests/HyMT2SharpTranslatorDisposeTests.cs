@@ -100,6 +100,14 @@ public class HyMT2SharpTranslatorDisposeTests
         await t.PrewarmAsync();
     }
 
+    [TestMethod]
+    public void IsVulkanFailure_DetectsDeviceLostMessages()
+    {
+        Assert.IsTrue(HyMT2SharpTranslator.IsVulkanFailure(new InvalidOperationException("Vulkan vkQueueSubmit failed: ErrorDeviceLost")));
+        Assert.IsTrue(HyMT2SharpTranslator.IsVulkanFailure(new Exception("outer", new Exception("ErrorDeviceLost"))));
+        Assert.IsFalse(HyMT2SharpTranslator.IsVulkanFailure(new InvalidOperationException("out of memory")));
+    }
+
     private static string TempGguf()
         => Path.Combine(Path.GetTempPath(), $"snip-hymt-dispose-{Path.GetRandomFileName()}.gguf");
 }

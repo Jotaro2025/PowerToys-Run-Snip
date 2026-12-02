@@ -31,12 +31,12 @@ internal static partial class TranslatorBatch
     public const int MaxConcurrentHttpChunks = 3;
 
     /// <summary>
-    /// HyMT2Sharp in-process: larger chunks amortize the repeated instruction
-    /// prefill (decode dominates; a failed alignment still falls back per line).
+    /// HyMT2Sharp in-process: moderate chunks amortize the repeated instruction
+    /// prefill without triggering Windows Vulkan TDR (2s timeout) on dense pages.
     /// </summary>
-    public const int HyMtMaxLines = 12;
+    public const int HyMtMaxLines = 6;
 
-    public const int HyMtMaxChars = 2000;
+    public const int HyMtMaxChars = 1000;
 
     private static string? _pendingPartialWarning;
 
