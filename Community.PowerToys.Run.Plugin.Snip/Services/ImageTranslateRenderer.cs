@@ -570,7 +570,7 @@ public static partial class ImageTranslateRenderer
         double leftTolerance = Math.Max(20, entries[0].Raw.Height * 1.5);
         return Math.Abs(entries[0].Raw.Left - entries[1].Raw.Left) <= leftTolerance
             && entries[0].Raw.Width >= paragraphWidth * 0.72
-            && entries[1].Raw.Width < paragraphWidth * 0.72;
+            && entries[1].Raw.Width < paragraphWidth * 0.90;
     }
 
     /// <summary>

@@ -766,18 +766,23 @@ internal static class TextMaskAnalyzer
             return coreCount;
         }
 
-        const double pad = 1.5;
+        const double padX = 2.0;
+        const double padY = 2.0;
+        const double edgePadX = 5.0;
         int total = rw * rh;
         byte[]? keep = ArrayPool<byte>.Shared.Rent(total);
         try
         {
             Array.Clear(keep, 0, total);
-            foreach (var cb in charBoxes)
+            for (int i = 0; i < charBoxes.Count; i++)
             {
-                int cx0 = Math.Clamp((int)Math.Floor(cb.Left - pad) - x0, 0, rw);
-                int cy0 = Math.Clamp((int)Math.Floor(cb.Top - pad) - y0, 0, rh);
-                int cx1 = Math.Clamp((int)Math.Ceiling(cb.Right + pad) - x0, 0, rw);
-                int cy1 = Math.Clamp((int)Math.Ceiling(cb.Bottom + pad) - y0, 0, rh);
+                var cb = charBoxes[i];
+                double leftPad = i == 0 ? edgePadX : padX;
+                double rightPad = i == charBoxes.Count - 1 ? edgePadX : padX;
+                int cx0 = Math.Clamp((int)Math.Floor(cb.Left - leftPad) - x0, 0, rw);
+                int cy0 = Math.Clamp((int)Math.Floor(cb.Top - padY) - y0, 0, rh);
+                int cx1 = Math.Clamp((int)Math.Ceiling(cb.Right + rightPad) - x0, 0, rw);
+                int cy1 = Math.Clamp((int)Math.Ceiling(cb.Bottom + padY) - y0, 0, rh);
                 for (int y = cy0; y < cy1; y++)
                 {
                     int row = y * rw;

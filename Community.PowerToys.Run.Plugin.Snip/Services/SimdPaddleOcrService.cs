@@ -159,12 +159,24 @@ public static class SimdPaddleOcrService
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        BitmapSource frozen = source;
-        if (!frozen.IsFrozen)
+        // Convert to frozen Bgra32 on the caller thread that owns `source` before
+        // hopping onto the thread pool; FormatConvertedBitmap on a non-Bgra32 WIC
+        // source can otherwise throw VerifyAccess on a worker thread.
+        BitmapSource bgra = source.Format == PixelFormats.Bgra32
+            ? source
+            : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        if (!bgra.IsFrozen)
         {
-            var clone = frozen.Clone();
-            clone.Freeze();
-            frozen = clone;
+            if (bgra.CanFreeze)
+            {
+                bgra.Freeze();
+            }
+            else
+            {
+                var clone = bgra.Clone();
+                clone.Freeze();
+                bgra = clone;
+            }
         }
 
         return await Task.Run(
@@ -173,7 +185,7 @@ public static class SimdPaddleOcrService
                 await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    return RunOcrLines(frozen, backend, cancellationToken);
+                    return RunOcrLines(bgra, backend, cancellationToken);
                 }
                 finally
                 {
