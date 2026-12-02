@@ -214,6 +214,7 @@ public static class SimdPaddleOcrService
                     pixels.AsSpan(0, byteCount),
                     bgra.PixelWidth,
                     bgra.PixelHeight,
+                    returnCtcAlignment: true,
                     stride,
                     ImagePixelFormat.Bgra32);
                 return ExtractLines(result);
@@ -323,7 +324,8 @@ public static class SimdPaddleOcrService
                     new Point(quad.X2, quad.Y2),
                     new Point(quad.X3, quad.Y3),
                     new Point(quad.X4, quad.Y4),
-                ]));
+                ],
+                ExtractCharBoxes(line)));
         }
 
         // Reading order: top-to-bottom, then left-to-right.
@@ -331,6 +333,36 @@ public static class SimdPaddleOcrService
             .OrderBy(l => l.Box.Top)
             .ThenBy(l => l.Box.Left)
             .ToList();
+    }
+
+    /// <summary>Extracts axis-aligned character boxes from CTC alignment when available.</summary>
+    private static IReadOnlyList<Rect>? ExtractCharBoxes(PaddleOcrLine line)
+    {
+        if (line.CtcSpans == null || line.CtcSpans.Length == 0)
+        {
+            return null;
+        }
+
+        var charBoxes = line.EstimateCharacterBoxes();
+        if (charBoxes == null || charBoxes.Length == 0)
+        {
+            return null;
+        }
+
+        var rects = new List<Rect>(charBoxes.Length);
+        foreach (var cb in charBoxes)
+        {
+            double l = Math.Min(Math.Min(cb.X1, cb.X2), Math.Min(cb.X3, cb.X4));
+            double r = Math.Max(Math.Max(cb.X1, cb.X2), Math.Max(cb.X3, cb.X4));
+            double t = Math.Min(Math.Min(cb.Y1, cb.Y2), Math.Min(cb.Y3, cb.Y4));
+            double b = Math.Max(Math.Max(cb.Y1, cb.Y2), Math.Max(cb.Y3, cb.Y4));
+            if (r > l && b > t)
+            {
+                rects.Add(new Rect(l, t, r - l, b - t));
+            }
+        }
+
+        return rects.Count > 0 ? rects : null;
     }
 
     /// <summary>

@@ -193,7 +193,21 @@ internal sealed class TranslateParagraph
         }
 
         double overlap = Math.Min(last.Right, next.Right) - Math.Max(last.Left, next.Left);
-        return overlap >= Math.Min(last.Width, next.Width) * 0.3;
+        if (overlap < Math.Min(last.Width, next.Width) * 0.3)
+        {
+            return false;
+        }
+
+        // Guard against bridging two side-by-side columns or table cells that happen to
+        // overlap slightly in X: require at least one edge (left, right, or center) to align
+        // within a reasonable column tolerance.
+        double edgeTolerance = Math.Max(24.0, minHeight * 2.5);
+        double leftDelta = Math.Abs(last.Left - next.Left);
+        double rightDelta = Math.Abs(last.Right - next.Right);
+        double centerDelta = Math.Abs((last.Left + (last.Width / 2)) - (next.Left + (next.Width / 2)));
+        return leftDelta <= edgeTolerance
+            || rightDelta <= edgeTolerance
+            || centerDelta <= edgeTolerance;
     }
 
     private readonly struct Entry

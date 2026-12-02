@@ -10,6 +10,14 @@ using System.Windows.Media;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
+/// <summary>Estimated font weight tier for a source OCR line.</summary>
+internal enum TextWeightKind
+{
+    Normal = 0,
+    SemiBold = 1,
+    Bold = 2,
+}
+
 /// <summary>
 /// Glyph mask plus the original text style for one OCR box. Built from a local
 /// background model (ring plane, interior median, or ring median) so the renderer can
@@ -32,7 +40,15 @@ internal sealed class TextMaskResult
 
     public Color Foreground { get; init; }
 
-    public bool Bold { get; init; }
+    public TextWeightKind Weight { get; init; }
+
+    public bool Bold => Weight == TextWeightKind.Bold;
+
+    /// <summary>
+    /// Optional contrasting outline/halo color when the source sits on a noisy or
+    /// low-contrast background so repainted text stays legible.
+    /// </summary>
+    public Color? OutlineColor { get; init; }
 
     /// <summary>Fraction of box pixels that are glyph ink (before dilation).</summary>
     public double InkFraction { get; init; }

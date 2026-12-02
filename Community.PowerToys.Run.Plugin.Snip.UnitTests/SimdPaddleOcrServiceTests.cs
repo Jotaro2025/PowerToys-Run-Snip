@@ -139,6 +139,19 @@ public class SimdPaddleOcrServiceTests
         StringAssert.Contains(all, "1234");
         string confidences = string.Join(", ", lines.Select(l => $"{l.Text}={l.Confidence}"));
         Assert.IsTrue(lines.All(l => l.Confidence is > 0f and <= 1f), $"unexpected confidence: {confidences}");
+        Assert.IsTrue(lines.All(l => l.CharBoxes is { Count: > 0 }), "expected CTC character boxes from PaddleOCR 3.0");
+    }
+
+    [TestMethod]
+    public async Task RecognizeForTranslateAsync_RejectsNonPaddleOcrEngines()
+    {
+        var wechatSettings = new SnipSettings { OcrEngine = OcrEngineKind.WeChat };
+        await Assert.ThrowsExactlyAsync<OcrException>(
+            () => OcrService.RecognizeForTranslateAsync(null, Array.Empty<byte>(), wechatSettings));
+
+        var windowsSettings = new SnipSettings { OcrEngine = OcrEngineKind.Windows };
+        await Assert.ThrowsExactlyAsync<OcrException>(
+            () => OcrService.RecognizeForTranslateAsync(null, Array.Empty<byte>(), windowsSettings));
     }
 
     [TestMethod]

@@ -15,7 +15,12 @@ namespace Community.PowerToys.Run.Plugin.Snip.Models;
 /// </summary>
 public sealed class OcrTextLine
 {
-    public OcrTextLine(string text, Rect box, float confidence, IReadOnlyList<Point>? corners = null)
+    public OcrTextLine(
+        string text,
+        Rect box,
+        float confidence,
+        IReadOnlyList<Point>? corners = null,
+        IReadOnlyList<Rect>? charBoxes = null)
     {
         Text = text ?? string.Empty;
         Box = box;
@@ -30,6 +35,11 @@ public sealed class OcrTextLine
                 corners[3],
             ];
         }
+
+        if (charBoxes != null && charBoxes.Count > 0)
+        {
+            CharBoxes = charBoxes;
+        }
     }
 
     public string Text { get; }
@@ -40,8 +50,15 @@ public sealed class OcrTextLine
     public float Confidence { get; }
 
     /// <summary>
-    /// Optional four corners from WeChat <c>SinglePos</c>, typically TL → TR → BR → BL.
+    /// Optional four corners from WeChat <c>SinglePos</c> or PaddleOCR detection, typically TL → TR → BR → BL.
     /// Null when unavailable; renderer then uses <see cref="Box"/>.
     /// </summary>
     public IReadOnlyList<Point>? Corners { get; }
+
+    /// <summary>
+    /// Optional per-character bounding boxes (from PaddleOCR CTC alignment) in image pixel space.
+    /// Used by image translation to scope glyph erasure to actual character regions and preserve
+    /// inline icons/decorations.
+    /// </summary>
+    public IReadOnlyList<Rect>? CharBoxes { get; }
 }

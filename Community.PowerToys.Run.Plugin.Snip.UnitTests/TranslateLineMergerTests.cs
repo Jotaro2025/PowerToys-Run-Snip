@@ -127,4 +127,36 @@ public class TranslateLineMergerTests
         Assert.AreEqual("first line", merged[0].Text);
         Assert.AreEqual("second line", merged[1].Text);
     }
+
+    [TestMethod]
+    public void Merge_PreservesCornersAndCharBoxes()
+    {
+        var corners = new[]
+        {
+            new Point(10, 20),
+            new Point(90, 22),
+            new Point(90, 42),
+            new Point(10, 40),
+        };
+        var charsA = new[] { new Rect(10, 20, 12, 20), new Rect(24, 20, 12, 20) };
+        var charsB = new[] { new Rect(40, 20, 12, 20) };
+
+        var single = TranslateLineMerger.Merge(new[]
+        {
+            new OcrTextLine("AB", new Rect(10, 20, 80, 22), 0.9f, corners, charsA),
+        });
+        Assert.AreEqual(1, single.Count);
+        Assert.IsNotNull(single[0].Corners);
+        Assert.AreEqual(2, single[0].CharBoxes!.Count);
+
+        var multi = TranslateLineMerger.Merge(new[]
+        {
+            new OcrTextLine("AB", new Rect(10, 20, 30, 20), 0.9f, corners, charsA),
+            new OcrTextLine("C", new Rect(42, 20, 15, 20), 0.8f, null, charsB),
+        });
+        Assert.AreEqual(1, multi.Count);
+        Assert.AreEqual("AB C", multi[0].Text);
+        Assert.IsNotNull(multi[0].CharBoxes);
+        Assert.AreEqual(3, multi[0].CharBoxes!.Count);
+    }
 }

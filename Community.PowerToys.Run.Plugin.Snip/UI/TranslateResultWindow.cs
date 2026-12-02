@@ -376,9 +376,11 @@ public sealed class TranslateResultWindow : Window, IDisposable
             // per visual line before translating and erasing.
             // PaddleOCR consumes the bitmap directly: png is null on that path so the
             // full-frame PNG encode/decode round trip is skipped entirely.
-            var recognized = _png != null
-                ? await OcrService.RecognizeLinesAsync(_png, _settings, token)
-                : await OcrService.RecognizeLinesAsync(_originalImage, _settings, token);
+            var recognized = await OcrService.RecognizeForTranslateAsync(
+                _originalImage,
+                _png,
+                _settings,
+                token);
             _lines = TranslateLineMerger.Merge(recognized);
             if (_closed)
             {

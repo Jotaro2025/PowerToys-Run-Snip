@@ -83,7 +83,7 @@
       resources (~6 MB), so the engine works offline on x64 and ARM64 with no
       download step. Chinese-only dictionary for now.
     -->
-    <PackageReference Include="Sdcb.SimdPaddleOCR" Version="2.2.0" />
+    <PackageReference Include="Sdcb.SimdPaddleOCR" Version="3.0.0-preview.1" />
     <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny" Version="1.0.1" />
 
   </ItemGroup>

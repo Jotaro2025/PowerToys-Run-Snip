@@ -830,4 +830,48 @@ public class ImageTranslateRendererTests
             throw failure;
         }
     }
+
+    [TestMethod]
+    public void AvailableBottomForBox_CapsGrowthAboveNextLine()
+    {
+        var lines = new[]
+        {
+            new OcrTextLine("top", new Rect(20, 20, 100, 18), 1f),
+            new OcrTextLine("below", new Rect(25, 48, 100, 18), 1f),
+        };
+
+        double limit = ImageTranslateRenderer.AvailableBottomForBox(lines, lines[0].Box, excludeIndex: 0, imageHeight: 200);
+        Assert.AreEqual(46, limit, 0.5);
+    }
+
+    [TestMethod]
+    public void TryExpandRightForFit_ExpandsIntoEmptyMatchingBackgroundAndStopsAtNeighbor()
+    {
+        int w = 240;
+        int h = 60;
+        int stride = w * 4;
+        var pixels = new byte[stride * h];
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = 255;
+            pixels[i + 1] = 255;
+            pixels[i + 2] = 255;
+            pixels[i + 3] = 255;
+        }
+
+        var box = new Rect(10, 20, 80, 20);
+        var neighbor = new OcrTextLine("next", new Rect(120, 20, 60, 20), 1f);
+        var expanded = ImageTranslateRenderer.TryExpandRightForFit(
+            pixels,
+            stride,
+            w,
+            h,
+            box,
+            Colors.White,
+            new[] { new OcrTextLine("src", box, 1f), neighbor },
+            excludeIndex: 0);
+
+        Assert.IsTrue(expanded.Width > box.Width, "should expand into empty white margin");
+        Assert.IsTrue(expanded.Right <= neighbor.Box.Left - 3.5, "must stop before neighboring line");
+    }
 }

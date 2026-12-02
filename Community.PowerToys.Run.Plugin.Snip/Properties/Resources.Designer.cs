@@ -2490,5 +2490,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         internal static string gif_encoding => ResourceManager.GetString("gif_encoding", resourceCulture);
 
         internal static string settings_save_failed => ResourceManager.GetString("settings_save_failed", resourceCulture);
+
+        internal static string tr_err_paddle_ocr_required => ResourceManager.GetString("tr_err_paddle_ocr_required", resourceCulture);
     }
 }

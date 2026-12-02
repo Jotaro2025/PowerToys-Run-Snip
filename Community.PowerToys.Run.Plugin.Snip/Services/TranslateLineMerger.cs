@@ -79,7 +79,7 @@ public static class TranslateLineMerger
         return groups
             .OrderBy(g => g.Box.Top)
             .ThenBy(g => g.Box.Left)
-            .Select(g => new OcrTextLine(g.Text, g.Box, 1f))
+            .Select(g => new OcrTextLine(g.Text, g.Box, g.Confidence, g.Corners, g.CharBoxes))
             .ToList();
     }
 
@@ -152,25 +152,64 @@ public static class TranslateLineMerger
     private sealed class MergedLine
     {
         private readonly List<string> _parts = new();
+        private List<System.Windows.Rect>? _charBoxes;
+        private IReadOnlyList<System.Windows.Point>? _corners;
+        private int _mergeCount = 1;
 
         public MergedLine(OcrTextLine line)
         {
             Box = line.Box;
+            Confidence = line.Confidence;
+            _corners = line.Corners;
             _parts.Add(line.Text);
+            if (line.CharBoxes != null && line.CharBoxes.Count > 0)
+            {
+                _charBoxes = new List<System.Windows.Rect>(line.CharBoxes);
+            }
         }
 
         public System.Windows.Rect Box { get; private set; }
+
+        public float Confidence { get; private set; }
+
+        public IReadOnlyList<System.Windows.Point>? Corners => _corners;
+
+        public IReadOnlyList<System.Windows.Rect>? CharBoxes => _charBoxes;
 
         public string Text => _parts.Aggregate(JoinText);
 
         public void Merge(OcrTextLine line)
         {
+            var prevBox = Box;
             Box = System.Windows.Rect.Union(Box, line.Box);
+            Confidence = Math.Min(Confidence, line.Confidence);
 
             // Some engines report the same box twice; do not translate it twice.
             if (!_parts.Contains(line.Text, StringComparer.Ordinal))
             {
                 _parts.Add(line.Text);
+                _mergeCount++;
+
+                // Multi-fragment lines fall back to axis-aligned Box unless the new
+                // fragment is completely inside the existing box.
+                if (!prevBox.Contains(line.Box))
+                {
+                    _corners = null;
+                }
+
+                if (line.CharBoxes != null && line.CharBoxes.Count > 0)
+                {
+                    _charBoxes ??= new List<System.Windows.Rect>(line.CharBoxes.Count);
+                    _charBoxes.AddRange(line.CharBoxes);
+                }
+            }
+            else if (line.Box.Width > prevBox.Width && line.Corners != null)
+            {
+                _corners = line.Corners;
+                if (line.CharBoxes != null && line.CharBoxes.Count > 0)
+                {
+                    _charBoxes = new List<System.Windows.Rect>(line.CharBoxes);
+                }
             }
         }
     }

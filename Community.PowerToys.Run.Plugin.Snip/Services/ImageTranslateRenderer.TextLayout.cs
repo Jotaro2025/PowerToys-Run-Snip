@@ -28,7 +28,7 @@ public static partial class ImageTranslateRenderer
             return text;
         }
 
-        return WrapTextCore(text, maxWidth, fontSize, new TextMeasureCache(bold: false));
+        return WrapTextCore(text, maxWidth, fontSize, new TextMeasureCache(TextWeightKind.Normal));
     }
 
     private static string WrapTextCore(string text, double maxWidth, double fontSize, TextMeasureCache cache)
@@ -197,7 +197,7 @@ public static partial class ImageTranslateRenderer
     }
 
     internal static double FitFontSize(string text, double maxWidth, double maxHeight)
-        => FitFontSize(text, maxWidth, maxHeight, MaxFontSize, new TextMeasureCache(bold: false));
+        => FitFontSize(text, maxWidth, maxHeight, MaxFontSize, new TextMeasureCache(TextWeightKind.Normal));
 
     private static double FitFontSize(
         string text,
@@ -217,7 +217,7 @@ public static partial class ImageTranslateRenderer
         {
             double mid = (lo + hi) / 2;
             var display = WrapTextCore(text, maxWidth, mid, cache);
-            var size = MeasureUnclipped(display, mid, maxWidth, cache.Bold);
+            var size = MeasureUnclipped(display, mid, maxWidth, cache.Weight);
             if (size.Width <= maxWidth + 0.5 && size.Height <= maxHeight + 0.5)
             {
                 best = mid;
@@ -237,7 +237,7 @@ public static partial class ImageTranslateRenderer
         double fontSize,
         double maxWidth,
         Color foreground,
-        bool bold)
+        TextWeightKind weight)
     {
         Brush brush = foreground == Colors.Black
             ? Brushes.Black
@@ -252,7 +252,7 @@ public static partial class ImageTranslateRenderer
             display,
             CultureInfo.CurrentUICulture,
             FlowDirection.LeftToRight,
-            bold ? BoldTypeface : SemiBoldTypeface,
+            SelectTypeface(weight),
             fontSize,
             brush,
             1.0)
@@ -275,13 +275,13 @@ public static partial class ImageTranslateRenderer
     /// overflow from FitFontSize's binary search (it then always "fits" and never
     /// shrinks).
     /// </summary>
-    private static Size MeasureUnclipped(string display, double fontSize, double maxWidth, bool bold)
+    private static Size MeasureUnclipped(string display, double fontSize, double maxWidth, TextWeightKind weight)
     {
         var ft = new FormattedText(
             display,
             CultureInfo.CurrentUICulture,
             FlowDirection.LeftToRight,
-            bold ? BoldTypeface : SemiBoldTypeface,
+            SelectTypeface(weight),
             fontSize,
             Brushes.Black,
             1.0)
@@ -305,12 +305,12 @@ public static partial class ImageTranslateRenderer
         private GlyphTypeface? _glyphTypeface;
         private bool _glyphResolved;
 
-        public TextMeasureCache(bool bold)
+        public TextMeasureCache(TextWeightKind weight)
         {
-            Bold = bold;
+            Weight = weight;
         }
 
-        public bool Bold { get; }
+        public TextWeightKind Weight { get; }
 
         public double MeasureWidth(string text, double fontSize)
         {
@@ -330,7 +330,7 @@ public static partial class ImageTranslateRenderer
                 text,
                 CultureInfo.CurrentUICulture,
                 FlowDirection.LeftToRight,
-                Bold ? BoldTypeface : SemiBoldTypeface,
+                SelectTypeface(Weight),
                 fontSize,
                 Brushes.Black,
                 1.0);
@@ -372,7 +372,7 @@ public static partial class ImageTranslateRenderer
             if (!_glyphResolved)
             {
                 _glyphResolved = true;
-                _ = (Bold ? BoldTypeface : SemiBoldTypeface).TryGetGlyphTypeface(out _glyphTypeface);
+                _ = SelectTypeface(Weight).TryGetGlyphTypeface(out _glyphTypeface);
             }
 
             glyph = _glyphTypeface;

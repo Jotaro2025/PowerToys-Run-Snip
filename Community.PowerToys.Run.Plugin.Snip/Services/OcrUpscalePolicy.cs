@@ -95,4 +95,23 @@ public static class OcrUpscalePolicy
             new Point(corners[3].X * inv, corners[3].Y * inv),
         ];
     }
+
+    /// <summary>Maps per-character boxes from upscaled space back to source space.</summary>
+    internal static IReadOnlyList<Rect>? MapCharBoxes(IReadOnlyList<Rect>? charBoxes, double scale)
+    {
+        if (charBoxes == null || charBoxes.Count == 0)
+        {
+            return null;
+        }
+
+        double inv = scale > 0.0001 ? 1.0 / scale : 1.0;
+        var mapped = new Rect[charBoxes.Count];
+        for (int i = 0; i < charBoxes.Count; i++)
+        {
+            var b = charBoxes[i];
+            mapped[i] = new Rect(b.X * inv, b.Y * inv, b.Width * inv, b.Height * inv);
+        }
+
+        return mapped;
+    }
 }

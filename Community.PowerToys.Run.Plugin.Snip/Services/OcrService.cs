@@ -338,10 +338,36 @@ public static class OcrService
                 line.Text,
                 OcrUpscalePolicy.MapBox(line.Box, scale),
                 line.Confidence,
-                OcrUpscalePolicy.MapCorners(line.Corners, scale)));
+                OcrUpscalePolicy.MapCorners(line.Corners, scale),
+                OcrUpscalePolicy.MapCharBoxes(line.CharBoxes, scale)));
         }
 
         return mapped;
+    }
+
+    /// <summary>
+    /// Dedicated OCR entry for image translation: uses PaddleOCR directly with CTC
+    /// character alignment and zero-copy bitmap input, regardless of other engines.
+    /// </summary>
+    public static Task<IReadOnlyList<OcrTextLine>> RecognizeForTranslateAsync(
+        BitmapSource image,
+        byte[]? png,
+        SnipSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        var selected = settings?.OcrEngine ?? OcrEngineKind.Auto;
+        if (selected != OcrEngineKind.SimdPaddle && selected != OcrEngineKind.Auto)
+        {
+            throw new OcrException(Properties.Resources.tr_err_paddle_ocr_required);
+        }
+
+        var backend = settings?.OcrBackend ?? OcrBackendKind.Cpu;
+        if (image != null)
+        {
+            return RecognizeWithSimdPaddleAsync(image, backend, cancellationToken);
+        }
+
+        return RecognizeWithSimdPaddleAsync(png!, backend, cancellationToken);
     }
 
     /// <summary>Recognized text joined by new lines; empty when no text was found.</summary>

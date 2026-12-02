@@ -56,7 +56,8 @@ internal static class TextMaskAnalyzer
         int stride,
         int width,
         int height,
-        Rect box)
+        Rect box,
+        IReadOnlyList<Rect>? charBoxes = null)
     {
         int x0 = Math.Clamp((int)Math.Floor(box.X), 0, width);
         int y0 = Math.Clamp((int)Math.Floor(box.Y), 0, height);
@@ -82,14 +83,16 @@ internal static class TextMaskAnalyzer
         Color ringBg = MedianOf(ring);
         Color innerBg = MedianInside(pixels, stride, x0, y0, x1, y1);
         int innerRoughness = InteriorRoughness(pixels, stride, x0, y0, x1, y1, innerBg);
-        BackgroundPlane? plane = BackgroundPlane.Fit(ring);
         int roughness = RingRoughness(ring, ringBg);
+        var planeSamples = FilterRingOutliers(ring, ringBg, roughness);
+        BackgroundPlane? plane = BackgroundPlane.Fit(planeSamples);
 
         // A plate only counts when the interior is actually a flat surface; on a noisy
         // photo the interior median differs from the ring by chance and must not turn
-        // the fill into a flat patch.
-        bool hasPlate = MaxChannelDelta(innerBg, ringBg) >= PlateDelta
-            && innerRoughness <= FlatRoughness;
+        // the fill into a flat patch. Also treat a flat interior whose ring clipped an
+        // outer edge (outliers dropped) as a flat plate so it uses Solid fill.
+        bool hasPlate = innerRoughness <= FlatRoughness
+            && (MaxChannelDelta(innerBg, ringBg) >= PlateDelta || planeSamples.Count < ring.Count);
 
         // Candidates are scored rather than trusted blindly:
         //  · a detected plate (pill/code block) must use the interior color, because the
@@ -159,6 +162,12 @@ internal static class TextMaskAnalyzer
                 }
             }
 
+            coreCount = SuppressRules(core, rw, rh, coreCount);
+            if (charBoxes != null && charBoxes.Count > 0)
+            {
+                coreCount = ScopeCoreToCharBoxes(core, x0, y0, rw, rh, charBoxes, coreCount);
+            }
+
             bool isUsable = coreCount >= MinCorePixels
                 && coreCount <= total * MaxInkFraction;
 
@@ -182,8 +191,13 @@ internal static class TextMaskAnalyzer
                 fillKind = MaskFillKind.Inpaint;
             }
 
-            bool bold = coreCount >= 20
-                && strokeWidth >= Math.Max(2.8, 0.115 * rh);
+            TextWeightKind weight = ClassifyWeight(coreCount, strokeWidth, rh);
+            Color? outlineColor = DetectOutlineColor(
+                fillKind,
+                hasPlate,
+                roughness,
+                foreground,
+                chosenBackground);
 
             return new TextMaskResult
             {
@@ -194,7 +208,8 @@ internal static class TextMaskAnalyzer
                 Top = y0,
                 Background = chosenBackground,
                 Foreground = foreground,
-                Bold = bold,
+                Weight = weight,
+                OutlineColor = outlineColor,
                 InkFraction = (double)coreCount / total,
                 HasPlate = hasPlate,
                 Plane = chosenUsePlane ? chosen.Candidate.Plane : null,
@@ -611,6 +626,243 @@ internal static class TextMaskAnalyzer
 
         deviations.Sort();
         return deviations[n / 2];
+    }
+
+    /// <summary>
+    /// Drops ring samples that differ sharply from the ring median (borders, dividers,
+    /// neighbouring lines) before fitting <see cref="BackgroundPlane"/>. Falls back to the
+    /// full ring when too few inliers survive.
+    /// </summary>
+    internal static IReadOnlyList<BackgroundSample> FilterRingOutliers(
+        IReadOnlyList<BackgroundSample> ring,
+        Color ringMedian,
+        int roughness)
+    {
+        if (ring.Count <= BackgroundPlane.MinSamples)
+        {
+            return ring;
+        }
+
+        int limit = Math.Max(28, roughness * 4);
+        var filtered = new List<BackgroundSample>(ring.Count);
+        for (int i = 0; i < ring.Count; i++)
+        {
+            var s = ring[i];
+            if (MaxChannelDelta(s.B, s.G, s.R, ringMedian) <= limit)
+            {
+                filtered.Add(s);
+            }
+        }
+
+        return filtered.Count >= BackgroundPlane.MinSamples ? filtered : ring;
+    }
+
+    /// <summary>
+    /// Clears thin horizontal rules (underlines, table borders) and edge vertical borders
+    /// from the core mask so they are preserved instead of erased as glyph strokes.
+    /// </summary>
+    internal static int SuppressRules(byte[] core, int rw, int rh, int coreCount)
+    {
+        if (rw < 12 || rh < 8 || coreCount <= 0)
+        {
+            return coreCount;
+        }
+
+        int rowInkMin = (int)Math.Ceiling(rw * 0.85);
+        int neighborMax = (int)(rw * 0.40);
+        for (int y = 0; y < rh; y++)
+        {
+            int rowStart = y * rw;
+            int rowCount = 0;
+            for (int x = 0; x < rw; x++)
+            {
+                rowCount += core[rowStart + x];
+            }
+
+            if (rowCount < rowInkMin)
+            {
+                continue;
+            }
+
+            bool sparseAbove = y == 0 || CountRowInk(core, rw, y - 1) <= neighborMax;
+            bool sparseBelow = y == rh - 1 || CountRowInk(core, rw, y + 1) <= neighborMax;
+            if (sparseAbove || sparseBelow)
+            {
+                for (int x = 0; x < rw; x++)
+                {
+                    if (core[rowStart + x] != 0)
+                    {
+                        core[rowStart + x] = 0;
+                        coreCount--;
+                    }
+                }
+            }
+        }
+
+        int colInkMin = (int)Math.Ceiling(rh * 0.85);
+        int colNeighborMax = (int)(rh * 0.40);
+        for (int x = 0; x < rw; x++)
+        {
+            if (x > 1 && x < rw - 2)
+            {
+                continue;
+            }
+
+            int colCount = CountColInk(core, rw, rh, x);
+            if (colCount < colInkMin)
+            {
+                continue;
+            }
+
+            int adjX = x < 2 ? x + 1 : x - 1;
+            if (adjX >= 0 && adjX < rw && CountColInk(core, rw, rh, adjX) <= colNeighborMax)
+            {
+                for (int y = 0; y < rh; y++)
+                {
+                    int idx = (y * rw) + x;
+                    if (core[idx] != 0)
+                    {
+                        core[idx] = 0;
+                        coreCount--;
+                    }
+                }
+            }
+        }
+
+        return coreCount;
+    }
+
+    /// <summary>
+    /// Restricts <paramref name="core"/> to pixels inside PaddleOCR CTC character boxes
+    /// (inflated by 1.5 px) so inline icons, badges, or borders inside the line box
+    /// are preserved untouched. Skipped if too few pixels survive (alignment mismatch).
+    /// </summary>
+    internal static int ScopeCoreToCharBoxes(
+        byte[] core,
+        int x0,
+        int y0,
+        int rw,
+        int rh,
+        IReadOnlyList<Rect> charBoxes,
+        int coreCount)
+    {
+        if (charBoxes.Count == 0 || coreCount <= MinCorePixels)
+        {
+            return coreCount;
+        }
+
+        const double pad = 1.5;
+        int total = rw * rh;
+        byte[]? keep = ArrayPool<byte>.Shared.Rent(total);
+        try
+        {
+            Array.Clear(keep, 0, total);
+            foreach (var cb in charBoxes)
+            {
+                int cx0 = Math.Clamp((int)Math.Floor(cb.Left - pad) - x0, 0, rw);
+                int cy0 = Math.Clamp((int)Math.Floor(cb.Top - pad) - y0, 0, rh);
+                int cx1 = Math.Clamp((int)Math.Ceiling(cb.Right + pad) - x0, 0, rw);
+                int cy1 = Math.Clamp((int)Math.Ceiling(cb.Bottom + pad) - y0, 0, rh);
+                for (int y = cy0; y < cy1; y++)
+                {
+                    int row = y * rw;
+                    for (int x = cx0; x < cx1; x++)
+                    {
+                        keep[row + x] = 1;
+                    }
+                }
+            }
+
+            int kept = 0;
+            for (int i = 0; i < total; i++)
+            {
+                if (core[i] != 0 && keep[i] != 0)
+                {
+                    kept++;
+                }
+            }
+
+            if (kept < MinCorePixels)
+            {
+                return coreCount;
+            }
+
+            for (int i = 0; i < total; i++)
+            {
+                if (keep[i] == 0)
+                {
+                    core[i] = 0;
+                }
+            }
+
+            return kept;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(keep);
+        }
+    }
+
+    private static int CountRowInk(byte[] core, int rw, int y)
+    {
+        int rowStart = y * rw;
+        int count = 0;
+        for (int x = 0; x < rw; x++)
+        {
+            count += core[rowStart + x];
+        }
+
+        return count;
+    }
+
+    private static int CountColInk(byte[] core, int rw, int rh, int x)
+    {
+        int count = 0;
+        for (int y = 0; y < rh; y++)
+        {
+            count += core[(y * rw) + x];
+        }
+
+        return count;
+    }
+
+    internal static TextWeightKind ClassifyWeight(int coreCount, double strokeWidth, int boxHeight)
+    {
+        if (coreCount >= 20 && strokeWidth >= Math.Max(2.8, 0.115 * boxHeight))
+        {
+            return TextWeightKind.Bold;
+        }
+
+        if (coreCount >= 16 && strokeWidth >= Math.Max(2.0, 0.085 * boxHeight))
+        {
+            return TextWeightKind.SemiBold;
+        }
+
+        return TextWeightKind.Normal;
+    }
+
+    internal static Color? DetectOutlineColor(
+        MaskFillKind fillKind,
+        bool hasPlate,
+        int roughness,
+        Color foreground,
+        Color background)
+    {
+        bool noisyOrPhoto = fillKind == MaskFillKind.Inpaint || (!hasPlate && roughness > FlatRoughness);
+        double contrast = ContrastRatio(foreground, background);
+        if (!noisyOrPhoto && contrast >= 2.8)
+        {
+            return null;
+        }
+
+        if (contrast >= 4.5 && !noisyOrPhoto)
+        {
+            return null;
+        }
+
+        return RelativeLuminance(foreground) >= 0.45
+            ? Color.FromArgb(185, 0, 0, 0)
+            : Color.FromArgb(185, 255, 255, 255);
     }
 
     private static int MaxChannelDelta(Color a, Color b)

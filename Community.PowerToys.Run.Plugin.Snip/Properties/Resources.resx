@@ -656,6 +656,9 @@
   <data name="ocr_hint_switch_wechat" xml:space="preserve">
     <value>Alternatively, set the OCR engine to "WeChat OCR" in Snip settings (first use downloads ~61 MB).</value>
   </data>
+  <data name="tr_err_paddle_ocr_required" xml:space="preserve">
+    <value>Image translation only supports the PaddleOCR engine (requires character-level alignment). Please switch the OCR engine to "PaddleOCR" or "Auto" in Snip settings.</value>
+  </data>
   <data name="cmd_settings_title" xml:space="preserve">
     <value>Settings</value>
   </data>

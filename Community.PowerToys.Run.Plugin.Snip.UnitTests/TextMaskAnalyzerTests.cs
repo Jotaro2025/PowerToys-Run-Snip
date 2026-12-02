@@ -3,7 +3,10 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
+using System.Windows.Media;
 
 using Community.PowerToys.Run.Plugin.Snip.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -195,6 +198,109 @@ public class TextMaskAnalyzerTests
                 pixels[i + 3] = 255;
             }
         }
+    }
+
+    [TestMethod]
+    public void FilterRingOutliers_DropsBorderOutliers()
+    {
+        var ring = new List<BackgroundSample>();
+        for (int i = 0; i < 40; i++)
+        {
+            ring.Add(new BackgroundSample(i, 10, 240, 240, 240));
+        }
+
+        // Add 4 dark border pixels touching the ring.
+        for (int i = 0; i < 4; i++)
+        {
+            ring.Add(new BackgroundSample(i, 11, 20, 20, 20));
+        }
+
+        var filtered = TextMaskAnalyzer.FilterRingOutliers(ring, Color.FromRgb(240, 240, 240), roughness: 0);
+        Assert.AreEqual(40, filtered.Count);
+    }
+
+    [TestMethod]
+    public void SuppressRules_ClearsThinUnderlineButKeepsGlyphs()
+    {
+        int rw = 24;
+        int rh = 12;
+        var core = new byte[rw * rh];
+        // Vertical glyph stroke in columns 4..6, rows 2..8
+        for (int y = 2; y <= 8; y++)
+        {
+            for (int x = 4; x <= 6; x++)
+            {
+                core[(y * rw) + x] = 1;
+            }
+        }
+
+        // Full-width thin underline at row 10
+        for (int x = 0; x < rw; x++)
+        {
+            core[(10 * rw) + x] = 1;
+        }
+
+        int initial = core.Count(b => b != 0);
+        int remaining = TextMaskAnalyzer.SuppressRules(core, rw, rh, initial);
+
+        Assert.AreEqual(21, remaining);
+        Assert.AreEqual(0, core[(10 * rw) + 12], "underline pixel should be cleared");
+        Assert.AreEqual(1, core[(5 * rw) + 5], "glyph stroke should remain");
+    }
+
+    [TestMethod]
+    public void ClassifyWeight_DistinguishesNormalSemiBoldAndBold()
+    {
+        Assert.AreEqual(TextWeightKind.Normal, TextMaskAnalyzer.ClassifyWeight(30, strokeWidth: 1.5, boxHeight: 24));
+        Assert.AreEqual(TextWeightKind.SemiBold, TextMaskAnalyzer.ClassifyWeight(30, strokeWidth: 2.2, boxHeight: 24));
+        Assert.AreEqual(TextWeightKind.Bold, TextMaskAnalyzer.ClassifyWeight(30, strokeWidth: 3.1, boxHeight: 24));
+    }
+
+    [TestMethod]
+    public void DetectOutlineColor_ReturnsOutlineOnNoisyOrLowContrastBackground()
+    {
+        Assert.IsNull(TextMaskAnalyzer.DetectOutlineColor(
+            MaskFillKind.Solid, hasPlate: false, roughness: 0, Colors.Black, Colors.White));
+
+        var noisyWhiteText = TextMaskAnalyzer.DetectOutlineColor(
+            MaskFillKind.Inpaint, hasPlate: false, roughness: 12, Colors.White, Color.FromRgb(120, 120, 120));
+        Assert.IsNotNull(noisyWhiteText);
+        Assert.AreEqual(0, noisyWhiteText.Value.R);
+
+        var lowContrastDark = TextMaskAnalyzer.DetectOutlineColor(
+            MaskFillKind.Solid, hasPlate: true, roughness: 0, Color.FromRgb(40, 40, 40), Color.FromRgb(70, 70, 70));
+        Assert.IsNotNull(lowContrastDark);
+        Assert.AreEqual(255, lowContrastDark.Value.R);
+    }
+
+    [TestMethod]
+    public void TryBuild_WithCharBoxes_PreservesPixelsOutsideCharBoxes()
+    {
+        var pixels = Fill(Width, Height, 255, 255, 255);
+        // Simulate an inline icon on the left (x=24..34) and text glyph bars on the right (x=50..90)
+        FillRect(pixels, 24, 26, 34, 42, 20, 20, 20);
+        PaintGlyphBars(pixels, x0: 50, y0: 26, bars: 4, barWidth: 5, barHeight: 16, r: 20, g: 20, b: 20);
+
+        var charBoxes = new[]
+        {
+            new Rect(50, 26, 5, 16),
+            new Rect(59, 26, 5, 16),
+            new Rect(68, 26, 5, 16),
+            new Rect(77, 26, 5, 16),
+        };
+
+        var result = TextMaskAnalyzer.TryBuild(
+            pixels,
+            Width * 4,
+            Width,
+            Height,
+            new Rect(20, 22, 90, 24),
+            charBoxes);
+
+        Assert.IsNotNull(result);
+        Assert.IsTrue(result.IsUsable);
+        Assert.AreEqual(0, MaskAt(result, 29, 34), "inline icon outside CharBoxes must stay untouched");
+        Assert.AreEqual(1, MaskAt(result, 52, 34), "glyph inside CharBoxes must be masked");
     }
 
     private static void PaintGlyphBars(

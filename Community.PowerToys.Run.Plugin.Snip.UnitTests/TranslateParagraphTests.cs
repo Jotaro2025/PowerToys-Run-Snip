@@ -158,6 +158,22 @@ public class TranslateParagraphTests
         Assert.AreEqual("a", ImageTranslateRenderer.JoinTranslationParts(new[] { " ", "a", "" }));
     }
 
+    [TestMethod]
+    public void Group_SeparatesSideBySideColumnsWithSlightHorizontalOverlap()
+    {
+        // Two columns whose bounding boxes overlap slightly in X (>30% of narrow col)
+        // but have misaligned left, right, and center edges (different columns).
+        var lines = new[]
+        {
+            Line("Left column", 10, 10, 140, 18),
+            Line("Right column", 100, 32, 160, 18),
+        };
+
+        var paragraphs = TranslateParagraph.Group(lines);
+
+        Assert.AreEqual(2, paragraphs.Count);
+    }
+
     private static OcrTextLine Line(string text, double left, double top, double width, double height)
         => new OcrTextLine(text, new Rect(left, top, width, height), 1f);
 }
