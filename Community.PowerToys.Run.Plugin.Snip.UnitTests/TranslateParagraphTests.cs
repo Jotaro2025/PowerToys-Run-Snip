@@ -91,9 +91,9 @@ public class TranslateParagraphTests
         var corners = new[]
         {
             new Point(10, 10),
-            new Point(70, 10),
-            new Point(70, 28),
-            new Point(10, 28),
+            new Point(70, 18),
+            new Point(66, 36),
+            new Point(6, 28),
         };
         var quad = new OcrTextLine("rot", new Rect(10, 10, 60, 18), 1f, corners);
         var body = Line("body", 10, 32, 60, 18);
@@ -172,6 +172,34 @@ public class TranslateParagraphTests
         var paragraphs = TranslateParagraph.Group(lines);
 
         Assert.AreEqual(2, paragraphs.Count);
+    }
+
+    [TestMethod]
+    public void Group_MergesHorizontalLinesThatCarryAxisAlignedCorners()
+    {
+        static OcrTextLine WithAxisCorners(string text, double x, double y, double w, double h)
+            => new OcrTextLine(
+                text,
+                new Rect(x, y, w, h),
+                0.95f,
+                new[]
+                {
+                    new Point(x, y),
+                    new Point(x + w, y),
+                    new Point(x + w, y + h),
+                    new Point(x, y + h),
+                });
+
+        var lines = new[]
+        {
+            WithAxisCorners("First line of prose", 20, 20, 220, 20),
+            WithAxisCorners("Second line of prose", 20, 44, 210, 20),
+        };
+
+        var paragraphs = TranslateParagraph.Group(lines);
+
+        Assert.AreEqual(1, paragraphs.Count);
+        Assert.AreEqual(2, paragraphs[0].LineIndices.Count);
     }
 
     private static OcrTextLine Line(string text, double left, double top, double width, double height)

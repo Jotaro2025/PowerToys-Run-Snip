@@ -768,7 +768,7 @@ internal static class TextMaskAnalyzer
 
         const double padX = 2.0;
         const double padY = 2.0;
-        const double edgePadX = 5.0;
+        double edgePadX = Math.Max(5.0, rh * 0.35);
         int total = rw * rh;
         byte[]? keep = ArrayPool<byte>.Shared.Rent(total);
         try

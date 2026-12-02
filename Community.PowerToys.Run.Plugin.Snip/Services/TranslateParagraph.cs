@@ -62,7 +62,7 @@ internal sealed class TranslateParagraph
                 continue;
             }
 
-            bool isQuad = ImageTranslateRenderer.IsUsableQuad(line.Corners, out _, out _);
+            bool isQuad = ImageTranslateRenderer.IsRotatedQuad(line.Corners);
             entries.Add(new Entry(i, line.Box, isQuad));
         }
 

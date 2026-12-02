@@ -254,7 +254,8 @@ public static partial class ImageTranslateRenderer
             return;
         }
 
-        if (TryGetUsableQuad(line, width, height, out var quad, out double localW, out double localH))
+        if (IsRotatedQuad(line.Corners)
+            && TryGetUsableQuad(line, width, height, out var quad, out double localW, out double localH))
         {
             if (localW < localH * 0.65 && text.Trim().Length >= 2)
             {

@@ -93,6 +93,31 @@ public static partial class ImageTranslateRenderer
     }
 
     /// <summary>
+    /// True when <paramref name="corners"/> represents a genuinely rotated or vertical
+    /// quad (slope &gt; ~2.5° or tall narrow box). Axis-aligned horizontal PaddleOCR
+    /// quads return false so they benefit from paragraph grouping, ink expansion, and
+    /// box growth.
+    /// </summary>
+    internal static bool IsRotatedQuad(IReadOnlyList<Point>? corners)
+    {
+        if (!IsUsableQuad(corners, out double w, out double h))
+        {
+            return false;
+        }
+
+        if (w < h * 0.65)
+        {
+            return true;
+        }
+
+        const double sinThreshold = 0.044;
+        double dyTop = Math.Abs(corners![1].Y - corners[0].Y);
+        double dxLeft = Math.Abs(corners[3].X - corners[0].X);
+        return (dyTop / Math.Max(1.0, w)) > sinThreshold
+            || (dxLeft / Math.Max(1.0, h)) > sinThreshold;
+    }
+
+    /// <summary>
     /// Affine matrix mapping local rectangle (0,0)-(w,h) onto quad corners TL/TR/BL
     /// (indices 0, 1, 3). BR is not independently constrained (affine).
     /// </summary>
