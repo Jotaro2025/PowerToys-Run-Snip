@@ -147,8 +147,9 @@ public class MainTests
         // Keep in sync with the option list in Main.AdditionalOptions
         // (+1 CheckForUpdates #79, +1 VerboseScrollLogging #82 since the original 21,
         //  +OcrBackend, +TranslationCacheEnabled, +PrewarmOcrOnCapture,
-        //  +PrewarmTranslatorOnTranslate, +LocalApiEnabled/Port/Token/Origins).
-        Assert.HasCount(32, main.AdditionalOptions.ToList());
+        //  +PrewarmTranslatorOnTranslate, +LocalApiEnabled/Port/Token/Origins,
+        //  +BilibiliModel, +DirectImageTranslate).
+        Assert.HasCount(34, main.AdditionalOptions.ToList());
     }
 
     [TestMethod]

@@ -387,6 +387,44 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             // start loading while recognition runs. Configuration was validated
             // by SnipWindow before this window opened.
             translator = TranslatorFactory.Create(_settings);
+            if (translator is IMultimodalImageTranslator vision
+                && _settings.DirectImageTranslate
+                && _png is { Length: > 0 })
+            {
+                SetBusy(Properties.Resources.tr_busy_vision);
+                string visionText = await vision.TranslateImageAsync(
+                    _png,
+                    _settings.TargetLanguage ?? "简体中文",
+                    token);
+                if (_closed)
+                {
+                    return;
+                }
+
+                if (string.IsNullOrWhiteSpace(visionText))
+                {
+                    ShowMessage(Properties.Resources.ocr_no_text, isError: false);
+                    return;
+                }
+
+                _lines =
+                [
+                    new OcrTextLine(
+                        string.Empty,
+                        new Rect(0, 0, _originalImage.PixelWidth, _originalImage.PixelHeight),
+                        1f),
+                ];
+                _translations = [visionText.Trim()];
+                BuildTranslationEditors(_lines, _translations);
+                await ShowFinishedImageAsync(_originalImage);
+                _editExpander.IsExpanded = true;
+                UpdateActionButtons(enabled: true);
+                _status.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+                _status.Text = Properties.Resources.tr_status_vision_done
+                    .Replace("{0}", _settings.TargetLanguage ?? string.Empty, StringComparison.Ordinal);
+                return;
+            }
+
             hyMt = translator as HyMT2SharpTranslator;
             if (hyMt != null && _settings.PrewarmTranslatorOnTranslate)
             {

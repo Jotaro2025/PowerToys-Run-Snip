@@ -999,4 +999,25 @@
   <data name="gif_stop_strip_tip" xml:space="preserve">
     <value>按 Esc、空格或「停止」保存 GIF；达到录制上限后也会自动保存。</value>
   </data>
+  <data name="opt_tr_provider_bilibili" xml:space="preserve">
+    <value>B站免费翻译 (Index-Translate)</value>
+  </data>
+  <data name="opt_tr_bilibili_model_label" xml:space="preserve">
+    <value>B站翻译 · 模型</value>
+  </data>
+  <data name="opt_tr_bilibili_model_desc" xml:space="preserve">
+    <value>Index-Translate 模型（例如 Index-Translate-35B-A3B、Index-Translate-9B、Index-Translate-2B）。</value>
+  </data>
+  <data name="opt_tr_direct_image_label" xml:space="preserve">
+    <value>多模态直接图片翻译（免 OCR）</value>
+  </data>
+  <data name="opt_tr_direct_image_desc" xml:space="preserve">
+    <value>直接将截图发送给支持多模态的接口（B站免费翻译 / OpenAI），无需本地 OCR；直接输出可复制的整图译文（不做原图擦除重绘）。</value>
+  </data>
+  <data name="tr_busy_vision" xml:space="preserve">
+    <value>正在调用多模态模型直译图片…</value>
+  </data>
+  <data name="tr_status_vision_done" xml:space="preserve">
+    <value>多模态直译完成（{0}）</value>
+  </data>
 </root>

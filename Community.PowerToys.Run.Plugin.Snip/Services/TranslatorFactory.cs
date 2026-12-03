@@ -13,6 +13,17 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// <summary>Validates translator settings and builds an <see cref="ITranslator"/>.</summary>
 public static class TranslatorFactory
 {
+    public const string BilibiliBaseUrl = "https://index-translate.bilibili.com/v1";
+    public const string DefaultBilibiliModel = "Index-Translate-35B-A3B";
+    public const string BilibiliUserAgent = "Index-Translate-Client/1.0";
+
+    /// <summary>True when the active provider supports direct multimodal image translation without OCR.</summary>
+    public static bool SupportsDirectImageTranslate(SnipSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return settings.TranslatorProvider is TranslatorProvider.BilibiliIndex or TranslatorProvider.HttpOpenAi;
+    }
+
     /// <summary>
     /// Returns a localized Chinese/English error when the provider is off or
     /// misconfigured; otherwise <c>null</c>.
@@ -97,6 +108,14 @@ public static class TranslatorFactory
 
                 return null;
 
+            case TranslatorProvider.BilibiliIndex:
+                if (string.IsNullOrWhiteSpace(settings.TargetLanguage))
+                {
+                    return Properties.Resources.tr_err_no_language;
+                }
+
+                return null;
+
             default:
                 return Properties.Resources.tr_err_provider_off;
         }
@@ -129,6 +148,11 @@ public static class TranslatorFactory
                 settings.TencentSecretId.Trim(),
                 settings.TencentSecretKey.Trim(),
                 settings.TencentRegion),
+            TranslatorProvider.BilibiliIndex => new HttpOpenAiTranslator(
+                BilibiliBaseUrl,
+                apiKey: null,
+                model: string.IsNullOrWhiteSpace(settings.BilibiliModel) ? DefaultBilibiliModel : settings.BilibiliModel.Trim(),
+                userAgent: BilibiliUserAgent),
             _ => throw new TranslatorException(Properties.Resources.tr_err_provider_off),
         };
     }

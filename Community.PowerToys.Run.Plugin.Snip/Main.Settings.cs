@@ -30,6 +30,8 @@ public partial class Main
     private const string OptionHyMtIdleUnloadMinutes = "HyMtIdleUnloadMinutes";
     private const string OptionGlobalHotkey = "GlobalHotkey";
     private const string OptionTranslatorProvider = "TranslatorProvider";
+    private const string OptionBilibiliModel = "BilibiliModel";
+    private const string OptionDirectImageTranslate = "DirectImageTranslate";
     private const string OptionOcrEngine = "OcrEngine";
     private const string OptionOcrBackend = "OcrBackend";
     private const string OptionPrewarmOcrOnCapture = "PrewarmOcrOnCapture";
@@ -223,7 +225,25 @@ public partial class Main
                 new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_off, "0"),
                 new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_http, "1"),
                 new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_hymt, "2"),
+                new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_bilibili, "4"),
             ],
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionBilibiliModel,
+            DisplayLabel = Properties.Resources.opt_tr_bilibili_model_label,
+            DisplayDescription = Properties.Resources.opt_tr_bilibili_model_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+            TextValue = _settings.BilibiliModel,
+            PlaceholderText = TranslatorFactory.DefaultBilibiliModel,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionDirectImageTranslate,
+            DisplayLabel = Properties.Resources.opt_tr_direct_image_label,
+            DisplayDescription = Properties.Resources.opt_tr_direct_image_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+            Value = _settings.DirectImageTranslate,
         },
         new PluginAdditionalOption()
         {
@@ -487,6 +507,17 @@ public partial class Main
             {
                 _settings.TranslatorProvider = TranslatorProvider.Off;
             }
+        }
+
+        var bilibiliModel = options.FirstOrDefault(x => x.Key == OptionBilibiliModel)?.TextValue?.Trim();
+        _settings.BilibiliModel = string.IsNullOrEmpty(bilibiliModel)
+            ? TranslatorFactory.DefaultBilibiliModel
+            : bilibiliModel;
+
+        var directImageOpt = options.FirstOrDefault(x => x.Key == OptionDirectImageTranslate);
+        if (directImageOpt != null)
+        {
+            _settings.DirectImageTranslate = directImageOpt.Value;
         }
 
         _settings.TargetLanguage = options.FirstOrDefault(x => x.Key == OptionTargetLanguage)?.TextValue

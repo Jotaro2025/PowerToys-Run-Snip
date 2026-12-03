@@ -71,6 +71,15 @@ public sealed class SnipSettings
     /// <summary>Translator used by the image-translate toolbar action.</summary>
     public TranslatorProvider TranslatorProvider { get; set; } = TranslatorProvider.Off;
 
+    /// <summary>Model name for <see cref="TranslatorProvider.BilibiliIndex"/>.</summary>
+    public string BilibiliModel { get; set; } = Services.TranslatorFactory.DefaultBilibiliModel;
+
+    /// <summary>
+    /// When true and the active provider supports multimodal vision input, send the
+    /// screenshot directly to the API instead of running local OCR + image repainting.
+    /// </summary>
+    public bool DirectImageTranslate { get; set; }
+
     /// <summary>Target language name passed to the translator prompt (free text).</summary>
     public string TargetLanguage { get; set; } = "简体中文";
 
@@ -216,6 +225,8 @@ public sealed class SnipSettings
             PrewarmOcrOnCapture = PrewarmOcrOnCapture,
             WindowsOcrLanguage = WindowsOcrLanguage,
             TranslatorProvider = TranslatorProvider,
+            BilibiliModel = BilibiliModel,
+            DirectImageTranslate = DirectImageTranslate,
             TargetLanguage = TargetLanguage,
             TranslationCacheEnabled = TranslationCacheEnabled,
             PrewarmTranslatorOnTranslate = PrewarmTranslatorOnTranslate,
@@ -258,6 +269,8 @@ public sealed class SnipSettings
         PrewarmOcrOnCapture = other.PrewarmOcrOnCapture;
         WindowsOcrLanguage = other.WindowsOcrLanguage;
         TranslatorProvider = other.TranslatorProvider;
+        BilibiliModel = other.BilibiliModel;
+        DirectImageTranslate = other.DirectImageTranslate;
         TargetLanguage = other.TargetLanguage;
         TranslationCacheEnabled = other.TranslationCacheEnabled;
         PrewarmTranslatorOnTranslate = other.PrewarmTranslatorOnTranslate;

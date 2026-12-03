@@ -25,7 +25,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// OpenAI-compatible <c>/chat/completions</c> translator (HyMT2Sharp.Server or any compatible API).
 /// Batches numbered lines into one (or few) requests; falls back to per-line if parsing fails.
 /// </summary>
-public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
+public sealed class HttpOpenAiTranslator : ITranslator, IMultimodalImageTranslator, IDisposable
 {
     internal const int MaxResponseBytes = 4 * 1024 * 1024;
     internal const int MaxErrorResponseBytes = 16 * 1024;
@@ -34,17 +34,24 @@ public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
     private readonly Uri _endpoint;
     private readonly string? _apiKey;
     private readonly string _model;
+    private readonly string? _userAgent;
     private readonly bool _ownsClient;
 
     /// <summary>Number of lines that fell back to original source text in the last <see cref="TranslateAsync"/> call.</summary>
     public int LastPartialFallbackCount { get; private set; }
 
-    public HttpOpenAiTranslator(string baseUrl, string? apiKey, string model, HttpClient? httpClient = null)
+    public HttpOpenAiTranslator(
+        string baseUrl,
+        string? apiKey,
+        string model,
+        HttpClient? httpClient = null,
+        string? userAgent = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(baseUrl);
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
 
         _model = model;
+        _userAgent = string.IsNullOrWhiteSpace(userAgent) ? null : userAgent.Trim();
         if (httpClient != null)
         {
             _http = httpClient;
@@ -200,7 +207,46 @@ public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
             cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<string> CompleteAsync(string prompt, int maxTokens, CancellationToken cancellationToken)
+    public async Task<string> TranslateImageAsync(
+        byte[] pngBytes,
+        string targetLanguage,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(pngBytes);
+        if (pngBytes.Length == 0)
+        {
+            throw new ArgumentException("PNG payload must not be empty.", nameof(pngBytes));
+        }
+
+        if (string.IsNullOrWhiteSpace(targetLanguage))
+        {
+            throw new TranslatorException(Properties.Resources.tr_err_no_language);
+        }
+
+        string dataUrl = "data:image/png;base64," + Convert.ToBase64String(pngBytes);
+        var body = new
+        {
+            model = _model,
+            temperature = 0,
+            max_tokens = 4096,
+            messages = new object[]
+            {
+                new
+                {
+                    role = "user",
+                    content = new object[]
+                    {
+                        new { type = "text", text = TranslatorPrompts.BuildImagePrompt(targetLanguage) },
+                        new { type = "image_url", image_url = new { url = dataUrl } },
+                    },
+                },
+            },
+        };
+
+        return await SendChatCompletionsAsync(body, cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task<string> CompleteAsync(string prompt, int maxTokens, CancellationToken cancellationToken)
     {
         var body = new
         {
@@ -213,6 +259,11 @@ public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
             },
         };
 
+        return SendChatCompletionsAsync(body, cancellationToken);
+    }
+
+    private async Task<string> SendChatCompletionsAsync(object body, CancellationToken cancellationToken)
+    {
         string payload = JsonSerializer.Serialize(body);
         try
         {
@@ -225,6 +276,11 @@ public sealed class HttpOpenAiTranslator : ITranslator, IDisposable
                 if (!string.IsNullOrEmpty(_apiKey))
                 {
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+                }
+
+                if (!string.IsNullOrEmpty(_userAgent))
+                {
+                    request.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
                 }
 
                 // ResponseHeadersRead avoids HttpClient's unbounded pre-buffering.

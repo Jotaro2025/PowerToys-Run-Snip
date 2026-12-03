@@ -53,6 +53,9 @@ public sealed partial class SnipSettingsWindow : Window
     private TextBlock _localApiStatus = null!;
     private Border _httpPanel = null!;
     private Border _hymtPanel = null!;
+    private Border _bilibiliPanel = null!;
+    private CheckBox _directImageTranslate = null!;
+    private TextBox _bilibiliModel = null!;
     private TextBox _httpUrl = null!;
     private PasswordBox _httpKeyPassword = null!;
     private TextBox _httpKeyPlain = null!;

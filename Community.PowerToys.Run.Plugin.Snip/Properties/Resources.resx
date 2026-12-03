@@ -999,4 +999,25 @@
   <data name="gif_stop_strip_tip" xml:space="preserve">
     <value>Esc, Space or Stop saves the GIF. The recording also saves automatically at its limit.</value>
   </data>
+  <data name="opt_tr_provider_bilibili" xml:space="preserve">
+    <value>Bilibili Free (Index-Translate)</value>
+  </data>
+  <data name="opt_tr_bilibili_model_label" xml:space="preserve">
+    <value>Bilibili · Model</value>
+  </data>
+  <data name="opt_tr_bilibili_model_desc" xml:space="preserve">
+    <value>Index-Translate model (e.g. Index-Translate-35B-A3B, Index-Translate-9B, Index-Translate-2B).</value>
+  </data>
+  <data name="opt_tr_direct_image_label" xml:space="preserve">
+    <value>Multimodal direct image translate (skip OCR)</value>
+  </data>
+  <data name="opt_tr_direct_image_desc" xml:space="preserve">
+    <value>Send screenshots directly to a vision-capable API (Bilibili / OpenAI) without local OCR; outputs copyable translated text instead of in-place image repainting.</value>
+  </data>
+  <data name="tr_busy_vision" xml:space="preserve">
+    <value>Translating image with vision model…</value>
+  </data>
+  <data name="tr_status_vision_done" xml:space="preserve">
+    <value>Image translated ({0})</value>
+  </data>
 </root>

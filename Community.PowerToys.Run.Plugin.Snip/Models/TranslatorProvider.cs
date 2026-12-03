@@ -18,4 +18,7 @@ public enum TranslatorProvider
 
     /// <summary>Tencent Cloud Machine Translation (TMT) with a SecretId / SecretKey pair.</summary>
     Tencent = 3,
+
+    /// <summary>Bilibili Index-Translate free OpenAI-compatible &amp; multimodal API.</summary>
+    BilibiliIndex = 4,
 }

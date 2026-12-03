@@ -45,6 +45,10 @@ public sealed partial class SnipSettingsWindow
         _prewarmOcr.IsChecked = _draft.PrewarmOcrOnCapture;
         SelectWindowsOcrLanguage(_draft.WindowsOcrLanguage);
         SelectProvider(_draft.TranslatorProvider);
+        _bilibiliModel.Text = string.IsNullOrWhiteSpace(_draft.BilibiliModel)
+            ? TranslatorFactory.DefaultBilibiliModel
+            : _draft.BilibiliModel;
+        _directImageTranslate.IsChecked = _draft.DirectImageTranslate;
         _targetLang.Text = _draft.TargetLanguage ?? string.Empty;
         _translationCache.IsChecked = _draft.TranslationCacheEnabled;
         _prewarmTranslator.IsChecked = _draft.PrewarmTranslatorOnTranslate;
@@ -135,6 +139,10 @@ public sealed partial class SnipSettingsWindow
         _draft.PrewarmOcrOnCapture = _prewarmOcr.IsChecked == true;
         _draft.WindowsOcrLanguage = SelectedWindowsOcrLanguage();
         _draft.TranslatorProvider = SelectedProvider();
+        _draft.BilibiliModel = string.IsNullOrWhiteSpace(_bilibiliModel.Text)
+            ? TranslatorFactory.DefaultBilibiliModel
+            : _bilibiliModel.Text.Trim();
+        _draft.DirectImageTranslate = _directImageTranslate.IsChecked == true;
         _draft.TargetLanguage = string.IsNullOrWhiteSpace(_targetLang.Text) ? "简体中文" : _targetLang.Text.Trim();
         _draft.TranslationCacheEnabled = _translationCache.IsChecked == true;
         _draft.PrewarmTranslatorOnTranslate = _prewarmTranslator.IsChecked == true;
@@ -274,12 +282,16 @@ public sealed partial class SnipSettingsWindow
     private void UpdateTranslateVisibility()
     {
         var provider = SelectedProvider();
+        _bilibiliPanel.Visibility = provider == TranslatorProvider.BilibiliIndex
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         _httpPanel.Visibility = provider == TranslatorProvider.HttpOpenAi
             ? Visibility.Visible
             : Visibility.Collapsed;
         _hymtPanel.Visibility = provider == TranslatorProvider.HyMT2Sharp
             ? Visibility.Visible
             : Visibility.Collapsed;
+        _directImageTranslate.IsEnabled = provider is TranslatorProvider.BilibiliIndex or TranslatorProvider.HttpOpenAi;
     }
 
     private void OnHttpKeyShowToggled(object sender, RoutedEventArgs e)

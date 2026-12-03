@@ -155,11 +155,21 @@ public sealed partial class SnipSettingsWindow
         _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_off, Tag = TranslatorProvider.Off });
         _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_http, Tag = TranslatorProvider.HttpOpenAi });
         _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_hymt, Tag = TranslatorProvider.HyMT2Sharp });
+        _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_bilibili, Tag = TranslatorProvider.BilibiliIndex });
         _provider.SelectionChanged += (_, _) => UpdateTranslateVisibility();
 
         _targetLang = CreateTextBox();
         _httpUrl = CreateTextBox();
         _httpModel = CreateTextBox();
+        _bilibiliModel = CreateTextBox();
+        _directImageTranslate = new CheckBox
+        {
+            Content = Properties.Resources.opt_tr_direct_image_label,
+        };
+
+        _bilibiliPanel = Card(
+            SectionHeader("Bilibili Index-Translate"),
+            Field(Properties.Resources.opt_tr_bilibili_model_label, _bilibiliModel, Properties.Resources.opt_tr_bilibili_model_desc));
 
         _httpPanel = Card(
             SectionHeader("HTTP"),
@@ -202,10 +212,12 @@ public sealed partial class SnipSettingsWindow
                 SectionHeader(Properties.Resources.settings_section_translate),
                 Field(StripEnginePrefix(Properties.Resources.opt_tr_provider_label, "翻译"), _provider, Properties.Resources.settings_tr_fold_hint),
                 Field(StripEnginePrefix(Properties.Resources.opt_tr_lang_label, "翻译"), _targetLang),
+                Field(null, _directImageTranslate, Properties.Resources.opt_tr_direct_image_desc),
                 Field(null, _prewarmTranslator, Properties.Resources.opt_prewarm_translator_desc),
                 Field(null, _translationCache),
                 Field(null, BuildTranslationCacheRow(), Properties.Resources.opt_tr_cache_desc),
                 _translationCacheStatus),
+            _bilibiliPanel,
             _httpPanel,
             _hymtPanel,
             Card(

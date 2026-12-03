@@ -175,6 +175,8 @@ internal static class SnipSettingsPersister
             OptionPatch.Bool("PrewarmOcrOnCapture", settings.PrewarmOcrOnCapture),
             OptionPatch.Text("WindowsOcrLanguage", string.IsNullOrWhiteSpace(settings.WindowsOcrLanguage) ? "auto" : settings.WindowsOcrLanguage),
             OptionPatch.ComboBox("TranslatorProvider", (int)settings.TranslatorProvider),
+            OptionPatch.Text("BilibiliModel", string.IsNullOrWhiteSpace(settings.BilibiliModel) ? TranslatorFactory.DefaultBilibiliModel : settings.BilibiliModel),
+            OptionPatch.Bool("DirectImageTranslate", settings.DirectImageTranslate),
             OptionPatch.Text("TargetLanguage", settings.TargetLanguage ?? string.Empty),
             OptionPatch.Bool("TranslationCacheEnabled", settings.TranslationCacheEnabled),
             OptionPatch.Bool("PrewarmTranslatorOnTranslate", settings.PrewarmTranslatorOnTranslate),

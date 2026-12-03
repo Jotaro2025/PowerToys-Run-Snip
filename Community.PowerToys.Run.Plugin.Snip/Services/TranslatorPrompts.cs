@@ -9,4 +9,7 @@ internal static class TranslatorPrompts
 {
     public static string Build(string targetLanguage, string text)
         => $"Translate the following text into {targetLanguage} concisely (keep length close to the original for UI/image overlay, preserve original punctuation without adding exclamation marks), without additional explanation:\n{text}";
+
+    public static string BuildImagePrompt(string targetLanguage)
+        => $"Translate all visible text in this image into {targetLanguage}. Preserve paragraph structure naturally and output only the translated text without additional explanation.";
 }

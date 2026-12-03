@@ -157,7 +157,8 @@ public sealed partial class SnipWindow
             return;
         }
 
-        if (!EnsureOcrAssetsReady())
+        bool directVision = _settings.DirectImageTranslate && TranslatorFactory.SupportsDirectImageTranslate(_settings);
+        if (!directVision && !EnsureOcrAssetsReady())
         {
             return;
         }
@@ -180,9 +181,10 @@ public sealed partial class SnipWindow
 
         try
         {
-            // Only Windows OCR needs the encoded PNG (it decodes internally);
+            // Direct multimodal API and Windows OCR need the encoded PNG;
             // PaddleOCR reads the bitmap and WeChat OCR now writes a BMP.
-            var built = await BuildAndEncodeAsync(includePng: OcrService.ResolveEngine(_settings) == OcrEngineKind.Windows)
+            bool needPng = directVision || OcrService.ResolveEngine(_settings) == OcrEngineKind.Windows;
+            var built = await BuildAndEncodeAsync(includePng: needPng)
                 .ConfigureAwait(true);
             if (built == null)
             {

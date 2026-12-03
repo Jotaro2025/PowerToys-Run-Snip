@@ -2492,5 +2492,19 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         internal static string settings_save_failed => ResourceManager.GetString("settings_save_failed", resourceCulture);
 
         internal static string tr_err_paddle_ocr_required => ResourceManager.GetString("tr_err_paddle_ocr_required", resourceCulture);
+
+        internal static string opt_tr_provider_bilibili => ResourceManager.GetString("opt_tr_provider_bilibili", resourceCulture);
+
+        internal static string opt_tr_bilibili_model_label => ResourceManager.GetString("opt_tr_bilibili_model_label", resourceCulture);
+
+        internal static string opt_tr_bilibili_model_desc => ResourceManager.GetString("opt_tr_bilibili_model_desc", resourceCulture);
+
+        internal static string opt_tr_direct_image_label => ResourceManager.GetString("opt_tr_direct_image_label", resourceCulture);
+
+        internal static string opt_tr_direct_image_desc => ResourceManager.GetString("opt_tr_direct_image_desc", resourceCulture);
+
+        internal static string tr_busy_vision => ResourceManager.GetString("tr_busy_vision", resourceCulture);
+
+        internal static string tr_status_vision_done => ResourceManager.GetString("tr_status_vision_done", resourceCulture);
     }
 }
