@@ -22,7 +22,7 @@ internal static class QrAndBarcodeScanner
 {
     private const ushort Code128StopPattern = 0x18EB;
 
-    internal sealed record ScanResult(string Format, string Text, Uri HttpUri);
+    internal sealed record ScanResult(string Format, string Text, Uri? HttpUri);
 
     // Standard 11-module bit patterns for Code-128 values 0..105 (and 13-bit Stop = 0x18EB).
     private static readonly ushort[] Code128Patterns =
@@ -132,11 +132,11 @@ internal static class QrAndBarcodeScanner
 
             // 1D barcodes: scan several horizontal bands so stacked or stacked-
             // layout barcodes are all found, not just the one crossing the midline.
-            if (TryDecodeCode128FromBinary(bin, width, height, out string barcodeText, cancellationToken)
+            if (TryDecodeCode128FromBinary(bin, width, height, out string? barcodeText, cancellationToken)
                 && !string.IsNullOrEmpty(barcodeText)
                 && !results.Any(r => r.Format == "CODE-128" && r.Text == barcodeText))
             {
-                TryNormalizeHttpUrl(barcodeText, out Uri uri);
+                TryNormalizeHttpUrl(barcodeText, out Uri? uri);
                 results.Add(new ScanResult("CODE-128", barcodeText, uri));
             }
 
@@ -272,7 +272,7 @@ internal static class QrAndBarcodeScanner
         }
 
         string trimmed = text.Trim();
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out Uri parsed)
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? parsed)
             && (string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
         {

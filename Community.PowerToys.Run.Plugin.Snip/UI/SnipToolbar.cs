@@ -40,12 +40,12 @@ public sealed class SnipToolbar : Border
     private readonly Dictionary<double, Border> _widthChips = new();
     private readonly List<double> _widthPresets = [2, 3, 5, 8];
     private readonly List<UIElement> _hiddenDuringScroll = new();
-    private readonly ToolbarButton _scrollButton;
+    private readonly ToolbarButton? _scrollButton;
     private readonly ToolbarButton _recordButton;
-    private readonly ToolbarButton _scrollUpButton;
+    private readonly ToolbarButton? _scrollUpButton;
     private readonly ToolbarButton _cancelButton;
     private readonly ToolbarButton _confirmButton;
-    private readonly ToolbarButton _saveButton;
+    private readonly ToolbarButton? _saveButton;
     private string _tipCancelDefault = string.Empty;
     private string _tipDoneDefault = string.Empty;
     private string _tipSaveDefault = string.Empty;
@@ -180,38 +180,38 @@ public sealed class SnipToolbar : Border
         UpdateWidthChips();
     }
 
-    public event EventHandler RecordGifClicked;
+    public event EventHandler? RecordGifClicked;
 
-    public event EventHandler<string> ToolChanged;
+    public event EventHandler<string>? ToolChanged;
 
-    public event EventHandler UndoClicked;
+    public event EventHandler? UndoClicked;
 
-    public event EventHandler RedoClicked;
+    public event EventHandler? RedoClicked;
 
-    public event EventHandler SaveClicked;
+    public event EventHandler? SaveClicked;
 
-    public event EventHandler ExtractTextClicked;
+    public event EventHandler? ExtractTextClicked;
 
-    public event EventHandler ScanQrClicked;
+    public event EventHandler? ScanQrClicked;
 
-    public event EventHandler TranslateImageClicked;
+    public event EventHandler? TranslateImageClicked;
 
-    public event EventHandler PinClicked;
+    public event EventHandler? PinClicked;
 
-    public event EventHandler CancelClicked;
+    public event EventHandler? CancelClicked;
 
-    public event EventHandler ConfirmClicked;
+    public event EventHandler? ConfirmClicked;
 
-    public event EventHandler ScrollCaptureClicked;
+    public event EventHandler? ScrollCaptureClicked;
 
     /// <summary>Start (or stop) a scroll capture that scrolls content upward.</summary>
-    public event EventHandler ScrollUpCaptureClicked;
+    public event EventHandler? ScrollUpCaptureClicked;
 
-    public event EventHandler<Color> ColorChanged;
+    public event EventHandler<Color>? ColorChanged;
 
-    public event EventHandler<double> StrokeWidthChanged;
+    public event EventHandler<double>? StrokeWidthChanged;
 
-    public event EventHandler<MosaicEffectKind> MosaicEffectChanged;
+    public event EventHandler<MosaicEffectKind>? MosaicEffectChanged;
 
     public string ActiveTool { get; private set; }
 

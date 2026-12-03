@@ -46,9 +46,9 @@ public sealed class PinImageWindow : Window
     private bool _isClickThrough;
     private long _baseExStyle;
     private bool _baseExStyleCaptured;
-    private Window _clickThroughBadge;
-    private Window _statusBadge;
-    private System.Windows.Threading.DispatcherTimer _statusBadgeTimer;
+    private Window? _clickThroughBadge;
+    private Window? _statusBadge;
+    private System.Windows.Threading.DispatcherTimer? _statusBadgeTimer;
 
     public PinImageWindow(BitmapSource image)
     {

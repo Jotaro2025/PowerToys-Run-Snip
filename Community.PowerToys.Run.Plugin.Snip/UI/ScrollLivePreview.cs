@@ -18,7 +18,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 internal sealed class ScrollLivePreview
 {
-    private WriteableBitmap _bitmap;
+    private WriteableBitmap? _bitmap;
 
     /// <summary>Selection rect in preview-pixel coordinates (physical, overlay-relative).</summary>
     private Int32Rect _targetRect;
@@ -27,7 +27,7 @@ internal sealed class ScrollLivePreview
     /// Creates the preview clone from <paramref name="frozenSource"/>. Returns null
     /// when there is no source to clone (caller keeps whatever it shows today).
     /// </summary>
-    public static ScrollLivePreview Create(BitmapSource frozenSource, Int32Rect targetRect)
+    public static ScrollLivePreview? Create(BitmapSource? frozenSource, Int32Rect targetRect)
     {
         if (frozenSource == null)
         {
@@ -42,7 +42,7 @@ internal sealed class ScrollLivePreview
     }
 
     /// <summary>Current clone to bind as the overlay source; null after <see cref="Reset"/>.</summary>
-    public WriteableBitmap Bitmap => _bitmap;
+    public WriteableBitmap? Bitmap => _bitmap;
 
     /// <summary>
     /// Blits one captured tile into the selection area. Safe to call from the capture

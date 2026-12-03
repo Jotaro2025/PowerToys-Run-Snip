@@ -82,7 +82,7 @@ public static class UpdateChecker
     }
 
     /// <summary>Strips a leading <c>v</c>/<c>V</c> and parses major.minor.patch.</summary>
-    internal static bool TryParseVersion(string text, out Version version)
+    internal static bool TryParseVersion(string text, out Version? version)
     {
         version = null;
         if (string.IsNullOrWhiteSpace(text))
@@ -106,11 +106,11 @@ public static class UpdateChecker
         return Version.TryParse(s, out version);
     }
 
-    internal static string ReadInstalledVersion()
+    internal static string? ReadInstalledVersion()
     {
         try
         {
-            string dir = Path.GetDirectoryName(typeof(UpdateChecker).Assembly.Location);
+            string? dir = Path.GetDirectoryName(typeof(UpdateChecker).Assembly.Location);
             if (string.IsNullOrEmpty(dir))
             {
                 return null;
@@ -136,9 +136,9 @@ public static class UpdateChecker
         return null;
     }
 
-    internal static async Task<string> FetchLatestTagAsync(string apiUrl, HttpMessageHandler handler = null)
+    internal static async Task<string?> FetchLatestTagAsync(string apiUrl, HttpMessageHandler? handler = null)
     {
-        HttpMessageHandler own = null;
+        HttpMessageHandler? own = null;
         var http = handler != null
             ? new HttpClient(handler, disposeHandler: false)
             : new HttpClient(own = new HttpClientHandler(), disposeHandler: true);

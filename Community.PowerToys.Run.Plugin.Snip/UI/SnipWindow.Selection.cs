@@ -148,7 +148,7 @@ public sealed partial class SnipWindow
     // -----------------------------------------------------------------------------------
     //  Resize handles
     // -----------------------------------------------------------------------------------
-    private void OnHandleDrag(object sender, SelectionAdorner.HandleDragEventArgs e)
+    private void OnHandleDrag(object? sender, SelectionAdorner.HandleDragEventArgs e)
     {
         if (e.State == SelectionAdorner.HandleDragState.Start)
         {
@@ -333,7 +333,7 @@ public sealed partial class SnipWindow
     // -----------------------------------------------------------------------------------
     //  Keyboard
     // -----------------------------------------------------------------------------------
-    private void OnToolbarToolChanged(object sender, string id)
+    private void OnToolbarToolChanged(object? sender, string id)
     {
         _annoCanvas.ActiveTool = id;
         _annoCanvas.ClearSelection();

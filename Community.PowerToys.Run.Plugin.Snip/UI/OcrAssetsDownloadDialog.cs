@@ -29,9 +29,9 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
 
     public bool Succeeded { get; private set; }
 
-    public string ResultPath { get; private set; }
+    public string? ResultPath { get; private set; }
 
-    public string ErrorMessage { get; private set; }
+    public string? ErrorMessage { get; private set; }
 
     public OcrAssetsDownloadDialog()
     {
@@ -108,7 +108,7 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
     /// Shows the dialog, downloads (or reuses cache), and returns the outcome.
     /// Must be called on an STA UI thread.
     /// </summary>
-    public static (bool Ok, string Path, string Error) ShowDialogAndDownload(Window owner = null)
+    public static (bool Ok, string? Path, string? Error) ShowDialogAndDownload(Window? owner = null)
     {
         using var dialog = new OcrAssetsDownloadDialog();
         if (owner != null)
@@ -199,7 +199,7 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
         }
     }
 
-    private void OnClosed(object sender, EventArgs e)
+    private void OnClosed(object? sender, EventArgs e)
     {
         if (!_cts.IsCancellationRequested)
         {

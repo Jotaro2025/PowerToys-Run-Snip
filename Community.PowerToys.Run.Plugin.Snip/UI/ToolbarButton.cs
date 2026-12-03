@@ -56,10 +56,10 @@ public sealed class ToolbarButton : Border
         UpdateChrome();
     }
 
-    public event EventHandler Click;
+    public event EventHandler? Click;
 
     /// <summary>SVG-style path geometry data for the icon. Empty clears the icon.</summary>
-    public string Geometry
+    public string? Geometry
     {
         get => field;
         set

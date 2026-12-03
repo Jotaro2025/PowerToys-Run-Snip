@@ -45,7 +45,7 @@ public static class WindowsOcrService
 
     private static readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
 
-    private static string _tallImageHint;
+    private static string? _tallImageHint;
 
     /// <summary>True when another Windows OCR recognition is running.</summary>
     public static bool IsBusy => Gate.CurrentCount == 0;
@@ -239,10 +239,10 @@ public static class WindowsOcrService
     /// the first user-profile tag when present, else Simplified Chinese if installed, else the
     /// first available tag. A concrete tag must match an installed entry (prefix or exact).
     /// </summary>
-    internal static string ResolveLanguageTag(
-        string preference,
-        IReadOnlyList<string> availableTags,
-        string userProfileTag)
+    internal static string? ResolveLanguageTag(
+        string? preference,
+        IReadOnlyList<string>? availableTags,
+        string? userProfileTag)
     {
         availableTags ??= Array.Empty<string>();
         if (availableTags.Count == 0)
@@ -257,7 +257,7 @@ public static class WindowsOcrService
             var match = availableTags.FirstOrDefault(t =>
                 t.Equals(preference, StringComparison.OrdinalIgnoreCase)
                 || t.StartsWith(preference + "-", StringComparison.OrdinalIgnoreCase)
-                || preference.StartsWith(t + "-", StringComparison.OrdinalIgnoreCase)
+                || preference!.StartsWith(t + "-", StringComparison.OrdinalIgnoreCase)
                 || (preference.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
                     && t.StartsWith("zh-Hans", StringComparison.OrdinalIgnoreCase)
                     && (preference.Contains("Hans", StringComparison.OrdinalIgnoreCase)
@@ -281,7 +281,7 @@ public static class WindowsOcrService
         return zh ?? availableTags[0];
     }
 
-    internal static OcrEngine CreateEngine(string languagePreference = "auto")
+    internal static OcrEngine? CreateEngine(string languagePreference = "auto")
     {
         var languages = OcrEngine.AvailableRecognizerLanguages;
         if (languages.Count == 0)
@@ -290,7 +290,7 @@ public static class WindowsOcrService
         }
 
         var tags = languages.Select(l => l.LanguageTag).ToList();
-        string profileTag = null;
+        string? profileTag = null;
         try
         {
             var profileEngine = OcrEngine.TryCreateFromUserProfileLanguages();
@@ -410,7 +410,7 @@ public static class WindowsOcrService
             ColorManagementMode.DoNotColorManage).AsTask(cancellationToken).ConfigureAwait(false);
     }
 
-    private static OcrTextLine MapLine(OcrLine line, OcrStrip strip, double scale)
+    private static OcrTextLine? MapLine(OcrLine line, OcrStrip strip, double scale)
     {
         var words = line.Words;
         if (words == null || words.Count == 0)

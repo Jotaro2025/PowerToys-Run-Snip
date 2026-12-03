@@ -98,8 +98,8 @@ public sealed partial class SnipWindow : Window
         System.Windows.Media.Imaging.WriteableBitmap source,
         ScreenInfo screen,
         EditRequest request,
-        SnipSettings settings = null,
-        System.Collections.Generic.IReadOnlyList<ScreenInfo> monitors = null)
+        SnipSettings? settings = null,
+        System.Collections.Generic.IReadOnlyList<ScreenInfo>? monitors = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(screen);
@@ -117,7 +117,7 @@ public sealed partial class SnipWindow : Window
         _logicalSize = new Size(_physicalBounds.Width / _dpiScale, _physicalBounds.Height / _dpiScale);
         _spansMonitors = screen.DeviceName == Win32CaptureService.VirtualDesktopName && monitors is { Count: > 1 };
         _monitorBounds = _spansMonitors
-            ? monitors.Select(m => new Int32Rect((int)m.Bounds.X, (int)m.Bounds.Y, (int)m.Bounds.Width, (int)m.Bounds.Height)).ToArray()
+            ? monitors!.Select(m => new Int32Rect((int)m.Bounds.X, (int)m.Bounds.Y, (int)m.Bounds.Width, (int)m.Bounds.Height)).ToArray()
             : [];
 
         // Window configuration: borderless, topmost, full coverage.
@@ -180,8 +180,13 @@ public sealed partial class SnipWindow : Window
             Visibility = Visibility.Collapsed,
         };
         _annoCanvas.HistoryChanged += (sender, e) =>
-            _toolbar.NotifyHistory(_annoCanvas.UndoDepth, _annoCanvas.RedoDepth);
+            _toolbar?.NotifyHistory(_annoCanvas.UndoDepth, _annoCanvas.RedoDepth);
         _toolbar = new SnipToolbar(request) { Visibility = Visibility.Collapsed };
+        if (_toolbar.ActiveTool != null)
+        {
+            _annoCanvas.ActiveTool = _toolbar.ActiveTool;
+        }
+
         _toolbar.ToolChanged += OnToolbarToolChanged;
         _toolbar.MosaicEffectChanged += (sender, effect) => _annoCanvas.CurrentMosaicEffect = effect;
         _toolbar.ColorChanged += (sender, c) =>
@@ -292,7 +297,7 @@ public sealed partial class SnipWindow : Window
         UpdateSelectionVisuals();
     }
 
-    public EditResult Result { get; private set; }
+    public EditResult? Result { get; private set; }
 
     private bool ShouldShowSelectionVignette()
         => _hasSelection
@@ -301,7 +306,7 @@ public sealed partial class SnipWindow : Window
     // -----------------------------------------------------------------------------------
     //  Window lifecycle
     // -----------------------------------------------------------------------------------
-    private void OnSourceInitialized(object sender, EventArgs e)
+    private void OnSourceInitialized(object? sender, EventArgs e)
     {
         ApplyNativePhysicalBounds();
     }
@@ -365,7 +370,7 @@ public sealed partial class SnipWindow : Window
             });
     }
 
-    private void OnClosed(object sender, EventArgs e)
+    private void OnClosed(object? sender, EventArgs e)
     {
         DismissSessionChild(restoreOverlay: false);
         CleanupResources();
@@ -514,7 +519,7 @@ public sealed partial class SnipWindow : Window
 
         // Drop all references to the full-screen capture; WPF bitmaps are
         // reclaimed by the GC (they can be tens of MB).
-        _screenshotImage.Source = null;
+        _screenshotImage.Source = null!;
         _annoCanvas.SourceBitmap = null;
     }
 
@@ -551,6 +556,11 @@ public sealed partial class SnipWindow : Window
         }
 
         bool showGrid = !_hasSelection || _dragCreating || _dragMovingHandle;
+        if (_source == null)
+        {
+            return;
+        }
+
         _magnifier.UpdateAt(
             _source,
             _dpiScale,

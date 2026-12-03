@@ -90,7 +90,7 @@ public sealed class AnnotationCanvas : FrameworkElement
     public event EventHandler<Annotation>? Committed;
 
     /// <summary>Raised when undo/redo availability changes. Argument is unused; query <see cref="UndoDepth"/> / <see cref="RedoDepth"/>.</summary>
-    public event EventHandler HistoryChanged;
+    public event EventHandler? HistoryChanged;
 
     /// <summary>Number of annotations that can still be undone (Items count).</summary>
     public int UndoDepth => Items.Count;
@@ -469,6 +469,11 @@ public sealed class AnnotationCanvas : FrameworkElement
     private void DrawMosaic(DrawingContext dc, MosaicAnnotation m, bool preview)
     {
         var src = SourceBitmap;
+        if (src == null)
+        {
+            return;
+        }
+
         int sw = src.PixelWidth;
         int sh = src.PixelHeight;
         var origin = SourceOffset;
@@ -509,7 +514,7 @@ public sealed class AnnotationCanvas : FrameworkElement
         // Committed mosaics are immutable: cache the rendered region and skip the
         // pixel work on every later render pass. Drag previews stay on the shared
         // scratch overlay because their rect shrinks/grows continuously.
-        StrongBox<WriteableBitmap> box = null;
+        StrongBox<WriteableBitmap>? box = null;
         if (!preview
             && _mosaicCache.TryGetValue(m, out box)
             && box?.Value is WriteableBitmap cached
@@ -524,19 +529,23 @@ public sealed class AnnotationCanvas : FrameworkElement
         if (preview)
         {
             EnsureMosaicOverlay(regionW, regionH);
-            target = _mosaicOverlay;
+            target = _mosaicOverlay!;
         }
         else
         {
             box ??= new StrongBox<WriteableBitmap>();
-            target = box.Value;
-            if (target == null
-                || target.PixelWidth != regionW
-                || target.PixelHeight != regionH
-                || target.Format != PixelFormats.Bgra32)
+            WriteableBitmap? existingTarget = box.Value;
+            if (existingTarget == null
+                || existingTarget.PixelWidth != regionW
+                || existingTarget.PixelHeight != regionH
+                || existingTarget.Format != PixelFormats.Bgra32)
             {
                 target = new WriteableBitmap(regionW, regionH, 96, 96, PixelFormats.Bgra32, null);
                 box.Value = target;
+            }
+            else
+            {
+                target = existingTarget;
             }
         }
 
@@ -704,10 +713,9 @@ public sealed class AnnotationCanvas : FrameworkElement
             SelectedIndex = hit;
             var now = DateTime.UtcNow;
             if (hit == _lastClickIndex && (now - _lastClickUtc).TotalMilliseconds < 450
-                && Items[hit] is TextAnnotation)
+                && Items[hit] is TextAnnotation text)
             {
                 _inlineTextIndex = hit;
-                var text = Items[hit] as TextAnnotation;
                 BeginInlineText(text.Origin, text.Text);
                 return;
             }
@@ -896,7 +904,7 @@ public sealed class AnnotationCanvas : FrameworkElement
         return end;
     }
 
-    private Annotation CreateShapeAt(Point s, Point e)
+    private Annotation? CreateShapeAt(Point s, Point e)
     {
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
         e = ConstrainShapeEndpoint(ActiveTool, s, e, shift);
@@ -965,7 +973,7 @@ public sealed class AnnotationCanvas : FrameworkElement
     /// <summary>
     /// Show an inline TextBox at the given position for creating or editing text.
     /// </summary>
-    private void BeginInlineText(Point origin, string initialText)
+    private void BeginInlineText(Point origin, string? initialText)
     {
         if (_inlineTextBox != null)
         {

@@ -181,7 +181,7 @@ public sealed class SelectionAdorner
 
     public bool IsVisible { get; set; }
 
-    public event EventHandler<HandleDragEventArgs> HandleDrag;
+    public event EventHandler<HandleDragEventArgs>? HandleDrag;
 
     public void UpdateLayout()
     {

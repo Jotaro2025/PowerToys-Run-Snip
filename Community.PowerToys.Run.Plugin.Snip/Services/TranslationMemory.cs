@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -287,6 +288,7 @@ public static class TranslationMemory
             + "|" + targetLanguage
             + "|" + source;
 
+    [MemberNotNull(nameof(_entries))]
     private static void EnsureLoaded()
     {
         if (_entries != null)
@@ -334,7 +336,7 @@ public static class TranslationMemory
 
     private static void TrimLocked()
     {
-        if (_entries.Count <= MaxEntries)
+        if (_entries == null || _entries.Count <= MaxEntries)
         {
             return;
         }

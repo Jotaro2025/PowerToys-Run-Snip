@@ -55,7 +55,7 @@ public sealed partial class SnipWindow
     /// <see cref="RenderTargetBitmap"/> round-trip).
     /// </summary>
     private BitmapSource BuildResultBitmap(Rect selection)
-        => SnipExportComposer.BuildResultBitmap(_source, _annoCanvas, selection, _dpiScale);
+        => SnipExportComposer.BuildResultBitmap(_source!, _annoCanvas, selection, _dpiScale);
 
     private async Task DoConfirmAsync()
     {
@@ -412,7 +412,7 @@ public sealed partial class SnipWindow
                     return;
                 }
 
-                Window child = null;
+                Window? child = null;
                 try
                 {
                     child = create();
@@ -479,7 +479,7 @@ public sealed partial class SnipWindow
         child.Activate();
     }
 
-    private void OnSessionChildClosed(object sender, EventArgs e)
+    private void OnSessionChildClosed(object? sender, EventArgs e)
     {
         if (sender is Window w)
         {

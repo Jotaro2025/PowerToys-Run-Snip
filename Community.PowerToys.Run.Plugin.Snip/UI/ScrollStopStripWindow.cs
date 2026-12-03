@@ -30,7 +30,7 @@ public sealed class ScrollStopStripWindow : Window
     private bool _uipi;
     private int _tileCount;
 
-    public event Action StopClicked;
+    public event Action? StopClicked;
 
     public ScrollStopStripWindow(bool isGifRecording = false)
     {

@@ -24,17 +24,17 @@ public sealed class HyMtModelDownloadDialog : Window, IDisposable
     private readonly TextBlock _status;
     private readonly Button _cancelButton;
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
-    private readonly string _customDownloadUrl;
+    private readonly string? _customDownloadUrl;
     private bool _finished;
     private bool _disposed;
 
     public bool Succeeded { get; private set; }
 
-    public string ResultPath { get; private set; }
+    public string? ResultPath { get; private set; }
 
-    public string ErrorMessage { get; private set; }
+    public string? ErrorMessage { get; private set; }
 
-    public HyMtModelDownloadDialog(string customDownloadUrl = null)
+    public HyMtModelDownloadDialog(string? customDownloadUrl = null)
     {
         _customDownloadUrl = customDownloadUrl;
         Title = Properties.Resources.tr_download_title;
@@ -110,9 +110,9 @@ public sealed class HyMtModelDownloadDialog : Window, IDisposable
     /// Shows the dialog, downloads (or reuses cache), and returns the outcome.
     /// Must be called on an STA UI thread.
     /// </summary>
-    public static (bool Ok, string Path, string Error) ShowDialogAndDownload(
-        Window owner = null,
-        string customDownloadUrl = null)
+    public static (bool Ok, string? Path, string? Error) ShowDialogAndDownload(
+        Window? owner = null,
+        string? customDownloadUrl = null)
     {
         using var dialog = new HyMtModelDownloadDialog(customDownloadUrl);
         if (owner != null)
@@ -197,7 +197,7 @@ public sealed class HyMtModelDownloadDialog : Window, IDisposable
         }
     }
 
-    private void OnClosed(object sender, EventArgs e)
+    private void OnClosed(object? sender, EventArgs e)
     {
         if (!_cts.IsCancellationRequested)
         {

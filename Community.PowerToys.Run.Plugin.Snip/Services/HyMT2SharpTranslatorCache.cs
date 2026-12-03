@@ -72,7 +72,7 @@ public static class HyMT2SharpTranslatorCache
     /// </summary>
     internal static bool TryUnloadIfIdle(DateTime nowUtc)
     {
-        HyMT2SharpTranslator retired;
+        HyMT2SharpTranslator? retired;
         lock (Sync)
         {
             if (_instance == null || _idleTimeout <= TimeSpan.Zero)
@@ -114,7 +114,7 @@ public static class HyMT2SharpTranslatorCache
 
         var key = NormalizePath(ggufPath);
         var modelIdentity = ModelFileIdentity.Build(key);
-        HyMT2SharpTranslator retired;
+        HyMT2SharpTranslator? retired;
         HyMT2SharpTranslator current;
         lock (Sync)
         {
@@ -163,7 +163,7 @@ public static class HyMT2SharpTranslatorCache
     /// <summary>Disposes and clears the cached translator, if any.</summary>
     public static void Unload()
     {
-        HyMT2SharpTranslator retired;
+        HyMT2SharpTranslator? retired;
         lock (Sync)
         {
             retired = DetachUnlocked();
@@ -177,7 +177,7 @@ public static class HyMT2SharpTranslatorCache
     /// <summary>Removes the cached model immediately and releases it without blocking the UI or cache lock.</summary>
     public static Task UnloadAsync()
     {
-        HyMT2SharpTranslator retired;
+        HyMT2SharpTranslator? retired;
         lock (Sync)
         {
             retired = DetachUnlocked();
@@ -186,7 +186,7 @@ public static class HyMT2SharpTranslatorCache
         return retired?.DisposeAsync().AsTask() ?? Task.CompletedTask;
     }
 
-    private static HyMT2SharpTranslator DetachUnlocked()
+    private static HyMT2SharpTranslator? DetachUnlocked()
     {
         var retired = _instance;
         _instance = null;
@@ -196,7 +196,7 @@ public static class HyMT2SharpTranslatorCache
         return retired;
     }
 
-    private static async Task RetireAsync(HyMT2SharpTranslator retired)
+    private static async Task RetireAsync(HyMT2SharpTranslator? retired)
     {
         if (retired == null)
         {

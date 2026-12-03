@@ -17,7 +17,7 @@ public sealed class ScrollHintOverlay : Border
 {
     private readonly TextBlock _title;
     private readonly TextBlock _sub;
-    private string _statsSubtitle;
+    private string? _statsSubtitle;
 
     public ScrollHintOverlay()
     {

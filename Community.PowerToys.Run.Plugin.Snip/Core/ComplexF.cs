@@ -41,7 +41,7 @@ internal readonly struct ComplexF : IEquatable<ComplexF>
 
     public bool Equals(ComplexF other) => Real.Equals(other.Real) && Imaginary.Equals(other.Imaginary);
 
-    public override bool Equals(object obj) => obj is ComplexF other && Equals(other);
+    public override bool Equals(object? obj) => obj is ComplexF other && Equals(other);
 
     public override int GetHashCode() => HashCode.Combine(Real, Imaginary);
 

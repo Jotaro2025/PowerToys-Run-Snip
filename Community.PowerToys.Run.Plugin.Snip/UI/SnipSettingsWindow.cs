@@ -218,7 +218,7 @@ public sealed partial class SnipSettingsWindow : Window
         };
 
     /// <summary>Label + control + optional hint, with uniform spacing.</summary>
-    private static UIElement Field(string label, UIElement control, string? hint = null)
+    private static UIElement Field(string? label, UIElement control, string? hint = null)
     {
         var stack = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
         if (!string.IsNullOrEmpty(label))

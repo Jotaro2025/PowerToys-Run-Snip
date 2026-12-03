@@ -59,7 +59,7 @@ internal sealed class GlobalHotkeyService : IDisposable
 
         // MOD_NOREPEAT avoids key-repeat spam while held.
         var mods = modifiers | HotkeyParser.ModNoRepeat;
-        if (!Win32.RegisterHotKey(_source.Handle, HotkeyId, mods, virtualKey))
+        if (!Win32.RegisterHotKey(_source!.Handle, HotkeyId, mods, virtualKey))
         {
             var code = Marshal.GetLastWin32Error();
             error = $"RegisterHotKey failed (Win32 {code}). The combination may be in use.";

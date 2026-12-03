@@ -138,7 +138,7 @@ public static class ClipboardService
         int headerBytes = Marshal.SizeOf<BITMAPINFOHEADER>();
         int imageBytes = stride * height;
         int dibLength = headerBytes + imageBytes;
-        byte[] dib = System.Buffers.ArrayPool<byte>.Shared.Rent(dibLength);
+        byte[]? dib = System.Buffers.ArrayPool<byte>.Shared.Rent(dibLength);
 
         try
         {
@@ -394,7 +394,7 @@ public static class ClipboardService
         }
     }
 
-    private static void PutPng(BitmapSource bitmap, byte[] existingPng)
+    private static void PutPng(BitmapSource bitmap, byte[]? existingPng)
     {
         byte[] pngBytes;
         if (existingPng != null && existingPng.Length > 0)

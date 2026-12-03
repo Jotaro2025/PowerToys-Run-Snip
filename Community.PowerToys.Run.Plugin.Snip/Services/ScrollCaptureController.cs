@@ -61,7 +61,7 @@ public sealed partial class ScrollCaptureController
 
     private readonly List<ScrollTilePixels> _tiles = new();
     private readonly List<ScrollStitcher.TileAlignment> _alignments = new();
-    private CancellationTokenSource _cts;
+    private CancellationTokenSource? _cts;
     private volatile bool _active;
     private volatile bool _discarding;
     private Task _captureLoop = Task.CompletedTask;
@@ -74,7 +74,7 @@ public sealed partial class ScrollCaptureController
     private bool _heightCapReached;
     private int _maxHeightPx;
     private volatile bool _paused;
-    private ScrollCaptureStopGuard _stopGuard;
+    private ScrollCaptureStopGuard? _stopGuard;
     private bool _sessionOverlayHidden;
     private bool _pointerHoldStarted;
     private IntPtr _windowCaptureHwnd;
@@ -82,11 +82,11 @@ public sealed partial class ScrollCaptureController
     private int _windowCaptureFailStreak;
     private bool _windowCaptureProbed;
 
-    public event Action<int> CapturingStopped;
+    public event Action<int>? CapturingStopped;
 
-    internal event Action<ScrollTilePixels> LatestTileCaptured;
+    internal event Action<ScrollTilePixels>? LatestTileCaptured;
 
-    public event Action Cancelled;
+    public event Action? Cancelled;
 
     public bool IsActive => _active;
 
@@ -193,7 +193,7 @@ public sealed partial class ScrollCaptureController
         int projectedHeight = 0;
         int maxHeight = int.MaxValue;
         int scrollHint = 0;
-        string autoStopReason = null;
+        string? autoStopReason = null;
 
         try
         {
@@ -340,7 +340,7 @@ public sealed partial class ScrollCaptureController
                 }
 
                 // Capture while overlay stays session-hidden so BitBlt reads live Edge.
-                ScrollTilePixels bmp = await CaptureOnceSafeAsync().ConfigureAwait(false);
+                ScrollTilePixels? bmp = await CaptureOnceSafeAsync().ConfigureAwait(false);
 
                 if (bmp == null || ct.IsCancellationRequested || !_active)
                 {
@@ -484,7 +484,7 @@ public sealed partial class ScrollCaptureController
 
     private sealed class PendingScrollTile : IDisposable
     {
-        private ScrollTilePixels _tile;
+        private ScrollTilePixels? _tile;
 
         public PendingScrollTile(ScrollTilePixels tile) => _tile = tile;
 

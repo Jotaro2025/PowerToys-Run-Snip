@@ -29,7 +29,7 @@ namespace Community.PowerToys.Run.Plugin.Snip;
 public static class SnipController
 {
     private static readonly object Gate = new object();
-    private static Dispatcher _uiDispatcher;
+    private static Dispatcher? _uiDispatcher;
 
     /// <summary>
     /// WPF <see cref="System.Windows.Application"/> owned by the snip STA when we created it
@@ -37,7 +37,7 @@ public static class SnipController
     /// Shutdown with <see cref="System.Windows.ShutdownMode.OnExplicitShutdown"/> so we do not
     /// tear down the PowerToys Run host Application.
     /// </summary>
-    private static System.Windows.Application _snipApplication;
+    private static System.Windows.Application? _snipApplication;
 
     private static bool _ownsApplication;
 
@@ -244,7 +244,7 @@ public static class SnipController
             thread.Name = "Snip-UI";
             thread.Start();
             ready.Wait();
-            return _uiDispatcher;
+            return _uiDispatcher!;
         }
     }
 
@@ -255,7 +255,7 @@ public static class SnipController
     /// </summary>
     public static void ShutdownUiThread()
     {
-        Dispatcher dispatcher;
+        Dispatcher? dispatcher;
         lock (Gate)
         {
             dispatcher = _uiDispatcher;
@@ -383,7 +383,7 @@ public static class SnipController
     /// </summary>
     private static bool IsThemeManagerCrossThreadAccess(Exception ex)
     {
-        for (Exception cur = ex; cur != null; cur = cur.InnerException)
+        for (Exception? cur = ex; cur != null; cur = cur.InnerException)
         {
             if (cur is not InvalidOperationException)
             {
@@ -403,7 +403,7 @@ public static class SnipController
 
     private static async Task RunAsync(SnipSettings settings, Action<string, string> notify, CaptureKind kind)
     {
-        System.Windows.Media.Imaging.WriteableBitmap bitmap = null;
+        System.Windows.Media.Imaging.WriteableBitmap? bitmap = null;
         try
         {
             // Give PowerToys Run time to hide its window before the capture.
@@ -495,7 +495,7 @@ public static class SnipController
         System.Windows.Rect? initialSelection = null)
     {
         var defaultStroke = SnipSettings.ParseColorHexOrDefault(
-            settings?.LastStrokeColorHex,
+            settings?.LastStrokeColorHex ?? string.Empty,
             System.Windows.Media.Color.FromRgb(238, 32, 77));
         double defaultWidth = settings is { LastStrokeWidth: > 0 } ? settings.LastStrokeWidth : 3.0;
         var request = new EditRequest
@@ -523,17 +523,17 @@ public static class SnipController
 
         if (result.Outcome == EditOutcome.Saved)
         {
-            if (settings.CopyAfterCapture)
+            if (settings!.CopyAfterCapture)
             {
                 await TryCopyAsync(result.Result, result.PngBytes).ConfigureAwait(true);
             }
 
-            notify(Properties.Resources.msg_saved, result.SavedPath);
+            notify(Properties.Resources.msg_saved, result.SavedPath ?? string.Empty);
             return;
         }
 
         // Confirmed: apply the user's clipboard / auto-save preferences.
-        if (settings.CopyAfterCapture)
+        if (settings!.CopyAfterCapture)
         {
             await TryCopyAsync(result.Result, result.PngBytes).ConfigureAwait(true);
         }
@@ -546,11 +546,11 @@ public static class SnipController
                 SnipSettings.DefaultSaveFolder).ConfigureAwait(true);
             if (ok)
             {
-                notify(Properties.Resources.msg_saved, path);
+                notify(Properties.Resources.msg_saved, path ?? string.Empty);
                 return;
             }
 
-            notify(Properties.Resources.msg_failed, error);
+            notify(Properties.Resources.msg_failed, error ?? string.Empty);
             return;
         }
 
@@ -561,7 +561,7 @@ public static class SnipController
     }
 
     /// <summary>Large frames: CopyPixels/DIB build off the UI thread via <see cref="ClipboardService.CopyBitmapAsync"/>.</summary>
-    private static async Task TryCopyAsync(System.Windows.Media.Imaging.BitmapSource bitmap, byte[] pngBytes = null)
+    private static async Task TryCopyAsync(System.Windows.Media.Imaging.BitmapSource? bitmap, byte[]? pngBytes = null)
     {
         if (bitmap == null)
         {

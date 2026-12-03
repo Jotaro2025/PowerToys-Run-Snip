@@ -118,15 +118,35 @@ internal sealed class GifRecordingSession : IDisposable
                         using var tile = frame.ToOwnedPixels();
                         var pixels = new byte[frameBytes];
                         var source = tile.Pixels;
-                        for (int y = 0; y < _height; y++)
+                        if (_width == tile.Width && _height == tile.Height)
                         {
-                            _token.ThrowIfCancellationRequested();
-                            int sourceY = (int)((long)y * tile.Height / _height);
-                            for (int x = 0; x < _width; x++)
+                            int rowBytes = _width * 4;
+                            if (tile.Stride == rowBytes)
                             {
-                                int sourceX = (int)((long)x * tile.Width / _width);
-                                source.Slice((sourceY * tile.Stride) + (sourceX * 4), 4)
-                                    .CopyTo(pixels.AsSpan(((y * _width) + x) * 4, 4));
+                                source.Slice(0, frameBytes).CopyTo(pixels);
+                            }
+                            else
+                            {
+                                for (int y = 0; y < _height; y++)
+                                {
+                                    source.Slice(y * tile.Stride, rowBytes).CopyTo(pixels.AsSpan(y * rowBytes, rowBytes));
+                                }
+                            }
+                        }
+                        else
+                        {
+                            for (int y = 0; y < _height; y++)
+                            {
+                                _token.ThrowIfCancellationRequested();
+                                int sourceY = (int)((long)y * tile.Height / _height);
+                                int srcRow = sourceY * tile.Stride;
+                                int dstRow = y * _width * 4;
+                                for (int x = 0; x < _width; x++)
+                                {
+                                    int sourceX = (int)((long)x * tile.Width / _width);
+                                    source.Slice(srcRow + (sourceX * 4), 4)
+                                        .CopyTo(pixels.AsSpan(dstRow + (x * 4), 4));
+                                }
                             }
                         }
 

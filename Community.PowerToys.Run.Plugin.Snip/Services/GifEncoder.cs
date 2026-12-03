@@ -5,9 +5,11 @@
 #nullable enable
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
@@ -77,18 +79,63 @@ public static class GifEncoder
             WriteNetscapeLoop(ms);
         }
 
-        for (int f = 0; f < frames.Count; f++)
+        if (frames.Count == 1 || (long)width * height < 4096)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            int delay = Math.Clamp(delaysMs[f], 10, MaxDelayMs);
-            var palette = MedianCutPalette(frames[f], stride, width, height, out var indices, cancellationToken);
-            WriteGraphicControlExtension(ms, delay);
-            WriteImageDescriptor(ms, width, height, localColorTable: true);
-            WriteLocalColorTable(ms, palette);
-            WriteLzwImageData(ms, indices, width, height, palette.Count, cancellationToken);
+            for (int f = 0; f < frames.Count; f++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                EncodeFrameToStream(ms, frames[f], delaysMs[f], width, height, stride, cancellationToken);
+            }
+        }
+        else
+        {
+            var encodedFrames = new byte[frames.Count][];
+            var parallelOptions = new ParallelOptions
+            {
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, frames.Count),
+            };
+            Parallel.For(0, frames.Count, parallelOptions, f =>
+            {
+                using var frameStream = new MemoryStream(Math.Max(4096, (width * height) / 4));
+                EncodeFrameToStream(frameStream, frames[f], delaysMs[f], width, height, stride, cancellationToken);
+                encodedFrames[f] = frameStream.ToArray();
+            });
+
+            for (int f = 0; f < encodedFrames.Length; f++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ms.Write(encodedFrames[f]);
+            }
         }
 
         ms.WriteByte(0x3B); // Trailer
+    }
+
+    private static void EncodeFrameToStream(
+        Stream ms,
+        byte[] frame,
+        int delayMs,
+        int width,
+        int height,
+        int stride,
+        CancellationToken cancellationToken)
+    {
+        int delay = Math.Clamp(delayMs, 10, MaxDelayMs);
+        int pixelCount = checked(width * height);
+        byte[] indices = ArrayPool<byte>.Shared.Rent(pixelCount);
+        try
+        {
+            var palette = MedianCutPaletteInto(frame, stride, width, height, indices.AsSpan(0, pixelCount), cancellationToken);
+            WriteGraphicControlExtension(ms, delay);
+            WriteImageDescriptor(ms, width, height, localColorTable: true);
+            WriteLocalColorTable(ms, palette);
+            WriteLzwImageData(ms, indices.AsSpan(0, pixelCount), palette.Count, cancellationToken);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(indices);
+        }
     }
 
     // ---------------------------------------------------------------- header
@@ -162,22 +209,19 @@ public static class GifEncoder
     private static void WriteLocalColorTable(Stream ms, List<(byte B, byte G, byte R)> palette)
     {
         // Pad to 256 entries so the size bits stay 0b111.
-        for (int i = 0; i < 256; i++)
+        Span<byte> table = stackalloc byte[256 * 3];
+        table.Clear();
+        int count = Math.Min(256, palette.Count);
+        for (int i = 0; i < count; i++)
         {
-            if (i < palette.Count)
-            {
-                var (b, g, r) = palette[i];
-                ms.WriteByte(r);
-                ms.WriteByte(g);
-                ms.WriteByte(b);
-            }
-            else
-            {
-                ms.WriteByte(0);
-                ms.WriteByte(0);
-                ms.WriteByte(0);
-            }
+            var (b, g, r) = palette[i];
+            int o = i * 3;
+            table[o] = r;
+            table[o + 1] = g;
+            table[o + 2] = b;
         }
+
+        ms.Write(table);
     }
 
     // --------------------------------------------------------------- palette
@@ -196,39 +240,48 @@ public static class GifEncoder
         }
 
         indices = new byte[checked(width * height)];
+        return MedianCutPaletteInto(bgra, stride, width, height, indices, cancellationToken);
+    }
 
-        // Collect unique-ish colors via 4-bit-per-channel buckets (fast, bounded).
-        var buckets = new Dictionary<int, (long B, long G, long R, int Count)>(4096);
-        int sampleStepY = Math.Max(1, height / 128);
-        for (int y = 0; y < height; y += sampleStepY)
+    private static List<(byte B, byte G, byte R)> MedianCutPaletteInto(
+        byte[] bgra, int stride, int width, int height, Span<byte> indices, CancellationToken cancellationToken)
+    {
+        const int BucketCount = 4096;
+        var buckets = ArrayPool<(long B, long G, long R, int Count)>.Shared.Rent(BucketCount);
+        var boxes = new List<List<(byte B, byte G, byte R)>> { new() };
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            int rowOff = y * stride;
-            for (int x = 0; x < width; x++)
+            Array.Clear(buckets, 0, BucketCount);
+            int sampleStepY = Math.Max(1, height / 128);
+            for (int y = 0; y < height; y += sampleStepY)
             {
-                int o = rowOff + (x * 4);
-                int key = ((bgra[o] >> 4) << 8) | ((bgra[o + 1] >> 4) << 4) | (bgra[o + 2] >> 4);
-                ref var acc = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(buckets, key, out _);
-                if (acc.Count == 0)
+                cancellationToken.ThrowIfCancellationRequested();
+                int rowOff = y * stride;
+                for (int x = 0; x < width; x++)
                 {
-                    acc = (bgra[o], bgra[o + 1], bgra[o + 2], 1);
-                }
-                else
-                {
+                    int o = rowOff + (x * 4);
+                    int key = ((bgra[o] >> 4) << 8) | ((bgra[o + 1] >> 4) << 4) | (bgra[o + 2] >> 4);
+                    ref var acc = ref buckets[key];
                     acc.B += bgra[o];
                     acc.G += bgra[o + 1];
                     acc.R += bgra[o + 2];
                     acc.Count++;
                 }
             }
-        }
 
-        // Median-cut the bucket representatives into ≤256 boxes.
-        var boxes = new List<List<(byte B, byte G, byte R)>> { new() };
-        foreach (var kv in buckets)
+            // Median-cut the bucket representatives into ≤256 boxes.
+            for (int k = 0; k < BucketCount; k++)
+            {
+                var (sb, sg, sr, count) = buckets[k];
+                if (count > 0)
+                {
+                    boxes[0].Add(((byte)(sb / count), (byte)(sg / count), (byte)(sr / count)));
+                }
+            }
+        }
+        finally
         {
-            var (sb, sg, sr, count) = kv.Value;
-            boxes[0].Add(((byte)(sb / count), (byte)(sg / count), (byte)(sr / count)));
+            ArrayPool<(long B, long G, long R, int Count)>.Shared.Return(buckets);
         }
 
         while (boxes.Count < 256)
@@ -298,13 +351,14 @@ public static class GifEncoder
             palette.Add(((byte)(b / n), (byte)(g / n), (byte)(r / n)));
         }
 
-        // Map each pixel to the nearest palette entry (exact match via bucket
-        // first, else linear scan on the small palette).
-        var bucketToIndex = new Dictionary<int, byte>(palette.Count);
+        // Map each pixel to the nearest palette entry (exact match via flat 12-bit
+        // bucket LUT first, else linear scan on the small palette).
+        Span<short> bucketToIndex = stackalloc short[4096];
+        bucketToIndex.Fill(-1);
         for (int i = 0; i < palette.Count; i++)
         {
             var (b, g, r) = palette[i];
-            bucketToIndex[((b >> 4) << 8) | ((g >> 4) << 4) | (r >> 4)] = (byte)i;
+            bucketToIndex[((b >> 4) << 8) | ((g >> 4) << 4) | (r >> 4)] = (short)i;
         }
 
         for (int y = 0; y < height; y++)
@@ -316,13 +370,17 @@ public static class GifEncoder
             {
                 int o = rowOff + (x * 4);
                 int key = ((bgra[o] >> 4) << 8) | ((bgra[o + 1] >> 4) << 4) | (bgra[o + 2] >> 4);
-                if (!bucketToIndex.TryGetValue(key, out byte idx))
+                short cachedIdx = bucketToIndex[key];
+                if (cachedIdx < 0)
                 {
-                    idx = NearestIndex(palette, bgra[o], bgra[o + 1], bgra[o + 2]);
+                    byte idx = NearestIndex(palette, bgra[o], bgra[o + 1], bgra[o + 2]);
                     bucketToIndex[key] = idx;
+                    indices[idxRow + x] = idx;
                 }
-
-                indices[idxRow + x] = idx;
+                else
+                {
+                    indices[idxRow + x] = (byte)cachedIdx;
+                }
             }
         }
 
@@ -349,97 +407,133 @@ public static class GifEncoder
     }
 
     // ------------------------------------------------------------------- LZW
-    private static void WriteLzwImageData(Stream ms, byte[] indices, int width, int height, int paletteCount, CancellationToken cancellationToken)
+    private static void WriteLzwImageData(Stream ms, ReadOnlySpan<byte> indices, int paletteCount, CancellationToken cancellationToken)
     {
+        const int HashSize = 8192;
+        const int HashMask = HashSize - 1;
+
         int minCodeSize = paletteCount <= 2 ? 2 : 8;
         ms.WriteByte((byte)minCodeSize);
 
-        // Compress into a temp buffer, then emit as sub-blocks.
-        using var lzw = new MemoryStream();
+        // Compress into a reusable buffer writer, then emit as sub-blocks.
+        var lzw = new ArrayBufferWriter<byte>(Math.Max(4096, indices.Length / 4));
         var clearCode = 1 << minCodeSize;
         var endCode = clearCode + 1;
 
         int codeSize = minCodeSize + 1;
         int nextCode = endCode + 1;
-        var dict = new Dictionary<(int Prefix, byte Byte), int>(1 << 14);
+        int[] keys = ArrayPool<int>.Shared.Rent(HashSize);
+        short[] values = ArrayPool<short>.Shared.Rent(HashSize);
 
-        int bitBuf = 0;
-        int bitCount = 0;
-        void Emit(int code)
+        try
         {
-            bitBuf |= code << bitCount;
-            bitCount += codeSize;
-            while (bitCount >= 8)
+            int bitBuf = 0;
+            int bitCount = 0;
+            void Emit(int code)
             {
-                lzw.WriteByte((byte)(bitBuf & 0xFF));
-                bitBuf >>= 8;
-                bitCount -= 8;
-            }
-        }
-
-        void ResetDict()
-        {
-            dict.Clear();
-            nextCode = endCode + 1;
-            codeSize = minCodeSize + 1;
-        }
-
-        Emit(clearCode);
-        ResetDict();
-
-        int prefix = indices[0];
-        for (int i = 1; i < width * height; i++)
-        {
-            if ((i & 16383) == 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
+                bitBuf |= code << bitCount;
+                bitCount += codeSize;
+                while (bitCount >= 8)
+                {
+                    var span = lzw.GetSpan(1);
+                    span[0] = (byte)(bitBuf & 0xFF);
+                    lzw.Advance(1);
+                    bitBuf >>= 8;
+                    bitCount -= 8;
+                }
             }
 
-            byte b = indices[i];
-            if (dict.TryGetValue((prefix, b), out int code))
+            void ResetDict()
             {
-                prefix = code;
-                continue;
+                Array.Fill(keys, -1, 0, HashSize);
+                nextCode = endCode + 1;
+                codeSize = minCodeSize + 1;
+            }
+
+            Emit(clearCode);
+            ResetDict();
+
+            int prefix = indices[0];
+            for (int i = 1; i < indices.Length; i++)
+            {
+                if ((i & 16383) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                byte b = indices[i];
+                int key = (prefix << 8) | b;
+                int slot = (int)(((uint)key * 2654435761u) >> 19) & HashMask;
+                bool found = false;
+                while (true)
+                {
+                    int existing = keys[slot];
+                    if (existing < 0)
+                    {
+                        break;
+                    }
+
+                    if (existing == key)
+                    {
+                        prefix = values[slot];
+                        found = true;
+                        break;
+                    }
+
+                    slot = (slot + 1) & HashMask;
+                }
+
+                if (found)
+                {
+                    continue;
+                }
+
+                Emit(prefix);
+
+                if (nextCode < 4096)
+                {
+                    keys[slot] = key;
+                    values[slot] = (short)nextCode;
+                    if (nextCode == (1 << codeSize) && codeSize < 12)
+                    {
+                        codeSize++;
+                    }
+
+                    nextCode++;
+                }
+                else
+                {
+                    Emit(clearCode);
+                    ResetDict();
+                }
+
+                prefix = b;
             }
 
             Emit(prefix);
-
-            if (nextCode < 4096)
+            Emit(endCode);
+            if (bitCount > 0)
             {
-                dict[(prefix, b)] = nextCode;
-                if (nextCode == (1 << codeSize) && codeSize < 12)
-                {
-                    codeSize++;
-                }
-
-                nextCode++;
+                var span = lzw.GetSpan(1);
+                span[0] = (byte)(bitBuf & 0xFF);
+                lzw.Advance(1);
             }
-            else
-            {
-                Emit(clearCode);
-                ResetDict();
-            }
-
-            prefix = b;
         }
-
-        Emit(prefix);
-        Emit(endCode);
-        if (bitCount > 0)
+        finally
         {
-            lzw.WriteByte((byte)(bitBuf & 0xFF));
+            ArrayPool<short>.Shared.Return(values);
+            ArrayPool<int>.Shared.Return(keys);
         }
 
         // Sub-block framing (max 255 bytes each).
-        var bytes = lzw.GetBuffer();
-        int length = checked((int)lzw.Length);
+        ReadOnlySpan<byte> bytes = lzw.WrittenSpan;
         int off = 0;
-        while (off < length)
+        while (off < bytes.Length)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int n = Math.Min(255, length - off);
+            int n = Math.Min(255, bytes.Length - off);
             ms.WriteByte((byte)n);
-            ms.Write(bytes, off, n);
+            ms.Write(bytes.Slice(off, n));
             off += n;
         }
 

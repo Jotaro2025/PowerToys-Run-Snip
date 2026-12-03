@@ -15,11 +15,11 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 public sealed partial class SnipWindow
 {
-    private GifRecordingSession _gifSession;
-    private ScrollCaptureStopGuard _gifStopGuard;
+    private GifRecordingSession? _gifSession;
+    private ScrollCaptureStopGuard? _gifStopGuard;
     private bool _gifSaving;
 
-    private void OnRecordGifToggled(object sender, EventArgs e)
+    private void OnRecordGifToggled(object? sender, EventArgs e)
     {
         if (_disposed || _gifSaving)
         {

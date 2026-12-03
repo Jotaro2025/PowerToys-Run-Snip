@@ -49,7 +49,7 @@ public sealed partial class SnipWindow
 
             var path = dialog.FileName;
             var format = PngEncoder.FormatFromPath(path);
-            if (format == ImageFileFormat.Png)
+            if (format == ImageFileFormat.Png && built.Value.Png != null)
             {
                 await File.WriteAllBytesAsync(path, built.Value.Png).ConfigureAwait(true);
             }

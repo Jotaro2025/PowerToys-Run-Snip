@@ -121,7 +121,7 @@ public sealed partial class ScrollCaptureController
     }
 
     /// <summary>One-shot stitch of stored tiles for confirm/save. WriteableBitmap is created on the UI STA.</summary>
-    public async Task<WriteableBitmap> StitchAsync()
+    public async Task<WriteableBitmap?> StitchAsync()
     {
         await _lifecycle.WaitAsync().ConfigureAwait(true);
         try
@@ -145,7 +145,7 @@ public sealed partial class ScrollCaptureController
     {
         _stitchingOverlayActive = true;
         _stoppedPending = false;
-        WriteableBitmap resultBitmap = null;
+        WriteableBitmap? resultBitmap = null;
         try
         {
             ShowOverlay();
@@ -169,7 +169,7 @@ public sealed partial class ScrollCaptureController
                     ? OrderTilesForStitch(_alignments, _scrollUp)
                     : null;
                 SnipVerbose.Scroll($"[scroll] stitching {tilesCopy.Length} raw tile(s) — cachedAlignments={alignmentsCopy != null}");
-                using var stitchResult = await Task.Run(() => ScrollStitcher.Stitch(tilesCopy, alignmentsCopy)).ConfigureAwait(true);
+                using var stitchResult = await Task.Run(() => ScrollStitcher.Stitch(tilesCopy, alignmentsCopy!)).ConfigureAwait(true);
                 resultBitmap = await _dispatcher.InvokeAsync(stitchResult.ToWriteableBitmap).Task.ConfigureAwait(true);
                 SnipVerbose.Scroll($"[scroll] stitch complete — {tilesCopy.Length} tiles → h={resultBitmap.PixelHeight} truncated={stitchResult.Truncated}");
             }
@@ -226,7 +226,7 @@ public sealed partial class ScrollCaptureController
         }
     }
 
-    private async Task<ScrollTilePixels> CaptureOnceSafeAsync()
+    private async Task<ScrollTilePixels?> CaptureOnceSafeAsync()
     {
         try
         {
@@ -297,7 +297,7 @@ public sealed partial class ScrollCaptureController
                     _captureRect.Y,
                     _captureRect.Width,
                     _captureRect.Height,
-                    out CapturedFrame probe)
+                    out CapturedFrame? probe)
                 || probe == null)
             {
                 return;
@@ -315,7 +315,7 @@ public sealed partial class ScrollCaptureController
         }
     }
 
-    private ScrollTilePixels CaptureTilePixelsCore()
+    private ScrollTilePixels? CaptureTilePixelsCore()
     {
         if (_preferWindowCapture && _windowCaptureHwnd != IntPtr.Zero)
         {
@@ -325,7 +325,7 @@ public sealed partial class ScrollCaptureController
                     _captureRect.Y,
                     _captureRect.Width,
                     _captureRect.Height,
-                    out CapturedFrame windowFrame)
+                    out CapturedFrame? windowFrame)
                 && windowFrame != null)
             {
                 _windowCaptureFailStreak = 0;

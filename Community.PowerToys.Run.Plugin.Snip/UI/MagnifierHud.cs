@@ -29,7 +29,7 @@ internal sealed class MagnifierHud
     private readonly TextBlock _colorText;
     private readonly TextBlock _hintText;
     private readonly WriteableBitmap _gridBitmap;
-    private SolidColorBrush _swatchBrush;
+    private SolidColorBrush? _swatchBrush;
 
     private byte _sampledR;
     private byte _sampledG;

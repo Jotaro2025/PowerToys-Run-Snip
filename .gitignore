@@ -30,3 +30,7 @@ BenchmarkDotNet.Artifacts/
 
 ## Local diagnostics
 diag/
+TestResults/
+*.diff
+build-deploy.log
+desktop.png

@@ -35,14 +35,14 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
     private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
     private readonly CancellationToken _disposeToken;
     private readonly object _disposeLock = new();
-    private Task _disposeTask;
-    private HunyuanDenseModel _model;
+    private Task? _disposeTask;
+    private HunyuanDenseModel? _model;
     private volatile bool _forceCpuFallback;
     private volatile bool _disposed;
     private long _lastUsedUtcTicks = DateTime.UtcNow.Ticks;
 
     /// <summary>Raised once when the GGUF is about to be loaded (first inference).</summary>
-    public event EventHandler ModelLoading;
+    public event EventHandler? ModelLoading;
 
     public HyMT2SharpTranslator(string ggufPath, HyMtBackendKind backendKind)
     {
@@ -130,7 +130,7 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
             }
 
             int failedLines = 0;
-            TranslatorException firstFailure = null;
+            TranslatorException? firstFailure = null;
             var chunks = TranslatorBatch.Chunk(work, TranslatorBatch.HyMtMaxLines, TranslatorBatch.HyMtMaxChars);
             foreach (var chunk in chunks)
             {
@@ -144,7 +144,7 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
                         maxTokens: Math.Clamp(lines.Sum(l => l.Length) * 4, 128, 1024),
                         cancellationToken).ConfigureAwait(false);
 
-                    if (TranslatorBatch.TryParseNumberedReply(reply, lines.Count, out var parsed))
+                    if (TranslatorBatch.TryParseNumberedReply(reply, lines.Count, out var parsed) && parsed != null)
                     {
                         for (int i = 0; i < chunk.Count; i++)
                         {
@@ -273,7 +273,7 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
             {
                 ModelLoading?.Invoke(this, EventArgs.Empty);
                 HyMtBackendKind effective = _forceCpuFallback ? HyMtBackendKind.Cpu : _backendKind;
-                IComputeBackend backend;
+                IComputeBackend? backend;
                 try
                 {
                     backend = CreateBackend(effective);
@@ -301,7 +301,7 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
         }
     }
 
-    private static IComputeBackend CreateBackend(HyMtBackendKind kind)
+    private static IComputeBackend? CreateBackend(HyMtBackendKind kind)
     {
         // BackendFactory.Create() / Create("cpu"|"vulkan") — null means pure CPU.
         return kind switch
@@ -319,7 +319,7 @@ public sealed class HyMT2SharpTranslator : ITranslator, IDisposable, IAsyncDispo
             try
             {
                 var pieces = new List<string>();
-                await foreach (var piece in GenerateStreamAsync(_model, user, maxTokens, cancellationToken).ConfigureAwait(false))
+                await foreach (var piece in GenerateStreamAsync(_model!, user, maxTokens, cancellationToken).ConfigureAwait(false))
                 {
                     pieces.Add(piece);
                 }

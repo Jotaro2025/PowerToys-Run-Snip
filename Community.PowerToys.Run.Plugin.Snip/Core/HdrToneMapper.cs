@@ -5,8 +5,10 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Core;
 
@@ -76,9 +78,47 @@ internal static class HdrToneMapper
         float indexScale = (float)((LutSize - 1) / maxInput);
         byte[] lut = GetLut(scale, maxInput);
 
-        var halves = MemoryMarshal.Cast<byte, ushort>(source);
         int sourceStrideShorts = sourceStride / 2;
-        for (int y = 0; y < height; y++)
+        if ((long)width * height < 65_536 || Environment.ProcessorCount <= 1)
+        {
+            var halves = MemoryMarshal.Cast<byte, ushort>(source);
+            ConvertRows(halves, sourceStrideShorts, destination, width, 0, height, lut, indexScale);
+            return;
+        }
+
+        unsafe
+        {
+            fixed (byte* srcPtr = source)
+            {
+                fixed (byte* dstPtr = destination)
+                {
+                    nint srcAddr = (nint)srcPtr;
+                    nint dstAddr = (nint)dstPtr;
+                    int srcLen = source.Length;
+                    int dstLen = destination.Length;
+                    int bandRows = Math.Max(16, height / (Environment.ProcessorCount * 2));
+                    Parallel.ForEach(Partitioner.Create(0, height, bandRows), range =>
+                    {
+                        var halves = MemoryMarshal.Cast<byte, ushort>(new ReadOnlySpan<byte>((void*)srcAddr, srcLen));
+                        var dstSpan = new Span<byte>((void*)dstAddr, dstLen);
+                        ConvertRows(halves, sourceStrideShorts, dstSpan, width, range.Item1, range.Item2, lut, indexScale);
+                    });
+                }
+            }
+        }
+    }
+
+    private static void ConvertRows(
+        ReadOnlySpan<ushort> halves,
+        int sourceStrideShorts,
+        Span<byte> destination,
+        int width,
+        int yStart,
+        int yEnd,
+        byte[] lut,
+        float indexScale)
+    {
+        for (int y = yStart; y < yEnd; y++)
         {
             int sourceRow = y * sourceStrideShorts;
             int destinationOffset = y * width * 4;

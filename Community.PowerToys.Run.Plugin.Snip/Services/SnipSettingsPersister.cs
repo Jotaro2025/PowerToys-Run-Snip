@@ -29,7 +29,7 @@ internal static class SnipSettingsPersister
     private static readonly Timer SaveTimer = new(static _ => FlushPending(), null, Timeout.Infinite, Timeout.Infinite);
 
     /// <summary>Coalesces frequent UI patches; the latest value for each key wins.</summary>
-    public static void SchedulePersist(IEnumerable<OptionPatch> patches, string settingsFilePath = null)
+    public static void SchedulePersist(IEnumerable<OptionPatch> patches, string? settingsFilePath = null)
     {
         ArgumentNullException.ThrowIfNull(patches);
         string path = settingsFilePath ?? PowerToysRunSettingsPath;
@@ -85,7 +85,7 @@ internal static class SnipSettingsPersister
     /// <summary>One AdditionalOptions field to upsert.</summary>
     public readonly struct OptionPatch
     {
-        public OptionPatch(string key, OptionValueKind kind, string textValue = null, bool? boolValue = null, double? numberValue = null, int? comboBoxValue = null)
+        public OptionPatch(string key, OptionValueKind kind, string? textValue = null, bool? boolValue = null, double? numberValue = null, int? comboBoxValue = null)
         {
             Key = key;
             Kind = kind;
@@ -99,7 +99,7 @@ internal static class SnipSettingsPersister
 
         public OptionValueKind Kind { get; }
 
-        public string TextValue { get; }
+        public string? TextValue { get; }
 
         public bool? BoolValue { get; }
 
@@ -127,7 +127,7 @@ internal static class SnipSettingsPersister
     /// When a HyMtGgufPath text patch is present, also refreshes the LocalAppData sidecar.
     /// </summary>
     /// <returns>True when the PowerToys settings.json patch succeeded.</returns>
-    public static bool Persist(IEnumerable<OptionPatch> patches, string settingsFilePath = null)
+    public static bool Persist(IEnumerable<OptionPatch> patches, string? settingsFilePath = null)
     {
         ArgumentNullException.ThrowIfNull(patches);
         var list = patches as IList<OptionPatch> ?? new List<OptionPatch>(patches);
@@ -205,10 +205,10 @@ internal static class SnipSettingsPersister
         lock (WriteSync)
         {
             var merged = new Dictionary<string, OptionPatch>(StringComparer.Ordinal);
-            Dictionary<string, OptionPatch> queued;
+            Dictionary<string, OptionPatch>? queued;
             lock (QueueSync)
             {
-                if (Pending.Remove(settingsFilePath, out queued))
+                if (Pending.Remove(settingsFilePath, out queued) && queued != null)
                 {
                     foreach (var patch in queued.Values)
                     {
@@ -288,7 +288,7 @@ internal static class SnipSettingsPersister
                 return false;
             }
 
-            JsonObject pluginObj = null;
+            JsonObject? pluginObj = null;
             foreach (var node in plugins)
             {
                 if (node is not JsonObject po)
@@ -353,7 +353,7 @@ internal static class SnipSettingsPersister
 
     private static void UpsertOption(JsonArray options, OptionPatch patch)
     {
-        JsonObject target = null;
+        JsonObject? target = null;
         foreach (var node in options)
         {
             if (node is JsonObject opt
@@ -387,7 +387,7 @@ internal static class SnipSettingsPersister
         }
     }
 
-    private static JsonArray FindArray(JsonObject obj, params string[] names)
+    private static JsonArray? FindArray(JsonObject obj, params string[] names)
     {
         foreach (var n in names)
         {
@@ -400,7 +400,7 @@ internal static class SnipSettingsPersister
         return null;
     }
 
-    private static string GetString(JsonObject obj, params string[] names)
+    private static string? GetString(JsonObject obj, params string[] names)
     {
         foreach (var n in names)
         {

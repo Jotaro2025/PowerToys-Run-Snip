@@ -16,14 +16,14 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 public sealed partial class SnipWindow
 {
-    private ScrollCaptureController _scrollController;
-    private ScrollLivePreview _scrollLivePreview;
+    private ScrollCaptureController? _scrollController;
+    private ScrollLivePreview? _scrollLivePreview;
     private bool _scrollTransition;
     private bool _scrollStitching;
 
-    private void OnScrollCaptureToggled(object sender, EventArgs e) => ToggleScrollCapture(scrollUp: false);
+    private void OnScrollCaptureToggled(object? sender, EventArgs e) => ToggleScrollCapture(scrollUp: false);
 
-    private void OnScrollUpCaptureToggled(object sender, EventArgs e) => ToggleScrollCapture(scrollUp: true);
+    private void OnScrollUpCaptureToggled(object? sender, EventArgs e) => ToggleScrollCapture(scrollUp: true);
 
     private async void ToggleScrollCapture(bool scrollUp)
     {
@@ -274,7 +274,7 @@ public sealed partial class SnipWindow
         }
     }
 
-    private async Task<System.Windows.Media.Imaging.WriteableBitmap> StitchScrollTilesForExportAsync()
+    private async Task<System.Windows.Media.Imaging.WriteableBitmap?> StitchScrollTilesForExportAsync()
     {
         if (_disposed || _scrollStitching)
         {
@@ -340,7 +340,7 @@ public sealed partial class SnipWindow
                 ClearScrollCaptureHole();
                 if (_source != null)
                 {
-                    _screenshotImage.Source = (System.Windows.Media.Imaging.BitmapSource)_scrollLivePreview?.Bitmap ?? BitmapPreview.ForOverlay(_source);
+                    _screenshotImage.Source = (System.Windows.Media.Imaging.BitmapSource?)_scrollLivePreview?.Bitmap ?? BitmapPreview.ForOverlay(_source);
                     _annoCanvas.SourceBitmap = _source;
                     _screenshotImage.Opacity = 1;
                     _screenshotImage.Visibility = Visibility.Visible;
@@ -453,7 +453,7 @@ public sealed partial class SnipWindow
         }
     }
 
-    private void DetachScrollController(ScrollCaptureController controller)
+    private void DetachScrollController(ScrollCaptureController? controller)
     {
         if (controller == null)
         {

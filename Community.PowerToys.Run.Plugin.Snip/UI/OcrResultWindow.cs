@@ -30,7 +30,7 @@ public sealed class OcrResultWindow : Window, IDisposable
     private static readonly Color ErrorColor = Color.FromRgb(214, 48, 49);
 
     private readonly BitmapSource _image;
-    private readonly byte[] _png;
+    private readonly byte[]? _png;
     private readonly Border _qrBanner;
     private readonly TextBlock _qrPayloadText;
     private readonly Button _qrCopyButton;
@@ -46,15 +46,15 @@ public sealed class OcrResultWindow : Window, IDisposable
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
     private readonly SnipSettings _settings;
     private readonly int _sourceHeight;
-    private Uri _detectedHttpUri;
-    private string _detectedCodeText;
+    private Uri? _detectedHttpUri;
+    private string? _detectedCodeText;
     private bool _closed;
-    private System.Collections.Generic.IReadOnlyList<OcrTextLine> _lines;
+    private System.Collections.Generic.IReadOnlyList<OcrTextLine>? _lines;
     private bool _disposed;
     private Task _recognitionTask = Task.CompletedTask;
-    private System.Windows.Threading.DispatcherTimer _statusClearTimer;
+    private System.Windows.Threading.DispatcherTimer? _statusClearTimer;
 
-    public OcrResultWindow(BitmapSource image, byte[] png, SnipSettings settings)
+    public OcrResultWindow(BitmapSource image, byte[]? png, SnipSettings settings)
     {
         ArgumentNullException.ThrowIfNull(image);
 
@@ -358,7 +358,7 @@ public sealed class OcrResultWindow : Window, IDisposable
 
     private void ApplyTallImageStatusHint()
     {
-        string tip = WindowsOcrService.ConsumeTallImageHint();
+        string? tip = WindowsOcrService.ConsumeTallImageHint();
         if (tip == null
             && OcrService.ResolveEngine(_settings) == Models.OcrEngineKind.WeChat)
         {
@@ -448,7 +448,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         }
     }
 
-    private void CopyText(string text)
+    private void CopyText(string? text)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -484,9 +484,9 @@ public sealed class OcrResultWindow : Window, IDisposable
         _statusClearTimer.Start();
     }
 
-    private void StatusClearTimerTick(object sender, EventArgs e)
+    private void StatusClearTimerTick(object? sender, EventArgs e)
     {
-        _statusClearTimer.Stop();
+        _statusClearTimer?.Stop();
         _status.Text = string.Empty;
     }
 
@@ -552,7 +552,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         }
     }
 
-    private void OnClosed(object sender, EventArgs e)
+    private void OnClosed(object? sender, EventArgs e)
     {
         _closed = true;
         Dispose();
