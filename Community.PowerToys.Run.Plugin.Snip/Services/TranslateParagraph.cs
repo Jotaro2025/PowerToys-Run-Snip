@@ -187,7 +187,7 @@ internal sealed class TranslateParagraph
             return false;
         }
 
-        if (gap < -minHeight * 0.35 || gap > Math.Max(3, minHeight * 0.8))
+        if (gap < -minHeight * 0.35 || gap > Math.Max(3, minHeight * 0.55))
         {
             return false;
         }

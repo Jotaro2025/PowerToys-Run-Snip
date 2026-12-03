@@ -152,7 +152,8 @@ public static class TranslatorFactory
                 BilibiliBaseUrl,
                 apiKey: null,
                 model: string.IsNullOrWhiteSpace(settings.BilibiliModel) ? DefaultBilibiliModel : settings.BilibiliModel.Trim(),
-                userAgent: BilibiliUserAgent),
+                userAgent: BilibiliUserAgent,
+                maxConcurrency: 1),
             _ => throw new TranslatorException(Properties.Resources.tr_err_provider_off),
         };
     }

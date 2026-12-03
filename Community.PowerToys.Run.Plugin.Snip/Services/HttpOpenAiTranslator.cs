@@ -35,6 +35,7 @@ public sealed class HttpOpenAiTranslator : ITranslator, IMultimodalImageTranslat
     private readonly string? _apiKey;
     private readonly string _model;
     private readonly string? _userAgent;
+    private readonly int _maxConcurrency;
     private readonly bool _ownsClient;
 
     /// <summary>Number of lines that fell back to original source text in the last <see cref="TranslateAsync"/> call.</summary>
@@ -45,13 +46,15 @@ public sealed class HttpOpenAiTranslator : ITranslator, IMultimodalImageTranslat
         string? apiKey,
         string model,
         HttpClient? httpClient = null,
-        string? userAgent = null)
+        string? userAgent = null,
+        int maxConcurrency = TranslatorBatch.MaxConcurrentHttpChunks)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(baseUrl);
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
 
         _model = model;
         _userAgent = string.IsNullOrWhiteSpace(userAgent) ? null : userAgent.Trim();
+        _maxConcurrency = Math.Max(1, maxConcurrency);
         if (httpClient != null)
         {
             _http = httpClient;
@@ -176,7 +179,7 @@ public sealed class HttpOpenAiTranslator : ITranslator, IMultimodalImageTranslat
             chunks,
             new ParallelOptions
             {
-                MaxDegreeOfParallelism = TranslatorBatch.MaxConcurrentHttpChunks,
+                MaxDegreeOfParallelism = _maxConcurrency,
                 CancellationToken = cancellationToken,
             },
             async (chunk, token) =>

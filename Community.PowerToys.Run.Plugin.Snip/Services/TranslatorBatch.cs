@@ -57,10 +57,18 @@ internal static partial class TranslatorBatch
         }
 
         var sb = new StringBuilder();
-        sb.Append("Translate each of the following numbered lines into ")
-            .Append(targetLanguage)
-            .Append(" concisely (keep length close to the original for UI/image overlay, preserve original punctuation without adding exclamation marks), keeping the same numbers and order. Reply with one numbered line per input, without additional explanation:")
-            .AppendLine();
+        if (TranslatorPrompts.IsSimplifiedChinese(targetLanguage))
+        {
+            sb.AppendLine("请将以下编号行逐条翻译为简体中文（必须使用简体汉字，不要使用繁体字；保持简洁，长度尽量接近原文，保留原有标点，不要添加感叹号），保持相同的编号和顺序。每条一行，仅输出编号和译文，不要添加任何解释：");
+        }
+        else
+        {
+            sb.Append("Translate each of the following numbered lines into ")
+                .Append(targetLanguage)
+                .Append(" concisely (keep length close to the original for UI/image overlay, preserve original punctuation without adding exclamation marks), keeping the same numbers and order. Reply with one numbered line per input, without additional explanation:")
+                .AppendLine();
+        }
+
         for (int i = 0; i < lines.Count; i++)
         {
             sb.Append(i + 1)

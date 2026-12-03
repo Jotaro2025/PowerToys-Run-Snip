@@ -355,7 +355,7 @@ public static partial class ImageTranslateRenderer
     /// </summary>
     private static double FontCap(Rect raw, double inkHeight, IReadOnlyList<Rect>? charBoxes = null)
     {
-        double boxCap = Math.Max(MinFontSize + 0.5, raw.Height - (TextPaddingY * 2));
+        double boxCap = Math.Max(MinFontSize + 0.5, raw.Height - 2.0);
         double cap = boxCap;
         if (inkHeight > 1)
         {
@@ -459,8 +459,10 @@ public static partial class ImageTranslateRenderer
         double fontCap = FontCap(entries[0].Raw, entries[0].Style.InkHeight);
         for (int i = 1; i < entries.Count; i++)
         {
-            fontCap = Math.Min(fontCap, FontCap(entries[i].Raw, entries[i].Style.InkHeight));
+            fontCap = Math.Max(fontCap, FontCap(entries[i].Raw, entries[i].Style.InkHeight));
         }
+
+        fontCap = Math.Min(fontCap, Math.Max(MinFontSize + 0.5, paragraph.LineHeight - 2.0));
 
         var layout = BuildTextLayout(
             joined,
@@ -591,7 +593,14 @@ public static partial class ImageTranslateRenderer
                 continue;
             }
 
-            double top = lines[i].Box.Top;
+            var other = lines[i].Box;
+            double horizOverlap = Math.Min(paragraph.Box.Right, other.Right) - Math.Max(paragraph.Box.Left, other.Left);
+            if (horizOverlap <= 0)
+            {
+                continue;
+            }
+
+            double top = other.Top;
             if (top > paragraph.Box.Top + 1 && top < nextTop)
             {
                 nextTop = top;
