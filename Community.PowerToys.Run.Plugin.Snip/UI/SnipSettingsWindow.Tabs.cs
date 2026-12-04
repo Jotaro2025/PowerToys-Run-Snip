@@ -172,8 +172,12 @@ public sealed partial class SnipSettingsWindow
         {
             Content = Properties.Resources.opt_local_api_enabled_label,
         };
+        _localApiEnabled.Checked += (_, _) => UpdateLocalApiStatus();
+        _localApiEnabled.Unchecked += (_, _) => UpdateLocalApiStatus();
         _localApiPort = NumberBox();
+        _localApiPort.TextChanged += (_, _) => UpdateLocalApiStatus();
         _localApiToken = CreateTextBox(readOnly: true);
+        _localApiToken.TextChanged += (_, _) => UpdateLocalApiStatus();
         _localApiOrigins = CreateTextBox();
         _localApiStatus = Hint(string.Empty);
 
@@ -193,7 +197,7 @@ public sealed partial class SnipSettingsWindow
                 Field(Properties.Resources.opt_local_api_port_label, _localApiPort, Properties.Resources.opt_local_api_port_desc),
                 Field(Properties.Resources.opt_local_api_token_label, BuildLocalApiTokenRow(), Properties.Resources.opt_local_api_token_desc),
                 Field(Properties.Resources.opt_local_api_origins_label, _localApiOrigins, Properties.Resources.opt_local_api_origins_desc),
-                _localApiStatus));
+                BuildLocalApiStatusPanel()));
     }
 
     private UIElement BuildLocalApiTokenRow()
@@ -225,6 +229,104 @@ public sealed partial class SnipSettingsWindow
         return row;
     }
 
+    private UIElement BuildLocalApiStatusPanel()
+    {
+        _localApiDot = new System.Windows.Shapes.Ellipse
+        {
+            Width = 9,
+            Height = 9,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+            Fill = new SolidColorBrush(Color.FromRgb(140, 140, 148)),
+        };
+
+        var refresh = SecondaryButton(Properties.Resources.settings_local_api_refresh);
+        refresh.Padding = new Thickness(8, 2, 8, 2);
+        refresh.FontSize = 11.5;
+        refresh.Click += (_, _) => UpdateLocalApiStatus();
+        DockPanel.SetDock(refresh, Dock.Right);
+
+        var headerRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        headerRow.Children.Add(refresh);
+        headerRow.Children.Add(_localApiDot);
+        headerRow.Children.Add(new TextBlock
+        {
+            Text = Properties.Resources.settings_local_api_panel_title,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        _localApiStatus.Margin = new Thickness(0, 0, 0, 4);
+        _localApiMetrics = Hint(string.Empty);
+        _localApiMetrics.Margin = new Thickness(0, 0, 0, 8);
+
+        _localApiEndpoints = new TextBlock
+        {
+            FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Color.FromRgb(70, 70, 78)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 8),
+        };
+
+        var copyImme = SecondaryButton(Properties.Resources.settings_local_api_copy_imme);
+        copyImme.Padding = new Thickness(8, 3, 8, 3);
+        copyImme.FontSize = 11.5;
+        copyImme.Margin = new Thickness(0, 0, 8, 0);
+        copyImme.Click += (_, _) => CopyLocalApiEndpoint("imme");
+
+        var copyDeeplx = SecondaryButton(Properties.Resources.settings_local_api_copy_deeplx);
+        copyDeeplx.Padding = new Thickness(8, 3, 8, 3);
+        copyDeeplx.FontSize = 11.5;
+        copyDeeplx.Click += (_, _) => CopyLocalApiEndpoint("deeplx");
+
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal };
+        btnRow.Children.Add(copyImme);
+        btnRow.Children.Add(copyDeeplx);
+
+        var panel = new StackPanel();
+        panel.Children.Add(headerRow);
+        panel.Children.Add(_localApiStatus);
+        panel.Children.Add(_localApiMetrics);
+        panel.Children.Add(new TextBlock
+        {
+            Text = Properties.Resources.settings_local_api_endpoints_title,
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(85, 85, 92)),
+        });
+        panel.Children.Add(_localApiEndpoints);
+        panel.Children.Add(btnRow);
+
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0xFA, 0xFA, 0xFC)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = panel,
+        };
+    }
+
+    private void CopyLocalApiEndpoint(string kind)
+    {
+        int port = int.TryParse(_localApiPort?.Text?.Trim(), out int p) && p is >= 1024 and <= 65535 ? p : 17853;
+        string token = _localApiToken?.Text?.Trim() ?? string.Empty;
+        string url = kind == "deeplx"
+            ? $"http://127.0.0.1:{port}/deeplx/{token}/translate"
+            : $"http://127.0.0.1:{port}/imme?token={token}";
+        try
+        {
+            Clipboard.SetText(url);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Snip local API endpoint copy failed: {ex.Message}", typeof(SnipSettingsWindow));
+        }
+    }
+
     private void UpdateLocalApiStatus()
     {
         if (_localApiStatus == null)
@@ -233,27 +335,76 @@ public sealed partial class SnipSettingsWindow
         }
 
         var status = LocalTranslationApi.GetStatus();
+        int port = status.Running && status.Port > 0
+            ? status.Port
+            : (int.TryParse(_localApiPort?.Text?.Trim(), out int p) && p is >= 1024 and <= 65535 ? p : 17853);
+
         if (_localApiEnabled.IsChecked != true)
         {
+            _localApiDot.Fill = new SolidColorBrush(Color.FromRgb(150, 150, 158));
             _localApiStatus.Text = Properties.Resources.settings_local_api_status_disabled;
             _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+            _localApiMetrics.Text = string.Empty;
         }
         else if (status.Running)
         {
+            _localApiDot.Fill = new SolidColorBrush(Color.FromRgb(34, 155, 72));
             _localApiStatus.Text = Properties.Resources.settings_local_api_status_running.Replace(
                 "{0}",
-                status.Address ?? string.Empty,
+                status.BaseUrl ?? $"http://127.0.0.1:{port}",
                 StringComparison.Ordinal);
-            _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+            _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(30, 120, 60));
+
+            string uptime = status.StartedAtUtc.HasValue
+                ? FormatUptime(DateTime.UtcNow - status.StartedAtUtc.Value)
+                : "-";
+            _localApiMetrics.Text = Properties.Resources.settings_local_api_metrics
+                .Replace("{0}", status.TotalRequests.ToString(System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal)
+                .Replace("{1}", status.TranslatedSegments.ToString(System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal)
+                .Replace("{2}", uptime, StringComparison.Ordinal);
+        }
+        else if (!string.IsNullOrWhiteSpace(status.Error))
+        {
+            _localApiDot.Fill = new SolidColorBrush(Color.FromRgb(200, 70, 50));
+            _localApiStatus.Text = Properties.Resources.settings_local_api_status_error.Replace(
+                "{0}",
+                status.Error,
+                StringComparison.Ordinal);
+            _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(180, 80, 40));
+            _localApiMetrics.Text = string.Empty;
         }
         else
         {
-            _localApiStatus.Text = Properties.Resources.settings_local_api_status_error.Replace(
-                "{0}",
-                status.Error ?? string.Empty,
-                StringComparison.Ordinal);
-            _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(180, 80, 40));
+            _localApiDot.Fill = new SolidColorBrush(Color.FromRgb(210, 150, 40));
+            _localApiStatus.Text = Properties.Resources.settings_local_api_pending_save;
+            _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(150, 105, 25));
+            _localApiMetrics.Text = string.Empty;
         }
+
+        if (_localApiEndpoints != null)
+        {
+            _localApiEndpoints.Text =
+                $"GET  http://127.0.0.1:{port}/health\n" +
+                $"POST http://127.0.0.1:{port}/translate  |  /translate/batch\n" +
+                $"POST http://127.0.0.1:{port}/imme?token=<token>\n" +
+                $"POST http://127.0.0.1:{port}/kiss  |  /hcfy\n" +
+                $"POST http://127.0.0.1:{port}/deeplx/<token>/translate";
+        }
+    }
+
+    private static string FormatUptime(TimeSpan elapsed)
+    {
+        if (elapsed.TotalHours >= 1)
+        {
+            return string.Create(System.Globalization.CultureInfo.CurrentCulture, $"{(int)elapsed.TotalHours}h {elapsed.Minutes}m");
+        }
+
+        if (elapsed.TotalMinutes >= 1)
+        {
+            return string.Create(System.Globalization.CultureInfo.CurrentCulture, $"{(int)elapsed.TotalMinutes}m {elapsed.Seconds}s");
+        }
+
+        return string.Create(System.Globalization.CultureInfo.CurrentCulture, $"{Math.Max(0, (int)elapsed.TotalSeconds)}s");
     }
 
     private UIElement BuildTranslationCacheRow()

@@ -1137,4 +1137,25 @@
   <data name="txt_tr_done" xml:space="preserve">
     <value>Done</value>
   </data>
+  <data name="settings_local_api_panel_title" xml:space="preserve">
+    <value>API runtime status</value>
+  </data>
+  <data name="settings_local_api_refresh" xml:space="preserve">
+    <value>Refresh</value>
+  </data>
+  <data name="settings_local_api_metrics" xml:space="preserve">
+    <value>Requests: {0}  ·  Translated segments: {1}  ·  Uptime: {2}</value>
+  </data>
+  <data name="settings_local_api_endpoints_title" xml:space="preserve">
+    <value>MTranServer &amp; browser extension endpoints:</value>
+  </data>
+  <data name="settings_local_api_copy_imme" xml:space="preserve">
+    <value>Copy Immersive Translate URL</value>
+  </data>
+  <data name="settings_local_api_copy_deeplx" xml:space="preserve">
+    <value>Copy DeepLX URL</value>
+  </data>
+  <data name="settings_local_api_pending_save" xml:space="preserve">
+    <value>Click Save below to apply changes to the local API listener.</value>
+  </data>
 </root>

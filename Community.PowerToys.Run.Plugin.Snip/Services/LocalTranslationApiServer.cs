@@ -69,6 +69,9 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
     private Task _acceptTask = Task.CompletedTask;
     private Task _shutdownTask = Task.CompletedTask;
     private volatile bool _running;
+    private long _totalRequests;
+    private long _translatedSegments;
+    private DateTime? _startedAtUtc;
 
     internal LocalTranslationApiServer(
         int port,
@@ -122,6 +125,15 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
     /// <summary>Last start failure message (null when healthy).</summary>
     public string? LastError { get; private set; }
 
+    /// <summary>Total HTTP requests handled since the server started.</summary>
+    public long TotalRequests => Interlocked.Read(ref _totalRequests);
+
+    /// <summary>Total translated text segments served since the server started.</summary>
+    public long TranslatedSegments => Interlocked.Read(ref _translatedSegments);
+
+    /// <summary>UTC timestamp when the server started listening.</summary>
+    public DateTime? StartedAtUtc => _startedAtUtc;
+
     /// <summary>Starts listening; failure is reported through <see cref="LastError"/>.</summary>
     public void Start()
     {
@@ -141,6 +153,9 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
                 _cts = new CancellationTokenSource();
                 var serverCts = _cts;
                 _running = true;
+                _startedAtUtc = DateTime.UtcNow;
+                Interlocked.Exchange(ref _totalRequests, 0);
+                Interlocked.Exchange(ref _translatedSegments, 0);
                 LastError = null;
 
                 _acceptTask = Task.Run(async () =>
@@ -312,6 +327,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
 
         var stream = client.GetStream();
         var (method, target, headers, bodyPrefix) = await ReadRequestAsync(stream, cancellationToken).ConfigureAwait(false);
+        Interlocked.Increment(ref _totalRequests);
         if (method == null || target == null || headers == null)
         {
             await WriteJsonAsync(stream, 400, "Bad Request", "{\"error\":\"malformed request\"}", null, cancellationToken).ConfigureAwait(false);
@@ -513,6 +529,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
                 return;
             }
 
+            Interlocked.Add(ref _translatedSegments, translations.Count);
             string json = normalizedCall.FormatResponse(translations);
             await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken).ConfigureAwait(false);
         }

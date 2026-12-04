@@ -50,6 +50,9 @@ public sealed partial class SnipSettingsWindow : Window
     private TextBox _localApiToken = null!;
     private TextBox _localApiOrigins = null!;
     private TextBlock _localApiStatus = null!;
+    private System.Windows.Shapes.Ellipse _localApiDot = null!;
+    private TextBlock _localApiMetrics = null!;
+    private TextBlock _localApiEndpoints = null!;
     private Border _firefoxNmtPanel = null!;
     private TextBox _fnmtModelDir = null!;
     private ComboBox _fnmtSourceLang = null!;

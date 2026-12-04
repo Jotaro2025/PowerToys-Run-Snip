@@ -1137,4 +1137,25 @@
   <data name="txt_tr_done" xml:space="preserve">
     <value>完成</value>
   </data>
+  <data name="settings_local_api_panel_title" xml:space="preserve">
+    <value>API 运行状态面板</value>
+  </data>
+  <data name="settings_local_api_refresh" xml:space="preserve">
+    <value>刷新状态</value>
+  </data>
+  <data name="settings_local_api_metrics" xml:space="preserve">
+    <value>总请求: {0}  ·  已翻译段落: {1}  ·  运行时长: {2}</value>
+  </data>
+  <data name="settings_local_api_endpoints_title" xml:space="preserve">
+    <value>MTranServer 兼容接口（供浏览器翻译插件调用）：</value>
+  </data>
+  <data name="settings_local_api_copy_imme" xml:space="preserve">
+    <value>复制沉浸式翻译地址</value>
+  </data>
+  <data name="settings_local_api_copy_deeplx" xml:space="preserve">
+    <value>复制 DeepLX 地址</value>
+  </data>
+  <data name="settings_local_api_pending_save" xml:space="preserve">
+    <value>更改了开关或端口后，请点击下方「保存」以生效。</value>
+  </data>
 </root>

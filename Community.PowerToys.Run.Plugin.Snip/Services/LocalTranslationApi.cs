@@ -105,7 +105,14 @@ public static class LocalTranslationApi
                 return new LocalApiStatus(false, false, 0, null);
             }
 
-            return new LocalApiStatus(true, _server.IsRunning, _server.Port, _server.LastError);
+            return new LocalApiStatus(
+                true,
+                _server.IsRunning,
+                _server.Port,
+                _server.LastError,
+                _server.TotalRequests,
+                _server.TranslatedSegments,
+                _server.StartedAtUtc);
         }
     }
 
