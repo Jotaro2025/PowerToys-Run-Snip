@@ -65,7 +65,10 @@ public static class LocalTranslationApi
                 token,
                 origins,
                 TranslateWithLocalEngineAsync,
-                TranslateWithMTranOptionsAsync);
+                TranslateWithMTranOptionsAsync,
+                maxRequestsPerMinute: 2000,
+                maxConcurrentRequests: 32,
+                maxConnections: 64);
             server.Start();
             _server = server;
             _serverSignature = signature;
@@ -186,15 +189,6 @@ public static class LocalTranslationApi
             settings.FirefoxNmtOfflineMode);
 
         string effectiveTarget = string.IsNullOrWhiteSpace(targetLanguage) ? settings.TargetLanguage : targetLanguage.Trim();
-        if (!isHtml && (string.IsNullOrWhiteSpace(fromLanguage) || string.Equals(fromLanguage.Trim(), "auto", StringComparison.OrdinalIgnoreCase)))
-        {
-            var requestSettings = settings.Clone();
-            requestSettings.TargetLanguage = effectiveTarget;
-            return await TranslationPipeline
-                .TranslateAsync(translator, requestSettings, texts, progress: null, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
         return await translator
             .TranslateWithOptionsAsync(texts, fromLanguage, effectiveTarget, isHtml, progress: null, cancellationToken)
             .ConfigureAwait(false);

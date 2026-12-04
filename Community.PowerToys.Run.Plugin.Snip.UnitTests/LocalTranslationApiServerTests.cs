@@ -459,4 +459,34 @@ public class LocalTranslationApiServerTests
         StringAssert.Contains(hcfy.Body, "Line1");
         StringAssert.Contains(hcfy.Body, "Line2");
     }
+
+    [TestMethod]
+    public async Task SixteenConcurrentImmeRequestsSucceedWithout429WhenConfigured()
+    {
+        await using var server = new LocalTranslationApiServer(
+            0,
+            Token,
+            [],
+            Echo(),
+            translateWithOptions: null,
+            maxRequestsPerMinute: 2000,
+            maxConcurrentRequests: 32,
+            maxConnections: 64);
+        server.Start();
+
+        var tasks = Enumerable.Range(0, 16)
+            .Select(i => SendAsync(
+                server,
+                "POST",
+                $"/imme?token={Token}",
+                $$"""{"source_lang":"en","target_lang":"zh-Hans","text_list":["Line {{i}}"]}""",
+                authorized: false))
+            .ToArray();
+
+        var replies = await Task.WhenAll(tasks);
+        foreach (var reply in replies)
+        {
+            Assert.AreEqual(200, reply.Status, reply.Body);
+        }
+    }
 }

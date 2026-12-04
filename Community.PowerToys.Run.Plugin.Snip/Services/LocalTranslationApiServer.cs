@@ -59,8 +59,8 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
     private readonly Func<IReadOnlyList<string>, string, CancellationToken, Task<IReadOnlyList<string>>> _translate;
     private readonly Func<IReadOnlyList<string>, string?, string, bool, CancellationToken, Task<IReadOnlyList<string>>>? _translateWithOptions;
     private readonly int _maxRequestsPerMinute;
-    private readonly SemaphoreSlim _concurrency = new(4, 4);
-    private readonly SemaphoreSlim _connections = new(16, 16);
+    private readonly SemaphoreSlim _concurrency;
+    private readonly SemaphoreSlim _connections;
     private readonly TimeSpan _requestTimeout;
     private readonly TimeSpan _translationTimeout;
 
@@ -101,7 +101,9 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         Func<IReadOnlyList<string>, string?, string, bool, CancellationToken, Task<IReadOnlyList<string>>>? translateWithOptions,
         int maxRequestsPerMinute = DefaultMaxRequestsPerMinute,
         TimeSpan? requestTimeout = null,
-        TimeSpan? translationTimeout = null)
+        TimeSpan? translationTimeout = null,
+        int maxConcurrentRequests = 4,
+        int maxConnections = 16)
     {
         RequestedPort = port;
         _token = token ?? string.Empty;
@@ -111,6 +113,10 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         _maxRequestsPerMinute = Math.Max(1, maxRequestsPerMinute);
         _requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(30);
         _translationTimeout = translationTimeout ?? TimeSpan.FromMinutes(5);
+        int conc = Math.Max(1, maxConcurrentRequests);
+        int conn = Math.Max(conc, maxConnections);
+        _concurrency = new SemaphoreSlim(conc, conc);
+        _connections = new SemaphoreSlim(conn, conn);
     }
 
     /// <summary>Port requested at construction (0 lets the OS choose for tests).</summary>
@@ -280,6 +286,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         bool acquired = false;
         try
         {
+            client.NoDelay = true;
             acquired = await _concurrency.WaitAsync(0, cancellationToken).ConfigureAwait(false);
             if (!acquired)
             {
