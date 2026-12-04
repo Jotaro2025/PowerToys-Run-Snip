@@ -75,6 +75,14 @@ public sealed partial class SnipSettingsWindow : Window
     private ComboBox _windowsOcrLang = null!;
     private TabControl _tabs = null!;
     private bool _suppressLanguageChanged;
+    private FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
+    private int _selectedPageIndex;
+    private UIElement[] _pages = [];
+    private Border[] _navButtons = [];
+    private Border[] _navIndicators = [];
+    private TextBlock _pageTitleBlock = null!;
+    private ContentControl _pageHost = null!;
+    private string[] _pageTitles = [];
 
     public SnipSettingsWindow(SnipSettings settings)
     {
@@ -82,20 +90,20 @@ public sealed partial class SnipSettingsWindow : Window
         _target = settings;
         _draft = settings.Clone();
 
-        Width = 640;
-        MinWidth = 560;
+        Width = 780;
+        MinWidth = 660;
         Height = 680;
-        MinHeight = 500;
+        MinHeight = 520;
         ResizeMode = ResizeMode.CanResizeWithGrip;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = false;
         Topmost = true;
-        Background = Brushes.White;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         FontSize = 13;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        _theme.ApplyWindowChrome(this);
 
         BuildUi();
         LoadDraftIntoUi();
@@ -118,23 +126,24 @@ public sealed partial class SnipSettingsWindow : Window
         };
     }
 
-    /// <summary>Rebuilds chrome + tabs from current resource culture (live language switch).</summary>
+    /// <summary>Rebuilds chrome + pages from current resource culture (live language switch).</summary>
     private void BuildUi()
     {
-        var selectedTab = _tabs?.SelectedIndex ?? 0;
+        _theme = FluentSettingsTheme.Detect();
+        _theme.ApplyWindowChrome(this);
 
         Title = Properties.Resources.settings_window_title;
 
-        var root = new DockPanel { LastChildFill = true };
+        var root = new DockPanel { LastChildFill = true, Background = _theme.CanvasBg };
         Content = root;
 
         // Footer: hairline separator + right-aligned actions.
         var footer = new Border
         {
-            Background = Brushes.White,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
+            Background = _theme.FooterBg,
+            BorderBrush = _theme.CardBorder,
             BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(16, 12, 16, 14),
+            Padding = new Thickness(20, 12, 20, 12),
         };
         DockPanel.SetDock(footer, Dock.Bottom);
 
@@ -146,7 +155,6 @@ public sealed partial class SnipSettingsWindow : Window
 
         var cancel = SecondaryButton(Properties.Resources.settings_cancel);
         cancel.MinWidth = 96;
-        cancel.Height = 32;
         cancel.Margin = new Thickness(0, 0, 8, 0);
         cancel.IsCancel = true;
         cancel.Click += (_, _) =>
@@ -157,13 +165,11 @@ public sealed partial class SnipSettingsWindow : Window
 
         var apply = SecondaryButton(Properties.Resources.settings_apply);
         apply.MinWidth = 88;
-        apply.Height = 32;
         apply.Margin = new Thickness(0, 0, 8, 0);
         apply.Click += (_, _) => OnSave(closeWindow: false);
 
         var save = PrimaryButton(Properties.Resources.settings_save);
         save.MinWidth = 96;
-        save.Height = 32;
         save.IsDefault = true;
         save.Click += (_, _) => OnSave(closeWindow: true);
 
@@ -173,7 +179,7 @@ public sealed partial class SnipSettingsWindow : Window
 
         _footerStatus = new TextBlock
         {
-            Foreground = new SolidColorBrush(Color.FromRgb(40, 125, 65)),
+            Foreground = _theme.SuccessText,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -184,37 +190,232 @@ public sealed partial class SnipSettingsWindow : Window
         footer.Child = footerRow;
         root.Children.Add(footer);
 
-        _tabs = new TabControl
-        {
-            Padding = new Thickness(0),
-            BorderThickness = new Thickness(0),
-            Background = Brushes.White,
-            Margin = new Thickness(6, 6, 6, 0),
-        };
-        _tabs.Items.Add(CreateTab(Properties.Resources.settings_tab_general, BuildGeneralTab()));
-        _tabs.Items.Add(CreateTab(Properties.Resources.settings_tab_hotkey, BuildHotkeyTab()));
-        _tabs.Items.Add(CreateTab(Properties.Resources.settings_tab_translate, BuildTranslateTab()));
-        _tabs.Items.Add(CreateTab(Properties.Resources.settings_tab_about, BuildAboutTab()));
-        root.Children.Add(_tabs);
+        // Main shell: PowerToys-style Left Navigation Rail + Right Content Area.
+        var shell = new Grid();
+        shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(204) });
+        shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        if (selectedTab >= 0 && selectedTab < _tabs.Items.Count)
+        _pageTitles =
+        [
+            Properties.Resources.settings_tab_general,
+            Properties.Resources.settings_tab_hotkey,
+            Properties.Resources.settings_tab_translate,
+            Properties.Resources.settings_tab_about,
+        ];
+        _pages =
+        [
+            BuildGeneralTab(),
+            BuildHotkeyTab(),
+            BuildTranslateTab(),
+            BuildAboutTab(),
+        ];
+
+        var navRail = BuildNavigationRail();
+        Grid.SetColumn(navRail, 0);
+        shell.Children.Add(navRail);
+
+        var contentGrid = new Grid { Margin = new Thickness(12, 16, 16, 0) };
+        contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        _pageTitleBlock = new TextBlock
         {
-            _tabs.SelectedIndex = selectedTab;
+            FontSize = 24,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _theme.TextPrimary,
+            Margin = new Thickness(4, 0, 0, 14),
+        };
+        Grid.SetRow(_pageTitleBlock, 0);
+        contentGrid.Children.Add(_pageTitleBlock);
+
+        _pageHost = new ContentControl();
+        Grid.SetRow(_pageHost, 1);
+        contentGrid.Children.Add(_pageHost);
+
+        Grid.SetColumn(contentGrid, 1);
+        shell.Children.Add(contentGrid);
+        root.Children.Add(shell);
+
+        // Keep hidden _tabs null-safe if anything inspects it.
+        _tabs = new TabControl { Visibility = Visibility.Collapsed };
+        SelectPage(_selectedPageIndex);
+    }
+
+    private Border BuildNavigationRail()
+    {
+        var rail = new StackPanel { Margin = new Thickness(12, 16, 8, 12) };
+
+        // Top plugin header badge (matches PowerToys Settings left rail header).
+        var headerRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(8, 2, 8, 18),
+        };
+        var iconImage = LoadHeaderIcon();
+        if (iconImage != null)
+        {
+            iconImage.Width = 24;
+            iconImage.Height = 24;
+            iconImage.Margin = new Thickness(0, 0, 10, 0);
+            iconImage.VerticalAlignment = VerticalAlignment.Center;
+            headerRow.Children.Add(iconImage);
+        }
+
+        var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = Properties.Resources.plugin_name,
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = _theme.TextPrimary,
+        });
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = $"v{ReadPluginVersion()}",
+            FontSize = 11,
+            Foreground = _theme.TextSecondary,
+        });
+        headerRow.Children.Add(titleStack);
+        rail.Children.Add(headerRow);
+
+        string[] glyphs = ["\uE713", "\uE765", "\uE8C1", "\uE946"];
+        _navButtons = new Border[_pageTitles.Length];
+        _navIndicators = new Border[_pageTitles.Length];
+
+        for (int i = 0; i < _pageTitles.Length; i++)
+        {
+            int index = i;
+            var indicator = new Border
+            {
+                Width = 3,
+                Height = 16,
+                CornerRadius = new CornerRadius(1.5),
+                Background = _theme.Accent,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 0, 10, 0),
+                Visibility = Visibility.Hidden,
+            };
+
+            var icon = new TextBlock
+            {
+                Text = glyphs[i],
+                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontSize = 15,
+                Foreground = _theme.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0),
+            };
+
+            var label = new TextBlock
+            {
+                Text = _pageTitles[i],
+                FontSize = 13.5,
+                Foreground = _theme.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            row.Children.Add(indicator);
+            row.Children.Add(icon);
+            row.Children.Add(label);
+
+            var item = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(4, 9, 10, 9),
+                Margin = new Thickness(0, 0, 0, 3),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                Child = row,
+            };
+            item.MouseEnter += (_, _) =>
+            {
+                if (_selectedPageIndex != index)
+                {
+                    item.Background = _theme.NavItemHover;
+                }
+            };
+            item.MouseLeave += (_, _) =>
+            {
+                item.Background = _selectedPageIndex == index ? _theme.NavItemActive : Brushes.Transparent;
+            };
+            item.MouseLeftButtonUp += (_, _) => SelectPage(index);
+
+            _navButtons[i] = item;
+            _navIndicators[i] = indicator;
+            rail.Children.Add(item);
+        }
+
+        return new Border
+        {
+            Background = _theme.NavPaneBg,
+            Child = rail,
+        };
+    }
+
+    private void SelectPage(int index)
+    {
+        if (_pages.Length == 0)
+        {
+            return;
+        }
+
+        if (index < 0 || index >= _pages.Length)
+        {
+            index = 0;
+        }
+
+        _selectedPageIndex = index;
+        _pageTitleBlock.Text = _pageTitles[index];
+        _pageHost.Content = _pages[index];
+
+        for (int i = 0; i < _navButtons.Length; i++)
+        {
+            bool active = i == index;
+            _navButtons[i].Background = active ? _theme.NavItemActive : Brushes.Transparent;
+            _navIndicators[i].Visibility = active ? Visibility.Visible : Visibility.Hidden;
         }
     }
 
-    private static TabItem CreateTab(string header, UIElement content)
-        => new TabItem
+    private Image? LoadHeaderIcon()
+    {
+        try
         {
-            Header = header,
-            Content = content,
-            Padding = new Thickness(14, 7, 14, 7),
-            FontSize = 13,
-        };
+            var dir = Path.GetDirectoryName(typeof(SnipSettingsWindow).Assembly.Location);
+            if (string.IsNullOrEmpty(dir))
+            {
+                return null;
+            }
+
+            var file = _theme.IsDark ? "Snip.dark.png" : "Snip.light.png";
+            var path = Path.Combine(dir, "Images", file);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bmp.UriSource = new Uri(path, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+            return new Image { Source = bmp };
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     private static UIElement TabPage(params UIElement[] cards)
     {
-        var panel = new StackPanel { Margin = new Thickness(16, 14, 16, 16) };
+        var panel = new StackPanel { Margin = new Thickness(2, 0, 8, 16) };
         foreach (var card in cards)
         {
             panel.Children.Add(card);
@@ -228,40 +429,19 @@ public sealed partial class SnipSettingsWindow : Window
         };
     }
 
-    private static Border Card(params UIElement[] children)
-    {
-        var stack = new StackPanel();
-        foreach (var child in children)
-        {
-            stack.Children.Add(child);
-        }
+    private Border Card(params UIElement[] children) => _theme.CreateGroupCard(children);
 
-        return new Border
-        {
-            Background = Brushes.White,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xE3, 0xE3, 0xE9)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(14, 12, 14, 4),
-            Margin = new Thickness(0, 0, 0, 12),
-            Child = stack,
-        };
-    }
+    private Border SettingsCard(params UIElement[] children) => _theme.CreateSettingsCard(children);
 
-    private static TextBlock SectionHeader(string title)
-        => new TextBlock
-        {
-            Text = title,
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x66)),
-            Margin = new Thickness(0, 0, 0, 10),
-        };
+    private UIElement SettingsRow(string? glyph, string title, UIElement control, string? description = null)
+        => _theme.CreateSettingsRow(glyph, title, control, description);
+
+    private TextBlock SectionHeader(string title) => _theme.CreateSectionTitle(title);
 
     /// <summary>Label + control + optional hint, with uniform spacing.</summary>
-    private static UIElement Field(string? label, UIElement control, string? hint = null)
+    private UIElement Field(string? label, UIElement control, string? hint = null)
     {
-        var stack = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var stack = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         if (!string.IsNullOrEmpty(label))
         {
             stack.Children.Add(Label(label));
@@ -276,89 +456,24 @@ public sealed partial class SnipSettingsWindow : Window
         return stack;
     }
 
-    private static TextBox CreateTextBox(string? text = null, bool readOnly = false)
-        => new TextBox
-        {
-            Text = text ?? string.Empty,
-            IsReadOnly = readOnly,
-            MinHeight = 30,
-            Padding = new Thickness(8, 5, 8, 5),
-            VerticalContentAlignment = VerticalAlignment.Center,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xD4, 0xD4, 0xDA)),
-        };
+    private TextBox CreateTextBox(string? text = null, bool readOnly = false)
+        => _theme.CreateTextBox(text, readOnly);
 
-    private static TextBox NumberBox()
+    private TextBox NumberBox()
     {
         var box = CreateTextBox();
-        box.Width = 110;
-        box.HorizontalAlignment = HorizontalAlignment.Left;
+        box.Width = 104;
+        box.HorizontalAlignment = HorizontalAlignment.Right;
         return box;
     }
 
-    private static PasswordBox CreatePasswordBox()
-        => new PasswordBox
-        {
-            MinHeight = 30,
-            Padding = new Thickness(8, 5, 8, 5),
-            VerticalContentAlignment = VerticalAlignment.Center,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xD4, 0xD4, 0xDA)),
-        };
+    private ComboBox CreateCombo() => _theme.CreateComboBox();
 
-    private static ComboBox CreateCombo()
-        => new ComboBox
-        {
-            MinHeight = 30,
-            Padding = new Thickness(8, 4, 6, 4),
-            VerticalContentAlignment = VerticalAlignment.Center,
-        };
+    private CheckBox CreateToggle(string? accessibleName = null) => _theme.CreateToggleSwitch(accessibleName);
 
-    private static Button PrimaryButton(string text)
-        => new Button
-        {
-            Content = text,
-            Height = 30,
-            MinWidth = 88,
-            Padding = new Thickness(14, 0, 14, 0),
-            Foreground = Brushes.White,
-            Background = new SolidColorBrush(Color.FromRgb(0x0F, 0x6C, 0xBD)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x0F, 0x6C, 0xBD)),
-            BorderThickness = new Thickness(1),
-            Template = RoundedButtonTemplate(),
-        };
+    private Button PrimaryButton(string text) => _theme.CreatePrimaryButton(text);
 
-    private static Button SecondaryButton(string text)
-        => new Button
-        {
-            Content = text,
-            Height = 30,
-            MinWidth = 76,
-            Padding = new Thickness(12, 0, 12, 0),
-            Foreground = new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x31)),
-            Background = Brushes.White,
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xD4, 0xD4, 0xDA)),
-            BorderThickness = new Thickness(1),
-            Template = RoundedButtonTemplate(),
-        };
-
-    private static ControlTemplate RoundedButtonTemplate()
-    {
-        const string xaml =
-            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
-            + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>"
-            + "<Border x:Name='chrome' CornerRadius='5' Background='{TemplateBinding Background}'"
-            + " BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}'"
-            + " Padding='{TemplateBinding Padding}'>"
-            + "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>"
-            + "</Border>"
-            + "<ControlTemplate.Triggers>"
-            + "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='chrome' Property='Opacity' Value='0.86'/></Trigger>"
-            + "<Trigger Property='IsPressed' Value='True'><Setter TargetName='chrome' Property='Opacity' Value='0.72'/></Trigger>"
-            + "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='chrome' Property='Opacity' Value='0.45'/></Trigger>"
-            + "</ControlTemplate.Triggers>"
-            + "</ControlTemplate>";
-
-        return (ControlTemplate)XamlReader.Parse(xaml);
-    }
+    private Button SecondaryButton(string text) => _theme.CreateSecondaryButton(text);
 
     private static string ReadPluginVersion()
     {
@@ -390,23 +505,7 @@ public sealed partial class SnipSettingsWindow : Window
         return "1.4.0";
     }
 
-    private static TextBlock Label(string text)
-        => new TextBlock
-        {
-            Text = text,
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x42)),
-            Margin = new Thickness(0, 0, 0, 5),
-        };
+    private TextBlock Label(string text) => _theme.CreateFieldLabel(text);
 
-    private static TextBlock Hint(string text)
-        => new TextBlock
-        {
-            Text = text,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x6E, 0x6E, 0x78)),
-            FontSize = 12,
-            Margin = new Thickness(0, 5, 0, 0),
-        };
+    private TextBlock Hint(string text) => _theme.CreateHint(text);
 }

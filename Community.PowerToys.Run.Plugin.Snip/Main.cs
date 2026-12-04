@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 using Community.PowerToys.Run.Plugin.Snip.Models;
 using Community.PowerToys.Run.Plugin.Snip.Services;
@@ -24,13 +25,16 @@ namespace Community.PowerToys.Run.Plugin.Snip;
 /// PowerToys Run plugin that exposes the region screenshot editor
 /// ported from the TDS screenshot tool.
 /// </summary>
-public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
+public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu, IDisposable
 {
+    private const string SettingsContextTag = "snip:settings";
+    private const string ActionContextTag = "snip:action";
+
     private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly object _lifecycleLock = new();
     private Task _startupTask = Task.CompletedTask;
     private PluginInitContext? _context;
-    private string? _iconPath;
+    private bool _isLightTheme = true;
     private SnipSettings _settings = new SnipSettings();
     private GlobalHotkeyService? _hotkeyService;
     private bool _disposed;
@@ -177,12 +181,20 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
     private Result CreateCaptureCommand(string title, string subtitle, CaptureKind kind)
     {
+        var iconName = kind switch
+        {
+            CaptureKind.Region => "Snip.Region",
+            CaptureKind.ActiveWindow => "Snip.Window",
+            CaptureKind.FullScreen => "Snip.Fullscreen",
+            _ => "Snip",
+        };
         return new Result
         {
             Title = title,
             SubTitle = subtitle,
-            IcoPath = _iconPath,
+            IcoPath = GetIconPath(iconName),
             QueryTextDisplay = title,
+            ContextData = ActionContextTag,
             Action = _ =>
             {
                 SnipController.Start(_settings, Notify, kind);
@@ -197,9 +209,10 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         {
             Title = title,
             SubTitle = subtitle,
-            IcoPath = _iconPath,
+            IcoPath = GetIconPath("Snip.Translate"),
             Score = score,
             QueryTextDisplay = title,
+            ContextData = ActionContextTag,
             Action = _ =>
             {
                 SnipController.ShowTextTranslateWindow(_settings, initialText);
@@ -214,14 +227,41 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         {
             Title = title,
             SubTitle = subtitle,
-            IcoPath = _iconPath,
+            IcoPath = GetIconPath("Snip.Settings"),
             QueryTextDisplay = title,
+            ContextData = SettingsContextTag,
             Action = _ =>
             {
                 OpenSettingsWindow();
                 return true;
             },
         };
+    }
+
+    public List<ContextMenuResult> LoadContextMenus(Result selectedResult)
+    {
+        if (selectedResult?.ContextData is not string tag || tag == SettingsContextTag)
+        {
+            return [];
+        }
+
+        return
+        [
+            new ContextMenuResult
+            {
+                PluginName = Name,
+                Title = $"{Properties.Resources.cmd_settings_title} (Ctrl+Shift+S)",
+                Glyph = "\uE713",
+                FontFamily = "Segoe Fluent Icons, Segoe MDL2 Assets",
+                AcceleratorKey = Key.S,
+                AcceleratorModifiers = ModifierKeys.Control | ModifierKeys.Shift,
+                Action = _ =>
+                {
+                    OpenSettingsWindow();
+                    return true;
+                },
+            },
+        ];
     }
 
     public void Init(PluginInitContext context)
@@ -428,8 +468,11 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
 
     private void UpdateIconPath(Theme theme)
     {
-        _iconPath = theme == Theme.Light || theme == Theme.HighContrastWhite
-            ? "Images/Snip.light.png"
-            : "Images/Snip.dark.png";
+        _isLightTheme = theme == Theme.Light || theme == Theme.HighContrastWhite;
     }
+
+    private string GetIconPath(string iconBaseName)
+        => _isLightTheme
+            ? $"Images/{iconBaseName}.light.png"
+            : $"Images/{iconBaseName}.dark.png";
 }

@@ -44,16 +44,8 @@ public sealed partial class SnipSettingsWindow
         _uiLanguage.SelectionChanged += OnUiLanguageSelectionChanged;
 
         _saveDir = CreateTextBox();
-        _copyAfter = new CheckBox
-        {
-            Content = Properties.Resources.opt_copy_label,
-            Margin = new Thickness(0, 0, 0, 8),
-        };
-        _autoSave = new CheckBox
-        {
-            Content = Properties.Resources.opt_autosave_label,
-            Margin = new Thickness(0, 0, 0, 8),
-        };
+        _copyAfter = CreateToggle(Properties.Resources.opt_copy_label);
+        _autoSave = CreateToggle(Properties.Resources.opt_autosave_label);
         _delayMs = NumberBox();
         _scrollIntervalMs = NumberBox();
         _scrollMaxTiles = NumberBox();
@@ -80,31 +72,35 @@ public sealed partial class SnipSettingsWindow
         _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_cpu, Tag = OcrBackendKind.Cpu });
         _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_vulkan, Tag = OcrBackendKind.Vulkan });
 
-        _prewarmOcr = new CheckBox
-        {
-            Content = Properties.Resources.opt_prewarm_ocr_label,
-        };
+        _prewarmOcr = CreateToggle(Properties.Resources.opt_prewarm_ocr_label);
 
         return TabPage(
-            Card(
-                SectionHeader(Properties.Resources.settings_section_interface),
-                Field(Properties.Resources.opt_ui_lang_label, _uiLanguage, Properties.Resources.opt_ui_lang_desc)),
-            Card(
-                SectionHeader(Properties.Resources.settings_section_capture),
-                Field(Properties.Resources.opt_save_dir_label, _saveDir, Properties.Resources.opt_save_dir_desc),
-                Field(null, _copyAfter),
-                Field(null, _autoSave),
-                Field(Properties.Resources.opt_delay_label, _delayMs, Properties.Resources.opt_delay_desc)),
-            Card(
-                SectionHeader(Properties.Resources.settings_section_scroll),
-                Field(Properties.Resources.opt_scroll_interval_label, _scrollIntervalMs, Properties.Resources.opt_scroll_interval_desc),
-                Field(Properties.Resources.opt_scroll_maxtiles_label, _scrollMaxTiles, Properties.Resources.opt_scroll_maxtiles_desc)),
-            Card(
-                SectionHeader(Properties.Resources.settings_section_ocr),
-                Field(Properties.Resources.opt_ocr_engine_label, _ocrEngine, Properties.Resources.opt_ocr_engine_desc),
-                Field(Properties.Resources.opt_ocr_backend_label, _ocrBackend, Properties.Resources.opt_ocr_backend_desc),
-                Field(null, _prewarmOcr, Properties.Resources.opt_prewarm_ocr_desc),
-                Field(Properties.Resources.opt_windows_ocr_lang_label, _windowsOcrLang, Properties.Resources.opt_windows_ocr_lang_desc)));
+            SectionHeader(Properties.Resources.settings_section_interface),
+            SettingsCard(
+                SettingsRow("\uE774", Properties.Resources.opt_ui_lang_label, _uiLanguage, Properties.Resources.opt_ui_lang_desc)),
+            SectionHeader(Properties.Resources.settings_section_capture),
+            SettingsCard(
+                Field(Properties.Resources.opt_save_dir_label, _saveDir, Properties.Resources.opt_save_dir_desc)),
+            SettingsCard(
+                SettingsRow("\uE8C8", Properties.Resources.opt_copy_label, _copyAfter)),
+            SettingsCard(
+                SettingsRow("\uE74E", Properties.Resources.opt_autosave_label, _autoSave)),
+            SettingsCard(
+                SettingsRow("\uE823", Properties.Resources.opt_delay_label, _delayMs, Properties.Resources.opt_delay_desc)),
+            SectionHeader(Properties.Resources.settings_section_scroll),
+            SettingsCard(
+                SettingsRow("\uE916", Properties.Resources.opt_scroll_interval_label, _scrollIntervalMs, Properties.Resources.opt_scroll_interval_desc)),
+            SettingsCard(
+                SettingsRow("\uE74C", Properties.Resources.opt_scroll_maxtiles_label, _scrollMaxTiles, Properties.Resources.opt_scroll_maxtiles_desc)),
+            SectionHeader(Properties.Resources.settings_section_ocr),
+            SettingsCard(
+                SettingsRow("\uE8C1", Properties.Resources.opt_ocr_engine_label, _ocrEngine, Properties.Resources.opt_ocr_engine_desc)),
+            SettingsCard(
+                SettingsRow("\uE7F4", Properties.Resources.opt_ocr_backend_label, _ocrBackend, Properties.Resources.opt_ocr_backend_desc)),
+            SettingsCard(
+                SettingsRow("\uE945", Properties.Resources.opt_prewarm_ocr_label, _prewarmOcr, Properties.Resources.opt_prewarm_ocr_desc)),
+            SettingsCard(
+                SettingsRow("\uF2B7", Properties.Resources.opt_windows_ocr_lang_label, _windowsOcrLang, Properties.Resources.opt_windows_ocr_lang_desc)));
     }
 
     private UIElement BuildHotkeyTab()
@@ -123,20 +119,20 @@ public sealed partial class SnipSettingsWindow
         {
             _hotkeyBox.Text = string.Empty;
             _hotkeyStatus.Text = Properties.Resources.settings_hotkey_disabled;
-            _hotkeyStatus.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+            _hotkeyStatus.Foreground = _theme.TextSecondary;
         };
 
         _hotkeyStatus = new TextBlock
         {
-            Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108)),
+            Foreground = _theme.TextSecondary,
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 6, 0, 10),
         };
 
         return TabPage(
-            Card(
-                SectionHeader(Properties.Resources.settings_section_hotkey),
+            SectionHeader(Properties.Resources.settings_section_hotkey),
+            SettingsCard(
                 WithBottomGap(Hint(Properties.Resources.settings_hotkey_hint)),
                 Field(Properties.Resources.opt_hotkey_label, row),
                 _hotkeyStatus,
@@ -157,21 +153,14 @@ public sealed partial class SnipSettingsWindow
         _provider.SelectionChanged += (_, _) => UpdateTranslateVisibility();
 
         _targetLang = CreateTextBox();
+        _targetLang.Width = 170;
+        _targetLang.HorizontalAlignment = HorizontalAlignment.Right;
         _firefoxNmtPanel = BuildFirefoxNmtCard();
 
-        _translationCache = new CheckBox
-        {
-            Content = Properties.Resources.opt_tr_cache_label,
-        };
-        _prewarmTranslator = new CheckBox
-        {
-            Content = Properties.Resources.opt_prewarm_translator_label,
-        };
+        _translationCache = CreateToggle(Properties.Resources.opt_tr_cache_label);
+        _prewarmTranslator = CreateToggle(Properties.Resources.opt_prewarm_translator_label);
         _translationCacheStatus = Hint(string.Empty);
-        _localApiEnabled = new CheckBox
-        {
-            Content = Properties.Resources.opt_local_api_enabled_label,
-        };
+        _localApiEnabled = CreateToggle(Properties.Resources.opt_local_api_enabled_label);
         _localApiEnabled.Checked += (_, _) => OnLocalApiEnabledChanged();
         _localApiEnabled.Unchecked += (_, _) => OnLocalApiEnabledChanged();
         _localApiPort = NumberBox();
@@ -182,22 +171,27 @@ public sealed partial class SnipSettingsWindow
         _localApiStatus = Hint(string.Empty);
 
         return TabPage(
-            Card(
-                SectionHeader(Properties.Resources.settings_section_translate),
-                Field(StripEnginePrefix(Properties.Resources.opt_tr_provider_label, "翻译"), _provider, Properties.Resources.settings_tr_fold_hint),
-                Field(StripEnginePrefix(Properties.Resources.opt_tr_lang_label, "翻译"), _targetLang),
-                Field(null, _prewarmTranslator, Properties.Resources.opt_prewarm_translator_desc),
-                Field(null, _translationCache),
-                Field(null, BuildTranslationCacheRow(), Properties.Resources.opt_tr_cache_desc),
-                _translationCacheStatus),
+            SectionHeader(Properties.Resources.settings_section_translate),
+            SettingsCard(
+                SettingsRow("\uE8C1", StripEnginePrefix(Properties.Resources.opt_tr_provider_label, "翻译"), _provider, Properties.Resources.settings_tr_fold_hint)),
+            SettingsCard(
+                SettingsRow("\uF2B7", StripEnginePrefix(Properties.Resources.opt_tr_lang_label, "翻译"), _targetLang)),
+            SettingsCard(
+                SettingsRow("\uE945", Properties.Resources.opt_prewarm_translator_label, _prewarmTranslator, Properties.Resources.opt_prewarm_translator_desc)),
+            SettingsCard(
+                SettingsRow("\uE81C", Properties.Resources.opt_tr_cache_label, _translationCache, Properties.Resources.opt_tr_cache_desc),
+                new StackPanel { Margin = new Thickness(30, 8, 0, 0), Children = { BuildTranslationCacheRow(), _translationCacheStatus } }),
             _firefoxNmtPanel,
-            Card(
-                SectionHeader(Properties.Resources.settings_local_api_section),
-                Field(null, _localApiEnabled, Properties.Resources.opt_local_api_enabled_desc),
-                Field(Properties.Resources.opt_local_api_port_label, _localApiPort, Properties.Resources.opt_local_api_port_desc),
-                Field(Properties.Resources.opt_local_api_token_label, BuildLocalApiTokenRow(), Properties.Resources.opt_local_api_token_desc),
-                Field(Properties.Resources.opt_local_api_origins_label, _localApiOrigins, Properties.Resources.opt_local_api_origins_desc),
-                BuildLocalApiStatusPanel()));
+            SectionHeader(Properties.Resources.settings_local_api_section),
+            SettingsCard(
+                SettingsRow("\uE968", Properties.Resources.opt_local_api_enabled_label, _localApiEnabled, Properties.Resources.opt_local_api_enabled_desc)),
+            SettingsCard(
+                SettingsRow("\uE8F1", Properties.Resources.opt_local_api_port_label, _localApiPort, Properties.Resources.opt_local_api_port_desc)),
+            SettingsCard(
+                Field(Properties.Resources.opt_local_api_token_label, BuildLocalApiTokenRow(), Properties.Resources.opt_local_api_token_desc)),
+            SettingsCard(
+                Field(Properties.Resources.opt_local_api_origins_label, _localApiOrigins, Properties.Resources.opt_local_api_origins_desc)),
+            BuildLocalApiStatusPanel());
     }
 
     private UIElement BuildLocalApiTokenRow()
@@ -272,6 +266,7 @@ public sealed partial class SnipSettingsWindow
             Text = Properties.Resources.settings_local_api_panel_title,
             FontWeight = FontWeights.SemiBold,
             FontSize = 12.5,
+            Foreground = _theme.TextPrimary,
             VerticalAlignment = VerticalAlignment.Center,
         });
 
@@ -283,7 +278,7 @@ public sealed partial class SnipSettingsWindow
         {
             FontFamily = new FontFamily("Consolas, Microsoft YaHei UI"),
             FontSize = 11.5,
-            Foreground = new SolidColorBrush(Color.FromRgb(70, 70, 78)),
+            Foreground = _theme.TextSecondary,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 4, 0, 8),
         };
@@ -320,7 +315,7 @@ public sealed partial class SnipSettingsWindow
             Text = Properties.Resources.settings_local_api_endpoints_title,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(85, 85, 92)),
+            Foreground = _theme.TextSecondary,
         });
         panel.Children.Add(_localApiEndpoints);
         panel.Children.Add(btnRow);
@@ -328,11 +323,12 @@ public sealed partial class SnipSettingsWindow
 
         return new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0xFA, 0xFA, 0xFC)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
+            Background = _theme.SubCardBg,
+            BorderBrush = _theme.CardBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(12, 10, 12, 10),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(16, 12, 16, 12),
+            Margin = new Thickness(0, 0, 0, 4),
             Child = panel,
         };
     }
@@ -567,17 +563,14 @@ public sealed partial class SnipSettingsWindow
     {
         _fnmtModelDir = CreateTextBox();
         _fnmtSourceLang = BuildFirefoxNmtSourceCombo();
-        _fnmtOfflineMode = new CheckBox
-        {
-            Content = StripEnginePrefix(Properties.Resources.opt_tr_fnmt_offline_label, "Firefox NMT"),
-        };
+        _fnmtOfflineMode = CreateToggle(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_offline_label, "Firefox NMT"));
         _fnmtIdleUnload = NumberBox();
 
         _fnmtInstalledPacksPanel = new StackPanel();
         var packsBox = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0xFA, 0xFA, 0xFC)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
+            Background = _theme.SubCardBg,
+            BorderBrush = _theme.CardBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 8, 10, 8),
@@ -605,13 +598,16 @@ public sealed partial class SnipSettingsWindow
 
         _fnmtPackStatus = Hint(string.Empty);
 
-        return Card(
+        return SettingsCard(
             SectionHeader(Properties.Resources.settings_fnmt_section),
             WithBottomGap(Hint(Properties.Resources.settings_fnmt_subtitle)),
             Field(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_dir_label, "Firefox NMT"), BuildFirefoxNmtDirRow(), Properties.Resources.opt_tr_fnmt_dir_desc),
-            Field(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_src_label, "Firefox NMT"), _fnmtSourceLang, Properties.Resources.opt_tr_fnmt_src_desc),
-            Field(null, _fnmtOfflineMode, Properties.Resources.opt_tr_fnmt_offline_desc),
-            Field(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_idle_label, "Firefox NMT"), _fnmtIdleUnload, Properties.Resources.opt_tr_fnmt_idle_desc),
+            SettingsRow("\uF2B7", StripEnginePrefix(Properties.Resources.opt_tr_fnmt_src_label, "Firefox NMT"), _fnmtSourceLang, Properties.Resources.opt_tr_fnmt_src_desc),
+            new Border { Height = 10 },
+            SettingsRow("\uE704", StripEnginePrefix(Properties.Resources.opt_tr_fnmt_offline_label, "Firefox NMT"), _fnmtOfflineMode, Properties.Resources.opt_tr_fnmt_offline_desc),
+            new Border { Height = 10 },
+            SettingsRow("\uE823", StripEnginePrefix(Properties.Resources.opt_tr_fnmt_idle_label, "Firefox NMT"), _fnmtIdleUnload, Properties.Resources.opt_tr_fnmt_idle_desc),
+            new Border { Height = 10 },
             BuildFirefoxNmtUnloadRow(),
             Field(Properties.Resources.settings_fnmt_packs_title, packsBox),
             downloadRow,
@@ -695,26 +691,31 @@ public sealed partial class SnipSettingsWindow
         header.Children.Add(new TextBlock
         {
             Text = Properties.Resources.plugin_name,
-            FontSize = 17,
+            FontSize = 18,
             FontWeight = FontWeights.SemiBold,
+            Foreground = _theme.TextPrimary,
             Margin = new Thickness(0, 0, 0, 6),
         });
         header.Children.Add(new TextBlock
         {
             Text = $"{Properties.Resources.settings_about_version}: {version}",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108)),
+            FontSize = 12.5,
+            Foreground = _theme.TextSecondary,
         });
         header.Children.Add(new TextBlock
         {
             Text = $"{Properties.Resources.settings_about_author}: Jotaro2025",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108)),
+            FontSize = 12.5,
+            Foreground = _theme.TextSecondary,
             Margin = new Thickness(0, 2, 0, 0),
         });
 
-        var linkBlock = new TextBlock { Margin = new Thickness(0, 0, 0, 12) };
-        var link = new Hyperlink(new System.Windows.Documents.Run(GitHubUrl)) { NavigateUri = new Uri(GitHubUrl) };
+        var linkBlock = new TextBlock { Margin = new Thickness(0, 0, 0, 12), Foreground = _theme.TextPrimary };
+        var link = new Hyperlink(new System.Windows.Documents.Run(GitHubUrl))
+        {
+            NavigateUri = new Uri(GitHubUrl),
+            Foreground = _theme.Accent,
+        };
         link.RequestNavigate += (_, e) =>
         {
             try
@@ -737,10 +738,12 @@ public sealed partial class SnipSettingsWindow
             Text = Properties.Resources.settings_about_ocr_note,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
-            Foreground = new SolidColorBrush(Color.FromRgb(85, 85, 94)),
-            Margin = new Thickness(0, 0, 0, 10),
+            Foreground = _theme.TextSecondary,
+            Margin = new Thickness(0, 0, 0, 4),
         };
 
-        return TabPage(Card(SectionHeader(Properties.Resources.settings_section_about), header, linkBlock, note));
+        return TabPage(
+            SectionHeader(Properties.Resources.settings_section_about),
+            SettingsCard(header, linkBlock, note));
     }
 }
