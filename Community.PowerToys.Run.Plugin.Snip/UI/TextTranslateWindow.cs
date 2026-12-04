@@ -43,6 +43,7 @@ public sealed class TextTranslateWindow : Window
     ];
 
     private readonly SnipSettings _settings;
+    private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
     private ComboBox _sourceLang = null!;
     private ComboBox _targetLang = null!;
     private Button _swapBtn = null!;
@@ -64,11 +65,11 @@ public sealed class TextTranslateWindow : Window
         MinWidth = 540;
         MinHeight = 380;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = Brushes.White;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         FontSize = 13;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
+        _theme.ApplyWindowChrome(this);
 
         BuildUi();
         SelectInitialLanguages();
@@ -138,16 +139,7 @@ public sealed class TextTranslateWindow : Window
         var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         DockPanel.SetDock(topBar, Dock.Top);
 
-        _translateBtn = new Button
-        {
-            Content = Properties.Resources.txt_tr_btn_translate,
-            Padding = new Thickness(16, 6, 16, 6),
-            Background = new SolidColorBrush(Color.FromRgb(0x00, 0x67, 0xC0)),
-            Foreground = Brushes.White,
-            BorderThickness = new Thickness(0),
-            Cursor = Cursors.Hand,
-            FontWeight = FontWeights.SemiBold,
-        };
+        _translateBtn = _theme.CreatePrimaryButton(Properties.Resources.txt_tr_btn_translate);
         _translateBtn.Click += async (_, _) => await TranslateCurrentAsync().ConfigureAwait(true);
         DockPanel.SetDock(_translateBtn, Dock.Right);
         topBar.Children.Add(_translateBtn);
@@ -159,17 +151,11 @@ public sealed class TextTranslateWindow : Window
         };
 
         _sourceLang = CreateLangCombo(includeAuto: true);
-        _swapBtn = new Button
-        {
-            Content = "⇄",
-            Padding = new Thickness(10, 4, 10, 4),
-            Margin = new Thickness(8, 0, 8, 0),
-            Background = new SolidColorBrush(Color.FromRgb(0xF3, 0xF3, 0xF6)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xD8, 0xDF)),
-            BorderThickness = new Thickness(1),
-            Cursor = Cursors.Hand,
-            ToolTip = Properties.Resources.txt_tr_btn_swap,
-        };
+        _swapBtn = _theme.CreateSecondaryButton("⇄");
+        _swapBtn.MinWidth = 40;
+        _swapBtn.Padding = new Thickness(10, 0, 10, 0);
+        _swapBtn.Margin = new Thickness(8, 0, 8, 0);
+        _swapBtn.ToolTip = Properties.Resources.txt_tr_btn_swap;
         _swapBtn.Click += (_, _) => SwapLanguages();
 
         _targetLang = CreateLangCombo(includeAuto: false);
@@ -186,7 +172,7 @@ public sealed class TextTranslateWindow : Window
 
         _charCount = new TextBlock
         {
-            Foreground = new SolidColorBrush(Color.FromRgb(110, 110, 118)),
+            Foreground = _theme.TextSecondary,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -196,7 +182,7 @@ public sealed class TextTranslateWindow : Window
         _statusText = new TextBlock
         {
             Text = Properties.Resources.txt_tr_hint_shortcut,
-            Foreground = new SolidColorBrush(Color.FromRgb(110, 110, 118)),
+            Foreground = _theme.TextSecondary,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -218,7 +204,7 @@ public sealed class TextTranslateWindow : Window
             _sourceBox.Clear();
             _targetBox.Clear();
             _statusText.Text = Properties.Resources.txt_tr_hint_shortcut;
-            _statusText.Foreground = new SolidColorBrush(Color.FromRgb(110, 110, 118));
+            _statusText.Foreground = _theme.TextSecondary;
         };
         var leftCard = BuildPaneCard(Properties.Resources.txt_tr_source_header, clearBtn, _sourceBox);
         Grid.SetColumn(leftCard, 0);
@@ -235,13 +221,10 @@ public sealed class TextTranslateWindow : Window
         UpdateCharCount();
     }
 
-    private static ComboBox CreateLangCombo(bool includeAuto)
+    private ComboBox CreateLangCombo(bool includeAuto)
     {
-        var combo = new ComboBox
-        {
-            MinWidth = 170,
-            Padding = new Thickness(8, 5, 8, 5),
-        };
+        var combo = _theme.CreateComboBox();
+        combo.MinWidth = 170;
         if (includeAuto)
         {
             combo.Items.Add(new ComboBoxItem { Content = Properties.Resources.settings_fnmt_src_auto, Tag = "auto" });
@@ -256,7 +239,7 @@ public sealed class TextTranslateWindow : Window
         return combo;
     }
 
-    private static TextBox CreateEditorBox(bool readOnly)
+    private TextBox CreateEditorBox(bool readOnly)
         => new()
         {
             AcceptsReturn = true,
@@ -264,27 +247,27 @@ public sealed class TextTranslateWindow : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             BorderThickness = new Thickness(0),
             Background = Brushes.Transparent,
+            Foreground = _theme.TextPrimary,
+            CaretBrush = _theme.TextPrimary,
             FontSize = 14,
             IsReadOnly = readOnly,
             Padding = new Thickness(2),
         };
 
-    private static Button CreateSmallButton(string text)
-        => new()
-        {
-            Content = text,
-            Padding = new Thickness(8, 2, 8, 2),
-            FontSize = 11.5,
-            Background = new SolidColorBrush(Color.FromRgb(0xF3, 0xF3, 0xF6)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xD8, 0xDF)),
-            BorderThickness = new Thickness(1),
-            Cursor = Cursors.Hand,
-        };
+    private Button CreateSmallButton(string text)
+    {
+        var btn = _theme.CreateSecondaryButton(text);
+        btn.Height = 26;
+        btn.MinWidth = 54;
+        btn.Padding = new Thickness(10, 0, 10, 0);
+        btn.FontSize = 11.5;
+        return btn;
+    }
 
-    private static Border BuildPaneCard(string header, Button actionBtn, TextBox editor)
+    private Border BuildPaneCard(string header, Button actionBtn, TextBox editor)
     {
         var dock = new DockPanel { LastChildFill = true };
-        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var top = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(actionBtn, Dock.Right);
         top.Children.Add(actionBtn);
@@ -293,7 +276,7 @@ public sealed class TextTranslateWindow : Window
             Text = header,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(90, 90, 98)),
+            Foreground = _theme.TextSecondary,
             VerticalAlignment = VerticalAlignment.Center,
         });
         dock.Children.Add(top);
@@ -301,11 +284,11 @@ public sealed class TextTranslateWindow : Window
 
         return new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0xFA, 0xFA, 0xFC)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xDF, 0xDF, 0xE6)),
+            Background = _theme.CardBg,
+            BorderBrush = _theme.CardBorder,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12),
             Child = dock,
         };
     }
@@ -389,7 +372,7 @@ public sealed class TextTranslateWindow : Window
         try
         {
             Clipboard.SetText(_targetBox.Text);
-            _statusText.Foreground = new SolidColorBrush(Color.FromRgb(40, 120, 60));
+            _statusText.Foreground = _theme.SuccessText;
             _statusText.Text = Properties.Resources.txt_tr_copied;
         }
         catch (Exception ex)
@@ -416,7 +399,7 @@ public sealed class TextTranslateWindow : Window
         string targetLang = SelectedTargetLang();
 
         _translateBtn.IsEnabled = false;
-        _statusText.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+        _statusText.Foreground = _theme.TextSecondary;
         _statusText.Text = Properties.Resources.tr_busy_translate;
 
         var sw = Stopwatch.StartNew();
@@ -439,7 +422,7 @@ public sealed class TextTranslateWindow : Window
 
             sw.Stop();
             _targetBox.Text = string.Join(Environment.NewLine, translated);
-            _statusText.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+            _statusText.Foreground = _theme.TextSecondary;
             _statusText.Text = string.Create(
                 CultureInfo.CurrentCulture,
                 $"{Properties.Resources.txt_tr_done} · {sw.ElapsedMilliseconds} ms");
@@ -450,7 +433,7 @@ public sealed class TextTranslateWindow : Window
         catch (Exception ex)
         {
             sw.Stop();
-            _statusText.Foreground = new SolidColorBrush(Color.FromRgb(180, 60, 40));
+            _statusText.Foreground = _theme.ErrorText;
             _statusText.Text = ex.Message;
         }
         finally

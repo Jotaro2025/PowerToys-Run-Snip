@@ -20,6 +20,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed class OcrAssetsDownloadDialog : Window, IDisposable
 {
+    private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
     private readonly ProgressBar _bar;
     private readonly TextBlock _status;
     private readonly Button _cancelButton;
@@ -41,36 +42,37 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = true;
-        Background = Brushes.White;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         FontSize = 13;
+        _theme.ApplyWindowChrome(this);
 
-        var root = new StackPanel { Margin = new Thickness(16) };
+        var root = new StackPanel { Margin = new Thickness(18) };
         Content = root;
 
         root.Children.Add(new TextBlock
         {
             Text = Properties.Resources.ocr_download_body,
             TextWrapping = TextWrapping.Wrap,
+            Foreground = _theme.TextPrimary,
             Margin = new Thickness(0, 0, 0, 12),
         });
 
         _bar = new ProgressBar
         {
-            Height = 16,
+            Height = 10,
             Minimum = 0,
             Maximum = 100,
             Value = 0,
             IsIndeterminate = true,
             FocusVisualStyle = null,
-            Style = CreateProgressBarStyle(),
+            Style = CreateProgressBarStyle(_theme),
         };
         root.Children.Add(_bar);
 
         _status = new TextBlock
         {
-            Margin = new Thickness(0, 8, 0, 12),
-            Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108)),
+            Margin = new Thickness(0, 10, 0, 14),
+            Foreground = _theme.TextSecondary,
             Text = Properties.Resources.ocr_download_starting,
         };
         root.Children.Add(_status);
@@ -80,15 +82,11 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
         };
-        _cancelButton = new Button
-        {
-            Content = Properties.Resources.ocr_download_cancel,
-            MinWidth = 88,
-            Height = 28,
-            IsCancel = true,
-            FocusVisualStyle = null,
-            Style = CreateButtonStyle(),
-        };
+        _cancelButton = _theme.CreateSecondaryButton(Properties.Resources.ocr_download_cancel);
+        _cancelButton.MinWidth = 88;
+        _cancelButton.Height = 30;
+        _cancelButton.IsCancel = true;
+        _cancelButton.FocusVisualStyle = null;
         _cancelButton.Click += (sender, e) =>
         {
             if (_finished)
@@ -186,7 +184,7 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
             {
                 _bar.IsIndeterminate = false;
                 _status.Text = error ?? Properties.Resources.ocr_err_download_network;
-                _status.Foreground = new SolidColorBrush(Color.FromRgb(214, 48, 49));
+                _status.Foreground = _theme.ErrorText;
                 _cancelButton.Content = Properties.Resources.ocr_close;
                 _cancelButton.IsEnabled = true;
             }
@@ -197,7 +195,7 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
             Succeeded = false;
             ErrorMessage = $"{Properties.Resources.ocr_err_download_network} {ex.Message}".Trim();
             _status.Text = ErrorMessage;
-            _status.Foreground = new SolidColorBrush(Color.FromRgb(214, 48, 49));
+            _status.Foreground = _theme.ErrorText;
             _cancelButton.Content = Properties.Resources.ocr_close;
             _cancelButton.IsEnabled = true;
         }
@@ -234,29 +232,16 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
         return mb.ToString("0.0", CultureInfo.CurrentCulture);
     }
 
-    private static Style CreateButtonStyle()
+    private static Style CreateProgressBarStyle(FluentSettingsTheme theme)
     {
-        const string xaml =
-            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'>"
-            + "<Border Background='#F3F3F6' BorderBrush='#D8D8DF' BorderThickness='1' CornerRadius='4' Padding='10,4'>"
-            + "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>"
-            + "</Border>"
-            + "</ControlTemplate>";
-
-        var style = new Style(typeof(Button));
-        style.Setters.Add(new Setter(FrameworkElement.OverridesDefaultStyleProperty, true));
-        style.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
-        return style;
-    }
-
-    private static Style CreateProgressBarStyle()
-    {
-        const string xaml =
+        string track = theme.BadgeBg.Color.ToString(CultureInfo.InvariantCulture);
+        string fill = theme.Accent.Color.ToString(CultureInfo.InvariantCulture);
+        string xaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
             + "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ProgressBar'>"
-            + "<Border Background='#EAEAEF' CornerRadius='3' ClipToBounds='True'>"
+            + $"<Border Background='{track}' CornerRadius='5' ClipToBounds='True'>"
             + "<Grid x:Name='PART_Track'>"
-            + "<Border x:Name='PART_Indicator' Background='#0067C0' HorizontalAlignment='Left' CornerRadius='3'/>"
+            + $"<Border x:Name='PART_Indicator' Background='{fill}' HorizontalAlignment='Left' CornerRadius='5'/>"
             + "</Grid>"
             + "</Border>"
             + "</ControlTemplate>";

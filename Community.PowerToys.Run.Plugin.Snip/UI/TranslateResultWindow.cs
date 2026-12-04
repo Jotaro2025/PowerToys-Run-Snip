@@ -62,6 +62,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
     private readonly Button _copyImageButton;
     private readonly Button _reapplyButton;
     private readonly Button _saveImageButton;
+    private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
     private readonly List<TextBox> _translationBoxes = new();
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
     private Storyboard? _busyStoryboard;
@@ -109,11 +110,13 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         MinHeight = 280;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = true;
-        Background = Brushes.White;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         FontSize = 14;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        _theme.ApplyWindowChrome(this);
 
-        var root = new Grid { Margin = new Thickness(12) };
+        var root = new Grid { Margin = new Thickness(14) };
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -219,15 +222,12 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         };
         badgeContent.Children.Add(_progress);
         badgeContent.Children.Add(_overlayText);
-        _cancelBusyButton = new Button
-        {
-            Content = Properties.Resources.tr_cancel_busy,
-            MinWidth = 88,
-            Height = 28,
-            Margin = new Thickness(0, 10, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Padding = new Thickness(12, 0, 12, 0),
-        };
+        _cancelBusyButton = _theme.CreateSecondaryButton(Properties.Resources.tr_cancel_busy);
+        _cancelBusyButton.MinWidth = 88;
+        _cancelBusyButton.Height = 28;
+        _cancelBusyButton.Margin = new Thickness(0, 10, 0, 0);
+        _cancelBusyButton.HorizontalAlignment = HorizontalAlignment.Center;
+        _cancelBusyButton.Padding = new Thickness(12, 0, 12, 0);
         _cancelBusyButton.Click += (sender, e) =>
         {
             try
@@ -264,8 +264,10 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
 
         _imageHost = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(242, 242, 244)),
-            CornerRadius = new CornerRadius(6),
+            Background = _theme.SubCardBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8),
             Child = _imageStage,
         };
@@ -283,6 +285,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         _editExpander = new Expander
         {
             Header = Properties.Resources.tr_edit_translations,
+            Foreground = _theme.TextPrimary,
             IsExpanded = false,
             Visibility = Visibility.Collapsed,
             Margin = new Thickness(0, 8, 0, 0),
@@ -336,7 +339,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         {
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108)),
+            Foreground = _theme.TextSecondary,
         };
         bottom.Children.Add(_status);
 
@@ -360,17 +363,15 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         }
     }
 
-    private static Button CreateButton(string text, bool isDefault)
+    private Button CreateButton(string text, bool isDefault)
     {
-        return new Button
-        {
-            Content = text,
-            MinWidth = 84,
-            Height = 30,
-            Margin = new Thickness(8, 0, 0, 0),
-            Padding = new Thickness(12, 0, 12, 0),
-            IsDefault = isDefault,
-        };
+        var btn = isDefault ? _theme.CreatePrimaryButton(text) : _theme.CreateSecondaryButton(text);
+        btn.MinWidth = 84;
+        btn.Height = 30;
+        btn.Margin = new Thickness(8, 0, 0, 0);
+        btn.Padding = new Thickness(12, 0, 12, 0);
+        btn.IsDefault = isDefault;
+        return btn;
     }
 
     private async Task RunPipelineAsync()

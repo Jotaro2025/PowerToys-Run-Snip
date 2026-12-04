@@ -26,9 +26,9 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed class OcrResultWindow : Window, IDisposable
 {
-    private static readonly Color Accent = Color.FromRgb(72, 210, 110);
     private static readonly Color ErrorColor = Color.FromRgb(214, 48, 49);
 
+    private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
     private readonly BitmapSource _image;
     private readonly byte[]? _png;
     private readonly Border _qrBanner;
@@ -74,11 +74,13 @@ public sealed class OcrResultWindow : Window, IDisposable
         MinHeight = 260;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = true;
-        Background = Brushes.White;
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
         FontSize = 14;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        _theme.ApplyWindowChrome(this);
 
-        var root = new Grid { Margin = new Thickness(12) };
+        var root = new Grid { Margin = new Thickness(14) };
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -89,8 +91,10 @@ public sealed class OcrResultWindow : Window, IDisposable
         // Left: the captured region, scaled down to fit (never up).
         var imageHost = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(242, 242, 244)),
-            CornerRadius = new CornerRadius(6),
+            Background = _theme.SubCardBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8),
             Child = new Image
             {
@@ -117,7 +121,7 @@ public sealed class OcrResultWindow : Window, IDisposable
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(28, 110, 62)),
+            Foreground = _theme.SuccessText,
         };
         _qrCopyButton = CreateButton(Properties.Resources.qr_copy, isDefault: false);
         _qrCopyButton.MinWidth = 72;
@@ -140,11 +144,15 @@ public sealed class OcrResultWindow : Window, IDisposable
 
         _qrBanner = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(232, 248, 238)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(160, 224, 182)),
+            Background = _theme.IsDark
+                ? new SolidColorBrush(Color.FromRgb(28, 46, 34))
+                : new SolidColorBrush(Color.FromRgb(232, 248, 238)),
+            BorderBrush = _theme.IsDark
+                ? new SolidColorBrush(Color.FromRgb(56, 110, 74))
+                : new SolidColorBrush(Color.FromRgb(160, 224, 182)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(8, 6, 8, 6),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 6, 10, 6),
             Margin = new Thickness(0, 0, 0, 8),
             Visibility = Visibility.Collapsed,
             Child = qrDock,
@@ -152,17 +160,15 @@ public sealed class OcrResultWindow : Window, IDisposable
         Grid.SetRow(_qrBanner, 0);
         textHost.Children.Add(_qrBanner);
 
-        _textBox = new TextBox
-        {
-            AcceptsReturn = true,
-            AcceptsTab = true,
-            TextWrapping = TextWrapping.Wrap,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(6),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(220, 220, 224)),
-            IsEnabled = false,
-        };
+        _textBox = _theme.CreateTextBox();
+        _textBox.AcceptsReturn = true;
+        _textBox.AcceptsTab = true;
+        _textBox.TextWrapping = TextWrapping.Wrap;
+        _textBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        _textBox.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        _textBox.VerticalContentAlignment = VerticalAlignment.Top;
+        _textBox.Padding = new Thickness(10, 8, 10, 8);
+        _textBox.IsEnabled = false;
         _textBox.SelectionChanged += (sender, e) => UpdateCopyButtons();
         _textBox.TextChanged += (sender, e) => UpdateCopyButtons();
         Grid.SetRow(_textBox, 1);
@@ -174,14 +180,14 @@ public sealed class OcrResultWindow : Window, IDisposable
             Height = 4,
             Width = 160,
             Margin = new Thickness(0, 0, 0, 10),
-            Foreground = new SolidColorBrush(Accent),
+            Foreground = _theme.Accent,
         };
         _overlayText = new TextBlock
         {
             Text = Properties.Resources.ocr_busy,
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
-            Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108)),
+            Foreground = _theme.TextSecondary,
         };
         var overlayContent = new StackPanel
         {
@@ -191,9 +197,11 @@ public sealed class OcrResultWindow : Window, IDisposable
         };
         overlayContent.Children.Add(_progress);
         overlayContent.Children.Add(_overlayText);
+        var overlayColor = _theme.CardBg.Color;
         _overlay = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(235, 255, 255, 255)),
+            CornerRadius = new CornerRadius(6),
+            Background = new SolidColorBrush(Color.FromArgb(238, overlayColor.R, overlayColor.G, overlayColor.B)),
             Child = overlayContent,
         };
         Grid.SetRow(_overlay, 1);
@@ -230,7 +238,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         {
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108)),
+            Foreground = _theme.TextSecondary,
         };
         bottom.Children.Add(_status);
 
@@ -247,17 +255,15 @@ public sealed class OcrResultWindow : Window, IDisposable
         Closed += OnClosed;
     }
 
-    private static Button CreateButton(string text, bool isDefault)
+    private Button CreateButton(string text, bool isDefault)
     {
-        return new Button
-        {
-            Content = text,
-            MinWidth = 84,
-            Height = 30,
-            Margin = new Thickness(8, 0, 0, 0),
-            Padding = new Thickness(12, 0, 12, 0),
-            IsDefault = isDefault,
-        };
+        var btn = isDefault ? _theme.CreatePrimaryButton(text) : _theme.CreateSecondaryButton(text);
+        btn.MinWidth = 84;
+        btn.Height = 30;
+        btn.Margin = new Thickness(8, 0, 0, 0);
+        btn.Padding = new Thickness(12, 0, 12, 0);
+        btn.IsDefault = isDefault;
+        return btn;
     }
 
     private async Task RecognizeAsync()
@@ -370,7 +376,7 @@ public sealed class OcrResultWindow : Window, IDisposable
             return;
         }
 
-        _status.Foreground = new SolidColorBrush(Color.FromRgb(180, 120, 40));
+        _status.Foreground = _theme.WarningText;
         _status.Text = tip;
     }
 
@@ -379,7 +385,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         _overlay.Visibility = Visibility.Visible;
         _progress.Visibility = Visibility.Visible;
         _overlayText.Text = message;
-        _overlayText.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+        _overlayText.Foreground = _theme.TextSecondary;
         _textBox.IsEnabled = false;
         Cursor = Cursors.AppStarting;
     }
@@ -395,7 +401,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         _progress.Visibility = Visibility.Collapsed;
         _overlay.Visibility = Visibility.Visible;
         _overlayText.Text = message;
-        _overlayText.Foreground = new SolidColorBrush(isError ? ErrorColor : Color.FromRgb(100, 100, 108));
+        _overlayText.Foreground = isError ? _theme.ErrorText : _theme.TextSecondary;
         UpdateCopyButtons();
     }
 
