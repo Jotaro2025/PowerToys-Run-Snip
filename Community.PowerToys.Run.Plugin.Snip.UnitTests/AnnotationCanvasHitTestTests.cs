@@ -56,4 +56,49 @@ public class AnnotationCanvasHitTestTests
             throw failure;
         }
     }
+
+    [TestMethod]
+    public void InlineTextBoxUsesThreadLocalStyleWithOverridesDefaultStyle()
+    {
+        Exception failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var parent = new System.Windows.Controls.Canvas { Width = 400, Height = 300 };
+                var canvas = new AnnotationCanvas
+                {
+                    Width = 400,
+                    Height = 300,
+                };
+                parent.Children.Add(canvas);
+                parent.Measure(new Size(400, 300));
+                parent.Arrange(new Rect(0, 0, 400, 300));
+
+                var method = typeof(AnnotationCanvas).GetMethod(
+                    "BeginInlineText",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                Assert.IsNotNull(method);
+                method.Invoke(canvas, [new Point(40, 40), null]);
+
+                Assert.AreEqual(2, parent.Children.Count);
+                var tb = parent.Children[1] as System.Windows.Controls.TextBox;
+                Assert.IsNotNull(tb);
+                Assert.IsTrue(tb.OverridesDefaultStyle);
+                Assert.IsNotNull(tb.Style);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure != null)
+        {
+            throw failure;
+        }
+    }
 }

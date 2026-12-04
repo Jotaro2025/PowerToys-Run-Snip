@@ -995,6 +995,8 @@ public sealed class AnnotationCanvas : FrameworkElement
             Foreground = new SolidColorBrush(CurrentStroke),
             CaretBrush = new SolidColorBrush(CurrentStroke),
             AcceptsReturn = false,
+            FocusVisualStyle = null,
+            Style = CreateInlineTextBoxStyle(),
         };
 
         if (initialText != null)
@@ -1125,5 +1127,29 @@ public sealed class AnnotationCanvas : FrameworkElement
         }
 
         InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Builds a thread-local <see cref="Style"/> for the inline <see cref="TextBox"/>
+    /// so it never resolves PowerToys Run's implicit <c>Application.Current</c>
+    /// Fluent theme style across dispatchers on the dedicated snip STA thread.
+    /// </summary>
+    private static Style CreateInlineTextBoxStyle()
+    {
+        const string xaml =
+            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
+            + "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='TextBox'>"
+            + "<Border Background='{TemplateBinding Background}' "
+            + "BorderBrush='{TemplateBinding BorderBrush}' "
+            + "BorderThickness='{TemplateBinding BorderThickness}' "
+            + "Padding='{TemplateBinding Padding}' SnapsToDevicePixels='True'>"
+            + "<Border x:Name='PART_ContentHost' Background='Transparent' SnapsToDevicePixels='True'/>"
+            + "</Border>"
+            + "</ControlTemplate>";
+
+        var style = new Style(typeof(TextBox));
+        style.Setters.Add(new Setter(FrameworkElement.OverridesDefaultStyleProperty, true));
+        style.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
+        return style;
     }
 }
