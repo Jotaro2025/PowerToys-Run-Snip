@@ -22,12 +22,21 @@ public sealed class TranslatorService : IDisposable
 {
     private readonly MozillaModelManager _modelManager;
     private readonly ConcurrentDictionary<string, Lazy<Task<TranslationEngine>>> _engines = new(StringComparer.OrdinalIgnoreCase);
+    private readonly int _maxConcurrentRuns;
 
     public MozillaModelManager ModelManager => _modelManager;
 
-    public TranslatorService(string? modelDir = null, string? configDir = null, bool offline = false, HttpClient? httpClient = null)
+    public TranslatorService(
+        string? modelDir = null,
+        string? configDir = null,
+        bool offline = false,
+        HttpClient? httpClient = null,
+        int maxConcurrentRuns = 0)
     {
         _modelManager = new MozillaModelManager(modelDir, configDir, offline, httpClient);
+        _maxConcurrentRuns = maxConcurrentRuns > 0
+            ? maxConcurrentRuns
+            : Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
     }
 
     public async Task PrewarmPairAsync(string fromLang, string toLang, CancellationToken ct = default)
@@ -94,7 +103,18 @@ public sealed class TranslatorService : IDisposable
         try
         {
             var paths = await _modelManager.EnsureModelAsync(fromLang, toLang, CancellationToken.None).ConfigureAwait(false);
-            return new TranslationEngine(paths, targetLang: toLang);
+            int threadsPerRun = Math.Clamp(Environment.ProcessorCount / _maxConcurrentRuns, 1, 4);
+            var sessionOptions = new Microsoft.ML.OnnxRuntime.SessionOptions
+            {
+                GraphOptimizationLevel = Microsoft.ML.OnnxRuntime.GraphOptimizationLevel.ORT_ENABLE_ALL,
+                IntraOpNumThreads = threadsPerRun,
+                InterOpNumThreads = 1,
+            };
+            return new TranslationEngine(
+                paths,
+                targetLang: toLang,
+                maxConcurrentRuns: _maxConcurrentRuns,
+                sessionOptions: sessionOptions);
         }
         catch
         {

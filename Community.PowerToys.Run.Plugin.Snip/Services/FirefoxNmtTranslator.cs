@@ -30,11 +30,11 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
     private readonly string _sourceLanguage;
     private readonly bool _offline;
     private readonly TranslatorService _service;
-    private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly object _disposeLock = new();
     private Task? _disposeTask;
     private volatile bool _disposed;
+    private int _activeCalls;
     private long _lastUsedUtcTicks = DateTime.UtcNow.Ticks;
 
     /// <summary>Raised when a model is about to be downloaded or loaded into memory.</summary>
@@ -49,8 +49,8 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         _service = new TranslatorService(modelDir: _modelDir, configDir: configDir, offline: _offline);
     }
 
-    /// <summary>True when a translation or prewarm currently holds the single-flight gate.</summary>
-    public bool IsBusy => _gate.CurrentCount == 0;
+    /// <summary>True when one or more translations or prewarms are currently in flight.</summary>
+    public bool IsBusy => Volatile.Read(ref _activeCalls) > 0;
 
     /// <summary>UTC time the last <see cref="TranslateAsync"/> call finished (or construction time).</summary>
     public DateTime LastUsedUtc => new(Interlocked.Read(ref _lastUsedUtcTicks), DateTimeKind.Utc);
@@ -100,11 +100,12 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         }
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
-        if (!await _gate.WaitAsync(0, linked.Token).ConfigureAwait(false))
+        if (IsBusy)
         {
             return;
         }
 
+        Interlocked.Increment(ref _activeCalls);
         try
         {
             if (!_disposed)
@@ -122,7 +123,7 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         finally
         {
             Interlocked.Exchange(ref _lastUsedUtcTicks, DateTime.UtcNow.Ticks);
-            _gate.Release();
+            Interlocked.Decrement(ref _activeCalls);
         }
     }
 
@@ -159,7 +160,7 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
         cancellationToken = linked.Token;
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        Interlocked.Increment(ref _activeCalls);
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -179,34 +180,34 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
                 return results;
             }
 
-            bool notifiedLoading = false;
+            int notifiedLoading = 0;
             int completed = 0;
             bool isAuto = string.Equals(effectiveSource, "auto", StringComparison.OrdinalIgnoreCase);
             string? explicitFrom = isAuto ? null : NormalizeSourceLanguage(effectiveSource);
 
-            foreach (var (index, text) in work)
+            async Task TranslateItemAsync((int Index, string Text) item)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                string fromLang = explicitFrom ?? DetectSourceLanguage(text, toLang);
+                string fromLang = explicitFrom ?? DetectSourceLanguage(item.Text, toLang);
                 if (string.Equals(fromLang, toLang, StringComparison.OrdinalIgnoreCase))
                 {
-                    results[index] = text;
-                    completed++;
-                    progress?.Report(new TranslatorProgress(completed, work.Count));
-                    continue;
+                    results[item.Index] = item.Text;
+                    int done = Interlocked.Increment(ref completed);
+                    progress?.Report(new TranslatorProgress(done, work.Count));
+                    return;
                 }
 
-                if (!notifiedLoading && !_service.ModelManager.IsLanguagePairInstalled(fromLang, toLang))
+                if (!_service.ModelManager.IsLanguagePairInstalled(fromLang, toLang)
+                    && Interlocked.Exchange(ref notifiedLoading, 1) == 0)
                 {
-                    notifiedLoading = true;
                     ModelLoading?.Invoke(this, EventArgs.Empty);
                 }
 
                 try
                 {
-                    results[index] = await _service
-                        .TranslateAsync(text, fromLang, toLang, isHtml: isHtml, cancellationToken)
+                    results[item.Index] = await _service
+                        .TranslateAsync(item.Text, fromLang, toLang, isHtml: isHtml, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException and not TranslatorException)
@@ -216,8 +217,23 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
                         ex);
                 }
 
-                completed++;
-                progress?.Report(new TranslatorProgress(completed, work.Count));
+                int count = Interlocked.Increment(ref completed);
+                progress?.Report(new TranslatorProgress(count, work.Count));
+            }
+
+            if (work.Count == 1)
+            {
+                await TranslateItemAsync(work[0]).ConfigureAwait(false);
+            }
+            else
+            {
+                var tasks = new Task[work.Count];
+                for (int i = 0; i < work.Count; i++)
+                {
+                    tasks[i] = TranslateItemAsync(work[i]);
+                }
+
+                await Task.WhenAll(tasks).ConfigureAwait(false);
             }
 
             return results;
@@ -225,7 +241,7 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         finally
         {
             Interlocked.Exchange(ref _lastUsedUtcTicks, DateTime.UtcNow.Ticks);
-            _gate.Release();
+            Interlocked.Decrement(ref _activeCalls);
         }
     }
 
@@ -588,13 +604,10 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
 
     private async Task DisposeCoreAsync()
     {
-        bool acquired = false;
-        try
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (Volatile.Read(ref _activeCalls) > 0 && DateTime.UtcNow < deadline)
         {
-            acquired = await _gate.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-        }
-        catch (ObjectDisposedException)
-        {
+            await Task.Delay(25).ConfigureAwait(false);
         }
 
         try
@@ -604,12 +617,6 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         catch (Exception ex)
         {
             Log.Warn($"Snip FirefoxNmt dispose warning: {ex.Message}", typeof(FirefoxNmtTranslator));
-        }
-
-        if (acquired)
-        {
-            _gate.Release();
-            _gate.Dispose();
         }
 
         _disposeCts.Dispose();
