@@ -62,6 +62,8 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
             Maximum = 100,
             Value = 0,
             IsIndeterminate = true,
+            FocusVisualStyle = null,
+            Style = CreateProgressBarStyle(),
         };
         root.Children.Add(_bar);
 
@@ -84,6 +86,8 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
             MinWidth = 88,
             Height = 28,
             IsCancel = true,
+            FocusVisualStyle = null,
+            Style = CreateButtonStyle(),
         };
         _cancelButton.Click += (sender, e) =>
         {
@@ -228,5 +232,38 @@ public sealed class OcrAssetsDownloadDialog : Window, IDisposable
     {
         double mb = bytes / (1024.0 * 1024.0);
         return mb.ToString("0.0", CultureInfo.CurrentCulture);
+    }
+
+    private static Style CreateButtonStyle()
+    {
+        const string xaml =
+            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'>"
+            + "<Border Background='#F3F3F6' BorderBrush='#D8D8DF' BorderThickness='1' CornerRadius='4' Padding='10,4'>"
+            + "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>"
+            + "</Border>"
+            + "</ControlTemplate>";
+
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(FrameworkElement.OverridesDefaultStyleProperty, true));
+        style.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
+        return style;
+    }
+
+    private static Style CreateProgressBarStyle()
+    {
+        const string xaml =
+            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
+            + "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ProgressBar'>"
+            + "<Border Background='#EAEAEF' CornerRadius='3' ClipToBounds='True'>"
+            + "<Grid x:Name='PART_Track'>"
+            + "<Border x:Name='PART_Indicator' Background='#0067C0' HorizontalAlignment='Left' CornerRadius='3'/>"
+            + "</Grid>"
+            + "</Border>"
+            + "</ControlTemplate>";
+
+        var style = new Style(typeof(ProgressBar));
+        style.Setters.Add(new Setter(FrameworkElement.OverridesDefaultStyleProperty, true));
+        style.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
+        return style;
     }
 }

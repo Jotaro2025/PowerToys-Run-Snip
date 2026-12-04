@@ -65,6 +65,8 @@ public sealed class ScrollStopStripWindow : Window
             Background = new SolidColorBrush(Color.FromRgb(220, 70, 70)),
             BorderThickness = new Thickness(0),
             Focusable = false,
+            FocusVisualStyle = null,
+            Style = CreateFlatButtonStyle(),
         };
         _stopButton.Click += (sender, e) =>
         {
@@ -261,5 +263,20 @@ public sealed class ScrollStopStripWindow : Window
     {
         _closing = true;
         base.OnClosed(e);
+    }
+
+    private static Style CreateFlatButtonStyle()
+    {
+        const string xaml =
+            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'>"
+            + "<Border Background='{TemplateBinding Background}' CornerRadius='4' Padding='{TemplateBinding Padding}'>"
+            + "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>"
+            + "</Border>"
+            + "</ControlTemplate>";
+
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(FrameworkElement.OverridesDefaultStyleProperty, true));
+        style.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
+        return style;
     }
 }
