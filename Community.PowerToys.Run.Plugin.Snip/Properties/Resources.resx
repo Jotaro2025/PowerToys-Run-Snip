@@ -1158,4 +1158,22 @@
   <data name="settings_local_api_pending_save" xml:space="preserve">
     <value>Click Save below to apply changes to the local API listener.</value>
   </data>
+  <data name="settings_apply" xml:space="preserve">
+    <value>Apply</value>
+  </data>
+  <data name="settings_applied" xml:space="preserve">
+    <value>Settings saved and applied.</value>
+  </data>
+  <data name="settings_local_api_restart" xml:space="preserve">
+    <value>Start / Restart</value>
+  </data>
+  <data name="settings_local_api_test" xml:space="preserve">
+    <value>Test /health</value>
+  </data>
+  <data name="settings_local_api_copied_token" xml:space="preserve">
+    <value>Token copied to clipboard.</value>
+  </data>
+  <data name="settings_local_api_copied_url" xml:space="preserve">
+    <value>Endpoint URL copied to clipboard.</value>
+  </data>
 </root>

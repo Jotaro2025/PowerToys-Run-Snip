@@ -1158,4 +1158,22 @@
   <data name="settings_local_api_pending_save" xml:space="preserve">
     <value>更改了开关或端口后，请点击下方「保存」以生效。</value>
   </data>
+  <data name="settings_apply" xml:space="preserve">
+    <value>应用</value>
+  </data>
+  <data name="settings_applied" xml:space="preserve">
+    <value>设置已保存并生效。</value>
+  </data>
+  <data name="settings_local_api_restart" xml:space="preserve">
+    <value>启动 / 重启</value>
+  </data>
+  <data name="settings_local_api_test" xml:space="preserve">
+    <value>测试 /health</value>
+  </data>
+  <data name="settings_local_api_copied_token" xml:space="preserve">
+    <value>已复制 Token。</value>
+  </data>
+  <data name="settings_local_api_copied_url" xml:space="preserve">
+    <value>已复制接口地址。</value>
+  </data>
 </root>

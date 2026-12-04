@@ -53,6 +53,11 @@ public sealed partial class SnipSettingsWindow : Window
     private System.Windows.Shapes.Ellipse _localApiDot = null!;
     private TextBlock _localApiMetrics = null!;
     private TextBlock _localApiEndpoints = null!;
+    private TextBlock _localApiFeedback = null!;
+    private TextBlock _footerStatus = null!;
+    private System.Windows.Threading.DispatcherTimer? _apiStatusTimer;
+    private bool _suppressApiLiveApply;
+    private bool _appliedOnce;
     private Border _firefoxNmtPanel = null!;
     private TextBox _fnmtModelDir = null!;
     private ComboBox _fnmtSourceLang = null!;
@@ -95,6 +100,22 @@ public sealed partial class SnipSettingsWindow : Window
         BuildUi();
         LoadDraftIntoUi();
         UpdateTranslateVisibility();
+
+        _apiStatusTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(2),
+        };
+        _apiStatusTimer.Tick += (_, _) => UpdateLocalApiStatus();
+        _apiStatusTimer.Start();
+
+        Closed += (_, _) =>
+        {
+            _apiStatusTimer?.Stop();
+            if (DialogResult != true && !_appliedOnce)
+            {
+                LocalTranslationApi.Apply(_target);
+            }
+        };
     }
 
     /// <summary>Rebuilds chrome + tabs from current resource culture (live language switch).</summary>
@@ -134,15 +155,33 @@ public sealed partial class SnipSettingsWindow : Window
             Close();
         };
 
+        var apply = SecondaryButton(Properties.Resources.settings_apply);
+        apply.MinWidth = 88;
+        apply.Height = 32;
+        apply.Margin = new Thickness(0, 0, 8, 0);
+        apply.Click += (_, _) => OnSave(closeWindow: false);
+
         var save = PrimaryButton(Properties.Resources.settings_save);
         save.MinWidth = 96;
         save.Height = 32;
         save.IsDefault = true;
-        save.Click += (_, _) => OnSave();
+        save.Click += (_, _) => OnSave(closeWindow: true);
 
         buttons.Children.Add(cancel);
+        buttons.Children.Add(apply);
         buttons.Children.Add(save);
-        footer.Child = buttons;
+
+        _footerStatus = new TextBlock
+        {
+            Foreground = new SolidColorBrush(Color.FromRgb(40, 125, 65)),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var footerRow = new DockPanel();
+        DockPanel.SetDock(buttons, Dock.Right);
+        footerRow.Children.Add(buttons);
+        footerRow.Children.Add(_footerStatus);
+        footer.Child = footerRow;
         root.Children.Add(footer);
 
         _tabs = new TabControl

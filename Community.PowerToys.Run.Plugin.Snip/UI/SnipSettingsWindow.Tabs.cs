@@ -172,8 +172,8 @@ public sealed partial class SnipSettingsWindow
         {
             Content = Properties.Resources.opt_local_api_enabled_label,
         };
-        _localApiEnabled.Checked += (_, _) => UpdateLocalApiStatus();
-        _localApiEnabled.Unchecked += (_, _) => UpdateLocalApiStatus();
+        _localApiEnabled.Checked += (_, _) => OnLocalApiEnabledChanged();
+        _localApiEnabled.Unchecked += (_, _) => OnLocalApiEnabledChanged();
         _localApiPort = NumberBox();
         _localApiPort.TextChanged += (_, _) => UpdateLocalApiStatus();
         _localApiToken = CreateTextBox(readOnly: true);
@@ -209,6 +209,7 @@ public sealed partial class SnipSettingsWindow
             try
             {
                 Clipboard.SetText(_localApiToken.Text ?? string.Empty);
+                ShowLocalApiFeedback(Properties.Resources.settings_local_api_copied_token, isError: false);
             }
             catch (Exception ex)
             {
@@ -240,14 +241,31 @@ public sealed partial class SnipSettingsWindow
             Fill = new SolidColorBrush(Color.FromRgb(140, 140, 148)),
         };
 
+        var restart = SecondaryButton(Properties.Resources.settings_local_api_restart);
+        restart.Padding = new Thickness(8, 2, 8, 2);
+        restart.FontSize = 11.5;
+        restart.Margin = new Thickness(0, 0, 6, 0);
+        restart.Click += (_, _) => ApplyLocalApiFromUi();
+
+        var testBtn = SecondaryButton(Properties.Resources.settings_local_api_test);
+        testBtn.Padding = new Thickness(8, 2, 8, 2);
+        testBtn.FontSize = 11.5;
+        testBtn.Margin = new Thickness(0, 0, 6, 0);
+        testBtn.Click += async (_, _) => await TestLocalApiHealthAsync().ConfigureAwait(true);
+
         var refresh = SecondaryButton(Properties.Resources.settings_local_api_refresh);
         refresh.Padding = new Thickness(8, 2, 8, 2);
         refresh.FontSize = 11.5;
         refresh.Click += (_, _) => UpdateLocalApiStatus();
-        DockPanel.SetDock(refresh, Dock.Right);
+
+        var headerActions = new StackPanel { Orientation = Orientation.Horizontal };
+        headerActions.Children.Add(restart);
+        headerActions.Children.Add(testBtn);
+        headerActions.Children.Add(refresh);
+        DockPanel.SetDock(headerActions, Dock.Right);
 
         var headerRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-        headerRow.Children.Add(refresh);
+        headerRow.Children.Add(headerActions);
         headerRow.Children.Add(_localApiDot);
         headerRow.Children.Add(new TextBlock
         {
@@ -285,6 +303,14 @@ public sealed partial class SnipSettingsWindow
         btnRow.Children.Add(copyImme);
         btnRow.Children.Add(copyDeeplx);
 
+        _localApiFeedback = new TextBlock
+        {
+            FontSize = 11.5,
+            Margin = new Thickness(0, 6, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+
         var panel = new StackPanel();
         panel.Children.Add(headerRow);
         panel.Children.Add(_localApiStatus);
@@ -298,6 +324,7 @@ public sealed partial class SnipSettingsWindow
         });
         panel.Children.Add(_localApiEndpoints);
         panel.Children.Add(btnRow);
+        panel.Children.Add(_localApiFeedback);
 
         return new Border
         {
@@ -320,11 +347,80 @@ public sealed partial class SnipSettingsWindow
         try
         {
             Clipboard.SetText(url);
+            ShowLocalApiFeedback(Properties.Resources.settings_local_api_copied_url, isError: false);
         }
         catch (Exception ex)
         {
             Log.Warn($"Snip local API endpoint copy failed: {ex.Message}", typeof(SnipSettingsWindow));
         }
+    }
+
+    private void OnLocalApiEnabledChanged()
+    {
+        if (_suppressApiLiveApply)
+        {
+            UpdateLocalApiStatus();
+            return;
+        }
+
+        if (_localApiEnabled.IsChecked == true && string.IsNullOrWhiteSpace(_localApiToken.Text))
+        {
+            _localApiToken.Text = LocalTranslationApi.GenerateToken();
+        }
+
+        ApplyLocalApiFromUi();
+    }
+
+    private void ApplyLocalApiFromUi()
+    {
+        _draft.LocalApiEnabled = _localApiEnabled.IsChecked == true;
+        _draft.LocalApiPort = int.TryParse(
+            _localApiPort.Text?.Trim(),
+            System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out int port)
+            ? Math.Clamp(port, 1024, 65535)
+            : _draft.LocalApiPort;
+        _draft.LocalApiToken = _localApiToken.Text?.Trim() ?? string.Empty;
+        if (_draft.LocalApiEnabled && string.IsNullOrEmpty(_draft.LocalApiToken))
+        {
+            _draft.LocalApiToken = LocalTranslationApi.GenerateToken();
+            _localApiToken.Text = _draft.LocalApiToken;
+        }
+
+        _draft.LocalApiAllowedOrigins = _localApiOrigins.Text?.Trim() ?? string.Empty;
+        LocalTranslationApi.Apply(_draft);
+        UpdateLocalApiStatus();
+    }
+
+    private async System.Threading.Tasks.Task TestLocalApiHealthAsync()
+    {
+        int port = int.TryParse(_localApiPort?.Text?.Trim(), out int p) && p is >= 1024 and <= 65535 ? p : 17853;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+            string body = await http.GetStringAsync(new Uri($"http://127.0.0.1:{port}/health")).ConfigureAwait(true);
+            sw.Stop();
+            ShowLocalApiFeedback($"✓ 200 OK ({sw.ElapsedMilliseconds} ms): {body}", isError: false);
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            ShowLocalApiFeedback($"✗ {ex.Message}", isError: true);
+        }
+    }
+
+    private void ShowLocalApiFeedback(string message, bool isError)
+    {
+        if (_localApiFeedback == null)
+        {
+            return;
+        }
+
+        _localApiFeedback.Text = message;
+        _localApiFeedback.Foreground = new SolidColorBrush(isError ? Color.FromRgb(180, 60, 40) : Color.FromRgb(34, 130, 65));
+        _localApiFeedback.Visibility = Visibility.Visible;
     }
 
     private void UpdateLocalApiStatus()

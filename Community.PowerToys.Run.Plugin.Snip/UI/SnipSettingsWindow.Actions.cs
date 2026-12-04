@@ -47,10 +47,19 @@ public sealed partial class SnipSettingsWindow
         _targetLang.Text = _draft.TargetLanguage ?? string.Empty;
         _translationCache.IsChecked = _draft.TranslationCacheEnabled;
         _prewarmTranslator.IsChecked = _draft.PrewarmTranslatorOnTranslate;
-        _localApiEnabled.IsChecked = _draft.LocalApiEnabled;
-        _localApiPort.Text = _draft.LocalApiPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _localApiToken.Text = _draft.LocalApiToken ?? string.Empty;
-        _localApiOrigins.Text = _draft.LocalApiAllowedOrigins ?? string.Empty;
+        _suppressApiLiveApply = true;
+        try
+        {
+            _localApiEnabled.IsChecked = _draft.LocalApiEnabled;
+            _localApiPort.Text = _draft.LocalApiPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _localApiToken.Text = _draft.LocalApiToken ?? string.Empty;
+            _localApiOrigins.Text = _draft.LocalApiAllowedOrigins ?? string.Empty;
+        }
+        finally
+        {
+            _suppressApiLiveApply = false;
+        }
+
         UpdateLocalApiStatus();
         UpdateTranslationCacheStatus(cleared: false);
         _fnmtModelDir.Text = _draft.FirefoxNmtModelDir ?? string.Empty;
@@ -60,7 +69,7 @@ public sealed partial class SnipSettingsWindow
         RefreshInstalledFirefoxNmtPacks();
     }
 
-    private void OnSave()
+    private void OnSave(bool closeWindow)
     {
         if (!int.TryParse(_delayMs.Text?.Trim(), out var delay) || delay < 0)
         {
@@ -90,9 +99,20 @@ public sealed partial class SnipSettingsWindow
         }
 
         _target.CopyFrom(_draft);
+        _appliedOnce = true;
         UiLanguageHelper.Apply(_target.UiLanguage);
         LocalTranslationApi.Apply(_target);
         UpdateLocalApiStatus();
+
+        if (!closeWindow)
+        {
+            if (_footerStatus != null)
+            {
+                _footerStatus.Text = Properties.Resources.settings_applied;
+            }
+
+            return;
+        }
 
         DialogResult = true;
         Close();

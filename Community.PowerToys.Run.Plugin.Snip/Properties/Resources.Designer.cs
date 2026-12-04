@@ -2598,5 +2598,17 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         internal static string settings_local_api_copy_deeplx => ResourceManager.GetString("settings_local_api_copy_deeplx", resourceCulture);
 
         internal static string settings_local_api_pending_save => ResourceManager.GetString("settings_local_api_pending_save", resourceCulture);
+
+        internal static string settings_apply => ResourceManager.GetString("settings_apply", resourceCulture);
+
+        internal static string settings_applied => ResourceManager.GetString("settings_applied", resourceCulture);
+
+        internal static string settings_local_api_restart => ResourceManager.GetString("settings_local_api_restart", resourceCulture);
+
+        internal static string settings_local_api_test => ResourceManager.GetString("settings_local_api_test", resourceCulture);
+
+        internal static string settings_local_api_copied_token => ResourceManager.GetString("settings_local_api_copied_token", resourceCulture);
+
+        internal static string settings_local_api_copied_url => ResourceManager.GetString("settings_local_api_copied_url", resourceCulture);
     }
 }
