@@ -68,19 +68,10 @@ public sealed class SnipSettings
     /// </summary>
     public string WindowsOcrLanguage { get; set; } = "auto";
 
-    /// <summary>Translator used by the image-translate toolbar action.</summary>
-    public TranslatorProvider TranslatorProvider { get; set; } = TranslatorProvider.Off;
+    /// <summary>Translator used by the image-translate toolbar action (defaults to Firefox NMT).</summary>
+    public TranslatorProvider TranslatorProvider { get; set; } = TranslatorProvider.FirefoxNmt;
 
-    /// <summary>Model name for <see cref="TranslatorProvider.BilibiliIndex"/>.</summary>
-    public string BilibiliModel { get; set; } = Services.TranslatorFactory.DefaultBilibiliModel;
-
-    /// <summary>
-    /// When true and the active provider supports multimodal vision input, send the
-    /// screenshot directly to the API instead of running local OCR + image repainting.
-    /// </summary>
-    public bool DirectImageTranslate { get; set; }
-
-    /// <summary>Target language name passed to the translator prompt (free text).</summary>
+    /// <summary>Target language name passed to the translator (free text).</summary>
     public string TargetLanguage { get; set; } = "简体中文";
 
     /// <summary>
@@ -90,14 +81,14 @@ public sealed class SnipSettings
     public bool TranslationCacheEnabled { get; set; } = true;
 
     /// <summary>
-    /// Start loading the in-process HyMT model as soon as the image-translate
+    /// Start loading the in-process Firefox NMT model as soon as the image-translate
     /// window opens (in parallel with OCR) instead of waiting for the first
-    /// translation request. Default on; other providers need no preload.
+    /// translation request. Default on.
     /// </summary>
     public bool PrewarmTranslatorOnTranslate { get; set; } = true;
 
     /// <summary>
-    /// Expose the in-process HyMT2Sharp translator on a loopback HTTP endpoint
+    /// Expose the in-process Firefox NMT translator on a loopback HTTP endpoint
     /// for browser extensions. Off by default (network surface).
     /// </summary>
     public bool LocalApiEnabled { get; set; }
@@ -123,38 +114,17 @@ public sealed class SnipSettings
     /// </summary>
     public string UiLanguage { get; set; } = string.Empty;
 
-    /// <summary>OpenAI-compatible API base URL, e.g. http://127.0.0.1:8080/v1.</summary>
-    public string HttpBaseUrl { get; set; } = "http://127.0.0.1:8080/v1";
+    /// <summary>Model cache directory for Firefox NMT (empty = %LocalAppData%\firefoxnmt\models).</summary>
+    public string FirefoxNmtModelDir { get; set; } = string.Empty;
 
-    /// <summary>Optional Bearer API key for the HTTP translator.</summary>
-    public string HttpApiKey { get; set; } = string.Empty;
+    /// <summary>Source language for Firefox NMT (<c>auto</c> = auto-detect, or language code like <c>en</c>, <c>ja</c>).</summary>
+    public string FirefoxNmtSourceLanguage { get; set; } = "auto";
 
-    /// <summary>Model name sent in the chat completions request.</summary>
-    public string HttpModel { get; set; } = "hy-mt2";
+    /// <summary>When true, Firefox NMT only uses locally cached models and never accesses the network.</summary>
+    public bool FirefoxNmtOfflineMode { get; set; }
 
-    /// <summary>Tencent Cloud API SecretId (TMT translator).</summary>
-    public string TencentSecretId { get; set; } = string.Empty;
-
-    /// <summary>Tencent Cloud API SecretKey (TMT translator).</summary>
-    public string TencentSecretKey { get; set; } = string.Empty;
-
-    /// <summary>Tencent Cloud TMT region, e.g. <c>ap-guangzhou</c> or <c>ap-beijing</c>.</summary>
-    public string TencentRegion { get; set; } = "ap-guangzhou";
-
-    /// <summary>Path to a Hy-MT2 GGUF file (required when provider is HyMT2Sharp).</summary>
-    public string HyMtGgufPath { get; set; } = string.Empty;
-
-    /// <summary>HyMT2Sharp backend selection.</summary>
-    public HyMtBackendKind HyMtBackend { get; set; } = HyMtBackendKind.Auto;
-
-    /// <summary>
-    /// Optional HTTPS URL for the recommended GGUF, tried before ModelScope / mirrors.
-    /// Empty keeps the default China-friendly chain.
-    /// </summary>
-    public string HyMtCustomDownloadUrl { get; set; } = string.Empty;
-
-    /// <summary>Unload the cached HyMT model after this many idle minutes (0 = never, max 240).</summary>
-    public int HyMtIdleUnloadMinutes { get; set; } = 10;
+    /// <summary>Unload cached Firefox NMT ONNX sessions after this many idle minutes (0 = never, max 240).</summary>
+    public int FirefoxNmtIdleUnloadMinutes { get; set; } = 10;
 
     /// <summary>
     /// When true, quietly query GitHub Releases for a newer tag than <c>plugin.json</c>.
@@ -225,8 +195,6 @@ public sealed class SnipSettings
             PrewarmOcrOnCapture = PrewarmOcrOnCapture,
             WindowsOcrLanguage = WindowsOcrLanguage,
             TranslatorProvider = TranslatorProvider,
-            BilibiliModel = BilibiliModel,
-            DirectImageTranslate = DirectImageTranslate,
             TargetLanguage = TargetLanguage,
             TranslationCacheEnabled = TranslationCacheEnabled,
             PrewarmTranslatorOnTranslate = PrewarmTranslatorOnTranslate,
@@ -235,16 +203,10 @@ public sealed class SnipSettings
             LocalApiToken = LocalApiToken,
             LocalApiAllowedOrigins = LocalApiAllowedOrigins,
             UiLanguage = UiLanguage,
-            HttpBaseUrl = HttpBaseUrl,
-            HttpApiKey = HttpApiKey,
-            HttpModel = HttpModel,
-            TencentSecretId = TencentSecretId,
-            TencentSecretKey = TencentSecretKey,
-            TencentRegion = TencentRegion,
-            HyMtGgufPath = HyMtGgufPath,
-            HyMtBackend = HyMtBackend,
-            HyMtCustomDownloadUrl = HyMtCustomDownloadUrl,
-            HyMtIdleUnloadMinutes = HyMtIdleUnloadMinutes,
+            FirefoxNmtModelDir = FirefoxNmtModelDir,
+            FirefoxNmtSourceLanguage = FirefoxNmtSourceLanguage,
+            FirefoxNmtOfflineMode = FirefoxNmtOfflineMode,
+            FirefoxNmtIdleUnloadMinutes = FirefoxNmtIdleUnloadMinutes,
             CheckForUpdates = CheckForUpdates,
             VerboseScrollLogging = VerboseScrollLogging,
             LastStrokeColorHex = LastStrokeColorHex,
@@ -269,8 +231,6 @@ public sealed class SnipSettings
         PrewarmOcrOnCapture = other.PrewarmOcrOnCapture;
         WindowsOcrLanguage = other.WindowsOcrLanguage;
         TranslatorProvider = other.TranslatorProvider;
-        BilibiliModel = other.BilibiliModel;
-        DirectImageTranslate = other.DirectImageTranslate;
         TargetLanguage = other.TargetLanguage;
         TranslationCacheEnabled = other.TranslationCacheEnabled;
         PrewarmTranslatorOnTranslate = other.PrewarmTranslatorOnTranslate;
@@ -279,16 +239,10 @@ public sealed class SnipSettings
         LocalApiToken = other.LocalApiToken;
         LocalApiAllowedOrigins = other.LocalApiAllowedOrigins;
         UiLanguage = other.UiLanguage;
-        HttpBaseUrl = other.HttpBaseUrl;
-        HttpApiKey = other.HttpApiKey;
-        HttpModel = other.HttpModel;
-        TencentSecretId = other.TencentSecretId;
-        TencentSecretKey = other.TencentSecretKey;
-        TencentRegion = other.TencentRegion;
-        HyMtGgufPath = other.HyMtGgufPath;
-        HyMtBackend = other.HyMtBackend;
-        HyMtCustomDownloadUrl = other.HyMtCustomDownloadUrl;
-        HyMtIdleUnloadMinutes = other.HyMtIdleUnloadMinutes;
+        FirefoxNmtModelDir = other.FirefoxNmtModelDir;
+        FirefoxNmtSourceLanguage = other.FirefoxNmtSourceLanguage;
+        FirefoxNmtOfflineMode = other.FirefoxNmtOfflineMode;
+        FirefoxNmtIdleUnloadMinutes = other.FirefoxNmtIdleUnloadMinutes;
         CheckForUpdates = other.CheckForUpdates;
         VerboseScrollLogging = other.VerboseScrollLogging;
         LastStrokeColorHex = other.LastStrokeColorHex;

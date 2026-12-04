@@ -62,10 +62,10 @@ public static class WeChatOcrService
 
     /// <summary>
     /// Idle auto-recycle for the shared component's WeChatOCR.exe child process,
-    /// mirroring <see cref="HyMT2SharpTranslatorCache.ConfigureIdleUnload(int)"/>
+    /// mirroring <see cref="FirefoxNmtTranslatorCache.ConfigureIdleUnload(int)"/>
     /// semantics (same setting drives both; 0 disables).
     /// </summary>
-    private static TimeSpan _idleTimeout = TimeSpan.FromMinutes(HyMT2SharpTranslatorCache.DefaultIdleUnloadMinutes);
+    private static TimeSpan _idleTimeout = TimeSpan.FromMinutes(FirefoxNmtTranslatorCache.DefaultIdleUnloadMinutes);
     private static DateTime _lastUseUtc = DateTime.UtcNow;
     private static Timer? _idleTimer;
 
@@ -126,12 +126,11 @@ public static class WeChatOcrService
 
     /// <summary>
     /// Sets idle auto-recycle in minutes for the WeChatOCR.exe child process
-    /// (0 = off, clamped to 0–<see cref="HyMT2SharpTranslatorCache.MaxIdleUnloadMinutes"/>).
-    /// Mirrors the HyMT model idle-unload setting.
+    /// (0 = off, clamped to 0–<see cref="FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes"/>).
     /// </summary>
     public static void ConfigureIdleRecycle(int minutes)
     {
-        int m = Math.Clamp(minutes, 0, HyMT2SharpTranslatorCache.MaxIdleUnloadMinutes);
+        int m = Math.Clamp(minutes, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes);
         _idleTimeout = m == 0 ? TimeSpan.Zero : TimeSpan.FromMinutes(m);
         EnsureIdleTimer();
     }

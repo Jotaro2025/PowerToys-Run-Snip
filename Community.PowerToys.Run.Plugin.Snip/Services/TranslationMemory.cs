@@ -74,14 +74,9 @@ public static class TranslationMemory
 
         return settings.TranslatorProvider switch
         {
-            TranslatorProvider.HyMT2Sharp => string.Create(
+            TranslatorProvider.FirefoxNmt => string.Create(
                 System.Globalization.CultureInfo.InvariantCulture,
-                $"v2:hymt:{ModelFileIdentity.Build(settings.HyMtGgufPath)}:{(int)settings.HyMtBackend}"),
-            TranslatorProvider.HttpOpenAi => "v2:http:" + EndpointIdentity(settings.HttpBaseUrl) + "|" + (settings.HttpModel ?? string.Empty).Trim(),
-            TranslatorProvider.Tencent => "v2:tencent:" + (settings.TencentRegion ?? string.Empty).Trim(),
-            TranslatorProvider.BilibiliIndex => "v2:bili:" + (string.IsNullOrWhiteSpace(settings.BilibiliModel)
-                ? TranslatorFactory.DefaultBilibiliModel
-                : settings.BilibiliModel.Trim()),
+                $"v2:firefoxnmt:{(string.IsNullOrWhiteSpace(settings.FirefoxNmtSourceLanguage) ? "auto" : settings.FirefoxNmtSourceLanguage.Trim().ToLowerInvariant())}"),
             _ => "off",
         };
     }

@@ -43,6 +43,7 @@ public static class SnipController
 
     /// <summary>True while a snip editor overlay session is running (UI STA).</summary>
     private static bool _sessionActive;
+    private static TextTranslateWindow? _textTranslateWindow;
 
     /// <summary>
     /// Kicks off a screenshot. Returns immediately; <paramref name="notify"/> is
@@ -169,6 +170,67 @@ public static class SnipController
         {
             onSaved?.Invoke();
         }
+    }
+
+    /// <summary>
+    /// Opens (or activates) the standalone text translation window on the host
+    /// dispatcher (or snip STA if headless).
+    /// </summary>
+    public static void ShowTextTranslateWindow(SnipSettings settings, string? initialText = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var host = System.Windows.Application.Current?.Dispatcher;
+        if (host != null)
+        {
+            host.BeginInvoke(
+                new Action(() => ShowTextTranslateWindowCore(settings, initialText, setOwner: true)),
+                DispatcherPriority.Normal);
+            return;
+        }
+
+        InvokeOnUiThread(() => ShowTextTranslateWindowCore(settings, initialText, setOwner: false));
+    }
+
+    private static void ShowTextTranslateWindowCore(SnipSettings settings, string? initialText, bool setOwner)
+    {
+        UiLanguageHelper.Apply(settings.UiLanguage);
+        if (_textTranslateWindow != null && _textTranslateWindow.IsLoaded)
+        {
+            if (_textTranslateWindow.WindowState == System.Windows.WindowState.Minimized)
+            {
+                _textTranslateWindow.WindowState = System.Windows.WindowState.Normal;
+            }
+
+            _textTranslateWindow.Activate();
+            if (!string.IsNullOrWhiteSpace(initialText))
+            {
+                _textTranslateWindow.SetSourceAndTranslate(initialText);
+            }
+
+            return;
+        }
+
+        var window = new TextTranslateWindow(settings, initialText);
+        if (setOwner)
+        {
+            var main = System.Windows.Application.Current?.MainWindow;
+            if (main != null && main.Dispatcher.CheckAccess() && main.IsVisible)
+            {
+                window.Owner = main;
+            }
+        }
+
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_textTranslateWindow, window))
+            {
+                _textTranslateWindow = null;
+            }
+        };
+        _textTranslateWindow = window;
+        window.Show();
+        window.Activate();
     }
 
     private static Dispatcher EnsureUiDispatcher()

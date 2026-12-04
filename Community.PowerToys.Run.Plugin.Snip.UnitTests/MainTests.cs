@@ -57,13 +57,25 @@ public class MainTests
 
         var results = main.Query(new Query(string.Empty));
 
-        Assert.HasCount(4, results);
+        Assert.HasCount(5, results);
         Assert.AreEqual(Properties.Resources.cmd_region_title, results[0].Title);
         Assert.AreEqual(Properties.Resources.cmd_window_title, results[1].Title);
         Assert.AreEqual(Properties.Resources.cmd_fullscreen_title, results[2].Title);
-        Assert.AreEqual(Properties.Resources.cmd_settings_title, results[3].Title);
+        Assert.AreEqual(Properties.Resources.cmd_text_translate_title, results[3].Title);
+        Assert.AreEqual(Properties.Resources.cmd_settings_title, results[4].Title);
         Assert.IsNotNull(results[0].Action);
-        Assert.IsNotNull(results[3].Action);
+        Assert.IsNotNull(results[4].Action);
+    }
+
+    [TestMethod]
+    public void QueryWithInlineTranslatePrefixReturnsTextTranslateCommand()
+    {
+        var main = CreateMain();
+
+        var results = main.Query(new Query("t hello world"));
+
+        Assert.HasCount(1, results);
+        StringAssert.Contains(results[0].Title, "hello world");
     }
 
     [TestMethod]
@@ -148,8 +160,8 @@ public class MainTests
         // (+1 CheckForUpdates #79, +1 VerboseScrollLogging #82 since the original 21,
         //  +OcrBackend, +TranslationCacheEnabled, +PrewarmOcrOnCapture,
         //  +PrewarmTranslatorOnTranslate, +LocalApiEnabled/Port/Token/Origins,
-        //  +BilibiliModel, +DirectImageTranslate).
-        Assert.HasCount(34, main.AdditionalOptions.ToList());
+        //  +5 FirefoxNmt options; HyMT/HTTP/Bilibili removed).
+        Assert.HasCount(28, main.AdditionalOptions.ToList());
     }
 
     [TestMethod]

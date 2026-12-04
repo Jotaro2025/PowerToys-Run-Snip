@@ -60,7 +60,12 @@ public static class LocalTranslationApi
             }
 
             StopLocked();
-            var server = new LocalTranslationApiServer(port, token, origins, TranslateWithLocalEngineAsync);
+            var server = new LocalTranslationApiServer(
+                port,
+                token,
+                origins,
+                TranslateWithLocalEngineAsync,
+                TranslateWithMTranOptionsAsync);
             server.Start();
             _server = server;
             _serverSignature = signature;
@@ -148,37 +153,43 @@ public static class LocalTranslationApi
         });
     }
 
-    private static async Task<IReadOnlyList<string>> TranslateWithLocalEngineAsync(
+    private static Task<IReadOnlyList<string>> TranslateWithLocalEngineAsync(
         IReadOnlyList<string> texts,
         string targetLanguage,
         CancellationToken cancellationToken)
+        => TranslateWithMTranOptionsAsync(texts, fromLanguage: null, targetLanguage, isHtml: false, cancellationToken);
+
+    private static async Task<IReadOnlyList<string>> TranslateWithMTranOptionsAsync(
+        IReadOnlyList<string> texts,
+        string? fromLanguage,
+        string targetLanguage,
+        bool isHtml,
+        CancellationToken cancellationToken)
     {
         var settings = Volatile.Read(ref _settings);
-        if (settings == null || settings.TranslatorProvider != TranslatorProvider.HyMT2Sharp)
+        if (settings == null || settings.TranslatorProvider != TranslatorProvider.FirefoxNmt)
         {
             throw new LocalApiUnavailableException(Properties.Resources.local_api_err_provider);
         }
 
-        string? resolved = HyMtModelDownloader.ResolveGgufPath(settings);
-        if (string.IsNullOrEmpty(resolved))
+        FirefoxNmtTranslatorCache.ConfigureIdleUnload(settings.FirefoxNmtIdleUnloadMinutes);
+        var translator = FirefoxNmtTranslatorCache.GetOrCreate(
+            settings.FirefoxNmtModelDir,
+            settings.FirefoxNmtSourceLanguage,
+            settings.FirefoxNmtOfflineMode);
+
+        string effectiveTarget = string.IsNullOrWhiteSpace(targetLanguage) ? settings.TargetLanguage : targetLanguage.Trim();
+        if (!isHtml && (string.IsNullOrWhiteSpace(fromLanguage) || string.Equals(fromLanguage.Trim(), "auto", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new LocalApiUnavailableException(Properties.Resources.local_api_err_model);
+            var requestSettings = settings.Clone();
+            requestSettings.TargetLanguage = effectiveTarget;
+            return await TranslationPipeline
+                .TranslateAsync(translator, requestSettings, texts, progress: null, cancellationToken)
+                .ConfigureAwait(false);
         }
 
-        HyMT2SharpTranslatorCache.ConfigureIdleUnload(settings.HyMtIdleUnloadMinutes);
-        var translator = HyMT2SharpTranslatorCache.GetOrCreate(resolved, settings.HyMtBackend);
-
-        // Per-request target language: the pipeline uses Settings.TargetLanguage
-        // for both the prompt and the cache key, so clone instead of mutating.
-        var requestSettings = settings.Clone();
-        requestSettings.HyMtGgufPath = resolved;
-        if (!string.IsNullOrWhiteSpace(targetLanguage))
-        {
-            requestSettings.TargetLanguage = targetLanguage.Trim();
-        }
-
-        return await TranslationPipeline
-            .TranslateAsync(translator, requestSettings, texts, progress: null, cancellationToken)
+        return await translator
+            .TranslateWithOptionsAsync(texts, fromLanguage, effectiveTarget, isHtml, progress: null, cancellationToken)
             .ConfigureAwait(false);
     }
 }

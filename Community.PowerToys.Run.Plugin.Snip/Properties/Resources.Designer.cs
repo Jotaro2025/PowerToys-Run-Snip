@@ -2506,5 +2506,83 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         internal static string tr_busy_vision => ResourceManager.GetString("tr_busy_vision", resourceCulture);
 
         internal static string tr_status_vision_done => ResourceManager.GetString("tr_status_vision_done", resourceCulture);
+
+        internal static string opt_tr_provider_firefox_nmt => ResourceManager.GetString("opt_tr_provider_firefox_nmt", resourceCulture);
+
+        internal static string opt_tr_fnmt_dir_label => ResourceManager.GetString("opt_tr_fnmt_dir_label", resourceCulture);
+
+        internal static string opt_tr_fnmt_dir_desc => ResourceManager.GetString("opt_tr_fnmt_dir_desc", resourceCulture);
+
+        internal static string opt_tr_fnmt_src_label => ResourceManager.GetString("opt_tr_fnmt_src_label", resourceCulture);
+
+        internal static string opt_tr_fnmt_src_desc => ResourceManager.GetString("opt_tr_fnmt_src_desc", resourceCulture);
+
+        internal static string opt_tr_fnmt_offline_label => ResourceManager.GetString("opt_tr_fnmt_offline_label", resourceCulture);
+
+        internal static string opt_tr_fnmt_offline_desc => ResourceManager.GetString("opt_tr_fnmt_offline_desc", resourceCulture);
+
+        internal static string opt_tr_fnmt_idle_label => ResourceManager.GetString("opt_tr_fnmt_idle_label", resourceCulture);
+
+        internal static string opt_tr_fnmt_idle_desc => ResourceManager.GetString("opt_tr_fnmt_idle_desc", resourceCulture);
+
+        internal static string opt_tr_fnmt_unload_label => ResourceManager.GetString("opt_tr_fnmt_unload_label", resourceCulture);
+
+        internal static string opt_tr_fnmt_unload_desc => ResourceManager.GetString("opt_tr_fnmt_unload_desc", resourceCulture);
+
+        internal static string opt_tr_fnmt_unload_done => ResourceManager.GetString("opt_tr_fnmt_unload_done", resourceCulture);
+
+        internal static string tr_err_firefox_nmt_failed => ResourceManager.GetString("tr_err_firefox_nmt_failed", resourceCulture);
+
+        internal static string tr_err_firefox_nmt_lang => ResourceManager.GetString("tr_err_firefox_nmt_lang", resourceCulture);
+
+        internal static string settings_fnmt_section => ResourceManager.GetString("settings_fnmt_section", resourceCulture);
+
+        internal static string settings_fnmt_subtitle => ResourceManager.GetString("settings_fnmt_subtitle", resourceCulture);
+
+        internal static string settings_fnmt_open_dir => ResourceManager.GetString("settings_fnmt_open_dir", resourceCulture);
+
+        internal static string settings_fnmt_src_auto => ResourceManager.GetString("settings_fnmt_src_auto", resourceCulture);
+
+        internal static string settings_fnmt_packs_title => ResourceManager.GetString("settings_fnmt_packs_title", resourceCulture);
+
+        internal static string settings_fnmt_packs_none => ResourceManager.GetString("settings_fnmt_packs_none", resourceCulture);
+
+        internal static string settings_fnmt_packs_refresh => ResourceManager.GetString("settings_fnmt_packs_refresh", resourceCulture);
+
+        internal static string settings_fnmt_packs_download => ResourceManager.GetString("settings_fnmt_packs_download", resourceCulture);
+
+        internal static string settings_fnmt_packs_downloading => ResourceManager.GetString("settings_fnmt_packs_downloading", resourceCulture);
+
+        internal static string settings_fnmt_packs_download_ok => ResourceManager.GetString("settings_fnmt_packs_download_ok", resourceCulture);
+
+        internal static string settings_fnmt_packs_delete => ResourceManager.GetString("settings_fnmt_packs_delete", resourceCulture);
+
+        internal static string settings_fnmt_packs_ready => ResourceManager.GetString("settings_fnmt_packs_ready", resourceCulture);
+
+        internal static string settings_fnmt_packs_incomplete => ResourceManager.GetString("settings_fnmt_packs_incomplete", resourceCulture);
+
+        internal static string cmd_text_translate_title => ResourceManager.GetString("cmd_text_translate_title", resourceCulture);
+
+        internal static string cmd_text_translate_subtitle => ResourceManager.GetString("cmd_text_translate_subtitle", resourceCulture);
+
+        internal static string txt_tr_window_title => ResourceManager.GetString("txt_tr_window_title", resourceCulture);
+
+        internal static string txt_tr_btn_translate => ResourceManager.GetString("txt_tr_btn_translate", resourceCulture);
+
+        internal static string txt_tr_btn_swap => ResourceManager.GetString("txt_tr_btn_swap", resourceCulture);
+
+        internal static string txt_tr_btn_clear => ResourceManager.GetString("txt_tr_btn_clear", resourceCulture);
+
+        internal static string txt_tr_btn_copy => ResourceManager.GetString("txt_tr_btn_copy", resourceCulture);
+
+        internal static string txt_tr_source_header => ResourceManager.GetString("txt_tr_source_header", resourceCulture);
+
+        internal static string txt_tr_target_header => ResourceManager.GetString("txt_tr_target_header", resourceCulture);
+
+        internal static string txt_tr_hint_shortcut => ResourceManager.GetString("txt_tr_hint_shortcut", resourceCulture);
+
+        internal static string txt_tr_copied => ResourceManager.GetString("txt_tr_copied", resourceCulture);
+
+        internal static string txt_tr_done => ResourceManager.GetString("txt_tr_done", resourceCulture);
     }
 }

@@ -410,4 +410,53 @@ public class LocalTranslationApiServerTests
         StringAssert.Contains(response, items[0]);
         StringAssert.Contains(response, items[19]);
     }
+
+    [TestMethod]
+    public async Task MTranServerCompatibleEndpointsReturnExpectedPayloads()
+    {
+        await using var server = Start(Echo());
+
+        var health = await SendAsync(server, "GET", "/health", authorized: false);
+        Assert.AreEqual(200, health.Status);
+        StringAssert.Contains(health.Body, "firefoxnmt");
+
+        var version = await SendAsync(server, "GET", "/version", authorized: false);
+        Assert.AreEqual(200, version.Status);
+        StringAssert.Contains(version.Body, "firefoxnmt");
+
+        var langs = await SendAsync(server, "GET", "/languages");
+        Assert.AreEqual(200, langs.Status);
+        StringAssert.Contains(langs.Body, "zh-Hans");
+
+        var detect = await SendAsync(server, "POST", "/detect", """{"text":"你好世界"}""");
+        Assert.AreEqual(200, detect.Status);
+        StringAssert.Contains(detect.Body, "zh-Hans");
+
+        var single = await SendAsync(server, "POST", $"/translate?token={Token}", """{"from":"en","to":"zh-Hans","text":"Hello"}""", authorized: false);
+        Assert.AreEqual(200, single.Status);
+        StringAssert.Contains(single.Body, "\"result\":\"T:Hello\"");
+
+        var batch = await SendAsync(server, "POST", "/translate/batch", """{"from":"en","to":"zh-Hans","texts":["Hello","World"]}""");
+        Assert.AreEqual(200, batch.Status);
+        StringAssert.Contains(batch.Body, "T:Hello");
+        StringAssert.Contains(batch.Body, "T:World");
+
+        var imme = await SendAsync(server, "POST", $"/imme?token={Token}", """{"source_lang":"en","target_lang":"zh-Hans","text_list":["Hi"]}""", authorized: false);
+        Assert.AreEqual(200, imme.Status);
+        StringAssert.Contains(imme.Body, "T:Hi");
+
+        var kiss = await SendAsync(server, "POST", "/kiss", """{"from":"en","to":"zh-Hans","text":"Hi"}""");
+        Assert.AreEqual(200, kiss.Status);
+        StringAssert.Contains(kiss.Body, "T:Hi");
+
+        var deeplx = await SendAsync(server, "POST", $"/deeplx/{Token}/translate", """{"source_lang":"EN","target_lang":"ZH","text":"Hi"}""", authorized: false);
+        Assert.AreEqual(200, deeplx.Status);
+        StringAssert.Contains(deeplx.Body, "\"code\":200");
+        StringAssert.Contains(deeplx.Body, "T:Hi");
+
+        var hcfy = await SendAsync(server, "POST", "/hcfy", """{"source":"英语","destination":["中文(简体)"],"text":"Line1\nLine2"}""");
+        Assert.AreEqual(200, hcfy.Status);
+        StringAssert.Contains(hcfy.Body, "Line1");
+        StringAssert.Contains(hcfy.Body, "Line2");
+    }
 }

@@ -75,7 +75,8 @@ assert_exists "Community.PowerToys.Run.Plugin.Snip.dll"
 assert_exists "Images/Snip.dark.png"
 assert_exists "Images/Snip.light.png"
 assert_exists "WeChatOcr.dll"
-assert_exists "Sdcb.HyMT2Sharp.dll"
+assert_exists "Microsoft.ML.OnnxRuntime.dll"
+assert_exists "ZstdSharp.dll"
 assert_exists "zh-CN/Community.PowerToys.Run.Plugin.Snip.resources.dll"
 
 # Build output still contains wco_data (NuGet content); full zip keeps it, slim strips it.

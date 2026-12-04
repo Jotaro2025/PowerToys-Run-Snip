@@ -45,6 +45,22 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
     {
         ArgumentNullException.ThrowIfNull(query);
 
+        var search = query.Search?.Trim() ?? string.Empty;
+        string? inlineTranslateText = ExtractInlineTranslateText(search);
+        if (inlineTranslateText != null)
+        {
+            return
+            [
+                CreateTextTranslateCommand(
+                    string.IsNullOrWhiteSpace(inlineTranslateText)
+                        ? Properties.Resources.cmd_text_translate_title
+                        : $"{Properties.Resources.cmd_text_translate_title}: {inlineTranslateText}",
+                    Properties.Resources.cmd_text_translate_subtitle,
+                    inlineTranslateText,
+                    score: 100),
+            ];
+        }
+
         var commands = new List<Result>
         {
             CreateRegionCommand(
@@ -58,12 +74,16 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
                 Properties.Resources.cmd_fullscreen_title,
                 Properties.Resources.cmd_fullscreen_subtitle,
                 CaptureKind.FullScreen),
+            CreateTextTranslateCommand(
+                Properties.Resources.cmd_text_translate_title,
+                Properties.Resources.cmd_text_translate_subtitle,
+                initialText: null,
+                score: 0),
             CreateSettingsCommand(
                 Properties.Resources.cmd_settings_title,
                 Properties.Resources.cmd_settings_subtitle),
         };
 
-        var search = query.Search?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(search))
         {
             return commands;
@@ -76,19 +96,34 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         return filtered;
     }
 
-    /// <summary>
-    /// Re-saves a legacy plaintext HTTP API key encrypted (DPAPI CurrentUser). Runs off the
-    /// calling thread; the resulting settings.json change re-enters UpdateSettings with the
-    /// protected value, which needs no further migration.
-    /// </summary>
-    private static void MigrateApiKeyToProtected(string plainApiKey)
-        => MigrateSecretToProtected(OptionHttpApiKey, plainApiKey);
+    private static string? ExtractInlineTranslateText(string search)
+    {
+        if (string.IsNullOrEmpty(search))
+        {
+            return null;
+        }
 
-    private static void EnsureProtectedApiKeyPersisted(string plainApiKey)
-        => EnsureProtectedSecretPersisted(OptionHttpApiKey, plainApiKey);
+        string[] prefixes = ["t ", "tr ", "translate ", "翻译 "];
+        foreach (string prefix in prefixes)
+        {
+            if (search.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return search[prefix.Length..].Trim();
+            }
+        }
+
+        if (search.Equals("t", StringComparison.OrdinalIgnoreCase)
+            || search.Equals("tr", StringComparison.OrdinalIgnoreCase)
+            || search.Equals("翻译", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+
+        return null;
+    }
 
     /// <summary>
-    /// Re-saves a legacy plaintext secret (HTTP key, Tencent SecretKey) encrypted with DPAPI.
+    /// Re-saves a legacy plaintext secret encrypted with DPAPI.
     /// Runs off the calling thread; the resulting settings.json change re-enters UpdateSettings.
     /// </summary>
     private static void MigrateSecretToProtected(string optionKey, string plainSecret)
@@ -156,6 +191,23 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         };
     }
 
+    private Result CreateTextTranslateCommand(string title, string subtitle, string? initialText, int score)
+    {
+        return new Result
+        {
+            Title = title,
+            SubTitle = subtitle,
+            IcoPath = _iconPath,
+            Score = score,
+            QueryTextDisplay = title,
+            Action = _ =>
+            {
+                SnipController.ShowTextTranslateWindow(_settings, initialText);
+                return true;
+            },
+        };
+    }
+
     private Result CreateSettingsCommand(string title, string subtitle)
     {
         return new Result
@@ -193,7 +245,6 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         {
             try
             {
-                await HyMtModelDownloader.RecoverCacheAsync(lifetimeToken).ConfigureAwait(false);
                 await OcrAssetsDownloader.RecoverCacheAsync(lifetimeToken).ConfigureAwait(false);
                 await Task.Delay(TimeSpan.FromSeconds(8), lifetimeToken).ConfigureAwait(false);
                 lock (_lifecycleLock)
@@ -223,8 +274,8 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         SnipController.ShowSettingsWindow(_settings, onSaved: () =>
         {
             UiLanguageHelper.Apply(_settings.UiLanguage);
-            HyMT2SharpTranslatorCache.ConfigureIdleUnload(_settings.HyMtIdleUnloadMinutes);
-            WeChatOcrService.ConfigureIdleRecycle(_settings.HyMtIdleUnloadMinutes);
+            FirefoxNmtTranslatorCache.ConfigureIdleUnload(_settings.FirefoxNmtIdleUnloadMinutes);
+            WeChatOcrService.ConfigureIdleRecycle(_settings.FirefoxNmtIdleUnloadMinutes);
             SnipVerbose.ScrollLogging = _settings.VerboseScrollLogging;
             ApplyHotkeyRegistration();
             UpdateChecker.MaybeStart(_settings.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
@@ -330,8 +381,8 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
                 Log.Exception($"Snip STA shutdown failed: {ex.Message}", ex, GetType());
             }
 
-            // Release process-wide HyMT weights if loaded; otherwise process exit cleans up.
-            HyMT2SharpTranslatorCache.Unload();
+            // Release process-wide cached model weights if loaded; otherwise process exit cleans up.
+            FirefoxNmtTranslatorCache.Unload();
 
             // Kill the warm WeChatOCR.exe child process started by the shared OCR component.
             WeChatOcrService.ShutdownOcr();
@@ -350,22 +401,6 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IDisposable
         finally
         {
             _lifetimeCts.Dispose();
-        }
-    }
-
-    private async Task UnloadHyMtAsync()
-    {
-        try
-        {
-            await HyMT2SharpTranslatorCache.UnloadAsync().ConfigureAwait(false);
-            if (!_disposed)
-            {
-                Notify(Properties.Resources.opt_unload_hymt_done, string.Empty);
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Exception($"Snip model unload failed: {ex.Message}", ex, GetType());
         }
     }
 

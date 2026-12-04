@@ -77,7 +77,7 @@ public class SnipSettingsPersisterTests
         {
             SaveDirectory = @"C:\x",
             GlobalHotkey = "Alt+Shift+S",
-            TranslatorProvider = TranslatorProvider.HttpOpenAi,
+            TranslatorProvider = TranslatorProvider.FirefoxNmt,
             CaptureDelayMs = 200,
             CopyAfterCapture = false,
             OcrBackend = OcrBackendKind.Vulkan,
@@ -92,7 +92,7 @@ public class SnipSettingsPersisterTests
 
         var patches = SnipSettingsPersister.BuildPatchesFromSettings(settings);
         Assert.IsTrue(patches.Any(p => p.Key == "GlobalHotkey" && p.TextValue == "Alt+Shift+S"));
-        Assert.IsTrue(patches.Any(p => p.Key == "TranslatorProvider" && p.ComboBoxValue == 1));
+        Assert.IsTrue(patches.Any(p => p.Key == "TranslatorProvider" && p.ComboBoxValue == (int)TranslatorProvider.FirefoxNmt));
         Assert.IsTrue(patches.Any(p => p.Key == "CopyAfterCapture" && p.BoolValue == false));
         Assert.IsTrue(patches.Any(p => p.Key == "CaptureDelayMs" && p.NumberValue == 200));
         Assert.IsTrue(patches.Any(p => p.Key == "OcrBackend" && p.ComboBoxValue == (int)OcrBackendKind.Vulkan));

@@ -57,7 +57,7 @@ internal static partial class TranslatorBatch
         }
 
         var sb = new StringBuilder();
-        if (TranslatorPrompts.IsSimplifiedChinese(targetLanguage))
+        if (IsSimplifiedChinese(targetLanguage))
         {
             sb.AppendLine("请将以下编号行逐条翻译为简体中文（必须使用简体汉字，不要使用繁体字；保持简洁，长度尽量接近原文，保留原有标点，不要添加感叹号），保持相同的编号和顺序。每条一行，仅输出编号和译文，不要添加任何解释：");
         }
@@ -253,5 +253,16 @@ internal static partial class TranslatorBatch
         }
 
         return sb.ToString();
+    }
+
+    private static bool IsSimplifiedChinese(string targetLanguage)
+    {
+        string trimmed = targetLanguage.Trim();
+        return trimmed.Contains('简', StringComparison.Ordinal)
+            || trimmed.Equals("中文", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("zh", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("zh-cn", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("zh-hans", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("simplified chinese", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -1,0 +1,633 @@
+// Copyright (c) Microsoft Corporation
+// The Microsoft Corporation licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for more information.
+
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+using FirefoxNmt;
+using FirefoxNmt.Models;
+using Wox.Plugin.Logger;
+
+namespace Community.PowerToys.Run.Plugin.Snip.Services;
+
+/// <summary>
+/// In-process Mozilla Firefox NMT (Bergamot / Marian ONNX) translator.
+/// Uses <see cref="TranslatorService"/> with automatic model download, SHA-256
+/// verification, Marian-to-ONNX conversion, and English pivot translation.
+/// </summary>
+public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAsyncDisposable
+{
+    private static readonly Regex Bcp47CodeRegex = CreateBcp47CodeRegex();
+
+    private readonly string _modelDir;
+    private readonly string _sourceLanguage;
+    private readonly bool _offline;
+    private readonly TranslatorService _service;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
+    private readonly object _disposeLock = new();
+    private Task? _disposeTask;
+    private volatile bool _disposed;
+    private long _lastUsedUtcTicks = DateTime.UtcNow.Ticks;
+
+    /// <summary>Raised when a model is about to be downloaded or loaded into memory.</summary>
+    public event EventHandler? ModelLoading;
+
+    public FirefoxNmtTranslator(string? modelDir = null, string sourceLanguage = "auto", bool offline = false)
+    {
+        _modelDir = ResolveModelDir(modelDir);
+        _sourceLanguage = string.IsNullOrWhiteSpace(sourceLanguage) ? "auto" : sourceLanguage.Trim();
+        _offline = offline;
+        string configDir = Path.Combine(Path.GetDirectoryName(_modelDir) ?? _modelDir, "config");
+        _service = new TranslatorService(modelDir: _modelDir, configDir: configDir, offline: _offline);
+    }
+
+    /// <summary>True when a translation or prewarm currently holds the single-flight gate.</summary>
+    public bool IsBusy => _gate.CurrentCount == 0;
+
+    /// <summary>UTC time the last <see cref="TranslateAsync"/> call finished (or construction time).</summary>
+    public DateTime LastUsedUtc => new(Interlocked.Read(ref _lastUsedUtcTicks), DateTimeKind.Utc);
+
+    /// <summary>Resolved model cache directory.</summary>
+    public string ModelDirectory => _modelDir;
+
+    /// <summary>Resolves the effective model directory (defaults to <c>%LocalAppData%\firefoxnmt\models</c>).</summary>
+    public static string ResolveModelDir(string? configuredDir)
+        => string.IsNullOrWhiteSpace(configuredDir)
+            ? MozillaModelManager.DefaultModelDirectory
+            : configuredDir.Trim();
+
+    /// <summary>
+    /// Prewarms the cached ONNX session for the likely language pair in the background
+    /// when the model is already installed locally.
+    /// </summary>
+    public async Task PrewarmAsync(string targetLanguage, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(targetLanguage))
+        {
+            return;
+        }
+
+        string toLang;
+        try
+        {
+            toLang = ResolveLanguageCode(targetLanguage);
+        }
+        catch (TranslatorException)
+        {
+            return;
+        }
+
+        string fromLang = string.Equals(_sourceLanguage, "auto", StringComparison.OrdinalIgnoreCase)
+            ? (string.Equals(toLang, "en", StringComparison.OrdinalIgnoreCase) ? "zh-Hans" : "en")
+            : NormalizeSourceLanguage(_sourceLanguage);
+
+        if (string.Equals(fromLang, toLang, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!_service.ModelManager.IsLanguagePairInstalled(fromLang, toLang))
+        {
+            return;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        if (!await _gate.WaitAsync(0, linked.Token).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        try
+        {
+            if (!_disposed)
+            {
+                await _service.PrewarmPairAsync(fromLang, toLang, linked.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Snip FirefoxNmt prewarm skipped: {ex.Message}", typeof(FirefoxNmtTranslator));
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _lastUsedUtcTicks, DateTime.UtcNow.Ticks);
+            _gate.Release();
+        }
+    }
+
+    public Task<IReadOnlyList<string>> TranslateAsync(
+        IReadOnlyList<string> texts,
+        string targetLanguage,
+        IProgress<TranslatorProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+        => TranslateWithOptionsAsync(texts, fromLanguage: null, targetLanguage, isHtml: false, progress, cancellationToken);
+
+    /// <summary>
+    /// Translates <paramref name="texts"/> with explicit optional source language and HTML preservation,
+    /// used by MTranServer-compatible local API endpoints.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> TranslateWithOptionsAsync(
+        IReadOnlyList<string> texts,
+        string? fromLanguage,
+        string targetLanguage,
+        bool isHtml = false,
+        IProgress<TranslatorProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(texts);
+        if (string.IsNullOrWhiteSpace(targetLanguage))
+        {
+            throw new TranslatorException(Properties.Resources.tr_err_no_language);
+        }
+
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        string toLang = ResolveLanguageCode(targetLanguage);
+        string effectiveSource = string.IsNullOrWhiteSpace(fromLanguage) ? _sourceLanguage : fromLanguage.Trim();
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        cancellationToken = linked.Token;
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            var results = new string[texts.Count];
+            for (int i = 0; i < texts.Count; i++)
+            {
+                if (string.IsNullOrWhiteSpace(texts[i]))
+                {
+                    results[i] = string.Empty;
+                }
+            }
+
+            var work = TranslatorBatch.CollectNonEmpty(texts);
+            if (work.Count == 0)
+            {
+                return results;
+            }
+
+            bool notifiedLoading = false;
+            int completed = 0;
+            bool isAuto = string.Equals(effectiveSource, "auto", StringComparison.OrdinalIgnoreCase);
+            string? explicitFrom = isAuto ? null : NormalizeSourceLanguage(effectiveSource);
+
+            foreach (var (index, text) in work)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string fromLang = explicitFrom ?? DetectSourceLanguage(text, toLang);
+                if (string.Equals(fromLang, toLang, StringComparison.OrdinalIgnoreCase))
+                {
+                    results[index] = text;
+                    completed++;
+                    progress?.Report(new TranslatorProgress(completed, work.Count));
+                    continue;
+                }
+
+                if (!notifiedLoading && !_service.ModelManager.IsLanguagePairInstalled(fromLang, toLang))
+                {
+                    notifiedLoading = true;
+                    ModelLoading?.Invoke(this, EventArgs.Empty);
+                }
+
+                try
+                {
+                    results[index] = await _service
+                        .TranslateAsync(text, fromLang, toLang, isHtml: isHtml, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException and not TranslatorException)
+                {
+                    throw new TranslatorException(
+                        Properties.Resources.tr_err_firefox_nmt_failed.Replace("{0}", ex.Message, StringComparison.Ordinal),
+                        ex);
+                }
+
+                completed++;
+                progress?.Report(new TranslatorProgress(completed, work.Count));
+            }
+
+            return results;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _lastUsedUtcTicks, DateTime.UtcNow.Ticks);
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Maps free-text target language settings (e.g. <c>简体中文</c>, <c>English</c>, <c>ja</c>)
+    /// to Mozilla Firefox NMT language codes.
+    /// </summary>
+    public static string ResolveLanguageCode(string targetLanguage)
+    {
+        if (string.IsNullOrWhiteSpace(targetLanguage))
+        {
+            throw new TranslatorException(Properties.Resources.tr_err_no_language);
+        }
+
+        string text = targetLanguage.Trim();
+        string lower = text.ToLowerInvariant();
+
+        if (lower is "zh-tw" or "zh-hk" or "zh-hant" || ContainsAny(lower, "繁体", "繁體", "正體", "正体", "traditional"))
+        {
+            return "zh-Hant";
+        }
+
+        if (lower is "zh" or "zh-cn" or "zh-sg" or "zh-hans" or "cmn"
+            || ContainsAny(lower, "中文", "简体", "簡體", "汉语", "漢語", "chinese"))
+        {
+            return "zh-Hans";
+        }
+
+        if (lower is "en" or "en-us" or "en-gb" || ContainsAny(lower, "英", "english"))
+        {
+            return "en";
+        }
+
+        if (lower is "ja" or "jp" || ContainsAny(lower, "日", "japanese", "日本語"))
+        {
+            return "ja";
+        }
+
+        if (lower is "ko" or "kr" || ContainsAny(lower, "韩", "韓", "朝鲜", "한국", "한글", "korean"))
+        {
+            return "ko";
+        }
+
+        if (lower is "fr" || ContainsAny(lower, "法", "french", "français"))
+        {
+            return "fr";
+        }
+
+        if (lower is "de" || ContainsAny(lower, "德", "german", "deutsch"))
+        {
+            return "de";
+        }
+
+        if (lower is "es" || ContainsAny(lower, "西", "spanish", "español"))
+        {
+            return "es";
+        }
+
+        if (lower is "ru" || ContainsAny(lower, "俄", "russian"))
+        {
+            return "ru";
+        }
+
+        if (lower is "pt" || ContainsAny(lower, "葡", "portuguese"))
+        {
+            return "pt";
+        }
+
+        if (lower is "it" || ContainsAny(lower, "意", "italian"))
+        {
+            return "it";
+        }
+
+        if (lower is "nl" || ContainsAny(lower, "荷", "dutch"))
+        {
+            return "nl";
+        }
+
+        if (lower is "pl" || ContainsAny(lower, "波", "polish"))
+        {
+            return "pl";
+        }
+
+        if (lower is "vi" || ContainsAny(lower, "越", "vietnamese"))
+        {
+            return "vi";
+        }
+
+        if (lower is "ar" || ContainsAny(lower, "阿", "arabic"))
+        {
+            return "ar";
+        }
+
+        if (lower is "tr" || ContainsAny(lower, "土", "turkish"))
+        {
+            return "tr";
+        }
+
+        if (lower is "id" || ContainsAny(lower, "印尼", "indonesian"))
+        {
+            return "id";
+        }
+
+        if (lower is "uk" || ContainsAny(lower, "乌克兰", "烏克蘭", "ukrainian"))
+        {
+            return "uk";
+        }
+
+        if (lower is "cs" || ContainsAny(lower, "捷克", "czech"))
+        {
+            return "cs";
+        }
+
+        if (lower is "sv" || ContainsAny(lower, "瑞典", "swedish"))
+        {
+            return "sv";
+        }
+
+        if (lower is "da" || ContainsAny(lower, "丹麦", "丹麥", "danish"))
+        {
+            return "da";
+        }
+
+        if (lower is "fi" || ContainsAny(lower, "芬兰", "芬蘭", "finnish"))
+        {
+            return "fi";
+        }
+
+        if (lower is "nb" or "no" || ContainsAny(lower, "挪威", "norwegian"))
+        {
+            return "nb";
+        }
+
+        if (lower is "el" || ContainsAny(lower, "希腊", "希臘", "greek"))
+        {
+            return "el";
+        }
+
+        if (lower is "he" || ContainsAny(lower, "希伯来", "希伯來", "hebrew"))
+        {
+            return "he";
+        }
+
+        if (lower is "hu" || ContainsAny(lower, "匈牙利", "hungarian"))
+        {
+            return "hu";
+        }
+
+        if (lower is "ro" || ContainsAny(lower, "罗马尼亚", "羅馬尼亞", "romanian"))
+        {
+            return "ro";
+        }
+
+        if (lower is "bg" || ContainsAny(lower, "保加利亚", "保加利亞", "bulgarian"))
+        {
+            return "bg";
+        }
+
+        if (lower is "th" || ContainsAny(lower, "泰", "thai"))
+        {
+            return "th";
+        }
+
+        if (lower is "hi" || ContainsAny(lower, "印地", "hindi"))
+        {
+            return "hi";
+        }
+
+        if (Bcp47CodeRegex.IsMatch(text))
+        {
+            return lower;
+        }
+
+        throw new TranslatorException(
+            Properties.Resources.tr_err_firefox_nmt_lang.Replace("{0}", text, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Normalizes a user-configured source language string (<c>auto</c> or language name/code).
+    /// </summary>
+    public static string NormalizeSourceLanguage(string sourceLanguage)
+    {
+        if (string.IsNullOrWhiteSpace(sourceLanguage)
+            || string.Equals(sourceLanguage.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            return "auto";
+        }
+
+        return ResolveLanguageCode(sourceLanguage);
+    }
+
+    /// <summary>
+    /// Lightweight script-based source language detector for OCR text lines.
+    /// </summary>
+    public static string DetectSourceLanguage(string text, string targetLang)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Equals(targetLang, "en", StringComparison.OrdinalIgnoreCase) ? "zh-Hans" : "en";
+        }
+
+        int kana = 0;
+        int hangul = 0;
+        int cjk = 0;
+        int cyrillic = 0;
+        int arabic = 0;
+        int devanagari = 0;
+        int thai = 0;
+        int greek = 0;
+        int hebrew = 0;
+        int germanChars = 0;
+        int frenchChars = 0;
+        int spanishChars = 0;
+        int vietnameseChars = 0;
+
+        foreach (char ch in text)
+        {
+            if ((ch >= '\u3040' && ch <= '\u309F') || (ch >= '\u30A0' && ch <= '\u30FF'))
+            {
+                kana++;
+            }
+            else if ((ch >= '\uAC00' && ch <= '\uD7AF') || (ch >= '\u1100' && ch <= '\u11FF'))
+            {
+                hangul++;
+            }
+            else if ((ch >= '\u4E00' && ch <= '\u9FFF') || (ch >= '\u3400' && ch <= '\u4DBF'))
+            {
+                cjk++;
+            }
+            else if (ch >= '\u0400' && ch <= '\u04FF')
+            {
+                cyrillic++;
+            }
+            else if (ch >= '\u0600' && ch <= '\u06FF')
+            {
+                arabic++;
+            }
+            else if (ch >= '\u0900' && ch <= '\u097F')
+            {
+                devanagari++;
+            }
+            else if (ch >= '\u0E00' && ch <= '\u0E7F')
+            {
+                thai++;
+            }
+            else if (ch >= '\u0370' && ch <= '\u03FF')
+            {
+                greek++;
+            }
+            else if (ch >= '\u0590' && ch <= '\u05FF')
+            {
+                hebrew++;
+            }
+            else if (ch is 'ß' or 'ä' or 'ö' or 'ü' or 'Ä' or 'Ö' or 'Ü')
+            {
+                germanChars++;
+            }
+            else if (ch is 'ç' or 'ê' or 'è' or 'à' or 'â' or 'î' or 'ï' or 'ô' or 'ù' or 'û' or 'œ' or 'æ')
+            {
+                frenchChars++;
+            }
+            else if (ch is 'ñ' or '¿' or '¡')
+            {
+                spanishChars++;
+            }
+            else if (ch is 'ă' or 'đ' or 'ơ' or 'ư' or 'Ă' or 'Đ' or 'Ơ' or 'Ư')
+            {
+                vietnameseChars++;
+            }
+        }
+
+        if (kana > 0)
+        {
+            return "ja";
+        }
+
+        if (hangul > 0)
+        {
+            return "ko";
+        }
+
+        if (cjk > 0)
+        {
+            return "zh-Hans";
+        }
+
+        if (cyrillic > 0)
+        {
+            return "ru";
+        }
+
+        if (arabic > 0)
+        {
+            return "ar";
+        }
+
+        if (devanagari > 0)
+        {
+            return "hi";
+        }
+
+        if (thai > 0)
+        {
+            return "th";
+        }
+
+        if (greek > 0)
+        {
+            return "el";
+        }
+
+        if (hebrew > 0)
+        {
+            return "he";
+        }
+
+        if (vietnameseChars > 0)
+        {
+            return "vi";
+        }
+
+        if (spanishChars > 0)
+        {
+            return "es";
+        }
+
+        if (germanChars > 0 && frenchChars == 0)
+        {
+            return "de";
+        }
+
+        if (frenchChars > 0)
+        {
+            return "fr";
+        }
+
+        return "en";
+    }
+
+    public void Dispose()
+    {
+        DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        lock (_disposeLock)
+        {
+            if (_disposeTask != null)
+            {
+                return new ValueTask(_disposeTask);
+            }
+
+            _disposed = true;
+            _disposeCts.Cancel();
+            _disposeTask = DisposeCoreAsync();
+            return new ValueTask(_disposeTask);
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        bool acquired = false;
+        try
+        {
+            acquired = await _gate.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        try
+        {
+            _service.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Snip FirefoxNmt dispose warning: {ex.Message}", typeof(FirefoxNmtTranslator));
+        }
+
+        if (acquired)
+        {
+            _gate.Release();
+            _gate.Dispose();
+        }
+
+        _disposeCts.Dispose();
+    }
+
+    private static bool ContainsAny(string haystack, params string[] needles)
+    {
+        foreach (string needle in needles)
+        {
+            if (haystack.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(@"^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$")]
+    private static partial Regex CreateBcp47CodeRegex();
+}

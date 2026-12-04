@@ -380,55 +380,18 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             ? Properties.Resources.tr_busy_ocr_wait
             : Properties.Resources.tr_busy_ocr);
         ITranslator? translator = null;
-        HyMT2SharpTranslator? hyMt = null;
+        FirefoxNmtTranslator? firefoxNmt = null;
         try
         {
-            // Create the translator before OCR so the in-process HyMT model can
+            // Create the translator before OCR so the in-process Firefox NMT model can
             // start loading while recognition runs. Configuration was validated
             // by SnipWindow before this window opened.
             translator = TranslatorFactory.Create(_settings);
-            if (translator is IMultimodalImageTranslator vision
-                && _settings.DirectImageTranslate
-                && _png is { Length: > 0 })
+
+            firefoxNmt = translator as FirefoxNmtTranslator;
+            if (firefoxNmt != null && _settings.PrewarmTranslatorOnTranslate)
             {
-                SetBusy(Properties.Resources.tr_busy_vision);
-                string visionText = await vision.TranslateImageAsync(
-                    _png,
-                    _settings.TargetLanguage ?? "简体中文",
-                    token);
-                if (_closed)
-                {
-                    return;
-                }
-
-                if (string.IsNullOrWhiteSpace(visionText))
-                {
-                    ShowMessage(Properties.Resources.ocr_no_text, isError: false);
-                    return;
-                }
-
-                _lines =
-                [
-                    new OcrTextLine(
-                        string.Empty,
-                        new Rect(0, 0, _originalImage.PixelWidth, _originalImage.PixelHeight),
-                        1f),
-                ];
-                _translations = [visionText.Trim()];
-                BuildTranslationEditors(_lines, _translations);
-                await ShowFinishedImageAsync(_originalImage);
-                _editExpander.IsExpanded = true;
-                UpdateActionButtons(enabled: true);
-                _status.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
-                _status.Text = Properties.Resources.tr_status_vision_done
-                    .Replace("{0}", _settings.TargetLanguage ?? string.Empty, StringComparison.Ordinal);
-                return;
-            }
-
-            hyMt = translator as HyMT2SharpTranslator;
-            if (hyMt != null && _settings.PrewarmTranslatorOnTranslate)
-            {
-                _ = hyMt.PrewarmAsync();
+                _ = firefoxNmt.PrewarmAsync(_settings.TargetLanguage ?? "简体中文");
             }
 
             // OCR returns fragments for inline code / punctuation runs; translating each
@@ -454,12 +417,11 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             }
 
             SetBusy(Properties.Resources.tr_busy_translate);
-            if (hyMt != null)
+            if (firefoxNmt != null)
             {
-                hyMt.ModelLoading += OnModelLoading;
-                if (hyMt.IsBusy)
+                firefoxNmt.ModelLoading += OnModelLoading;
+                if (firefoxNmt.IsBusy)
                 {
-                    // Prewarm (or a concurrent translation) is still loading the GGUF.
                     SetBusy(Properties.Resources.tr_busy_hymt_wait);
                 }
             }
@@ -552,13 +514,13 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         }
         finally
         {
-            if (hyMt != null)
+            if (firefoxNmt != null)
             {
-                hyMt.ModelLoading -= OnModelLoading;
+                firefoxNmt.ModelLoading -= OnModelLoading;
             }
 
-            // HyMT2Sharp is process-cached (HyMT2SharpTranslatorCache); only dispose short-lived translators.
-            if (translator is not HyMT2SharpTranslator && translator is IDisposable d)
+            // FirefoxNmt is process-cached; only dispose short-lived translators.
+            if (translator is not FirefoxNmtTranslator && translator is IDisposable d)
             {
                 d.Dispose();
             }

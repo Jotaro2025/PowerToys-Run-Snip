@@ -242,8 +242,14 @@ public static class OcrAssetsDownloader
         string sourceName,
         CancellationToken cancellationToken)
     {
-        string actual = await HyMtModelDownloader.ComputeSha256HexAsync(nupkgPath, cancellationToken).ConfigureAwait(false);
-        if (!HyMtModelDownloader.HashesMatch(actual, expectedSha256))
+        byte[] hash;
+        await using (var fs = new FileStream(nupkgPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
+        {
+            hash = await System.Security.Cryptography.SHA256.HashDataAsync(fs, cancellationToken).ConfigureAwait(false);
+        }
+
+        string actual = Convert.ToHexStringLower(hash);
+        if (!string.Equals(actual, expectedSha256?.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             Log.Warn(
                 $"Snip OCR nupkg SHA-256 mismatch from {sourceName} (got {actual}, expected {expectedSha256}); rejected.",

@@ -157,13 +157,7 @@ public sealed partial class SnipWindow
             return;
         }
 
-        bool directVision = _settings.DirectImageTranslate && TranslatorFactory.SupportsDirectImageTranslate(_settings);
-        if (!directVision && !EnsureOcrAssetsReady())
-        {
-            return;
-        }
-
-        if (!EnsureHyMtModelReady())
+        if (!EnsureOcrAssetsReady())
         {
             return;
         }
@@ -181,9 +175,8 @@ public sealed partial class SnipWindow
 
         try
         {
-            // Direct multimodal API and Windows OCR need the encoded PNG;
-            // PaddleOCR reads the bitmap and WeChat OCR now writes a BMP.
-            bool needPng = directVision || OcrService.ResolveEngine(_settings) == OcrEngineKind.Windows;
+            // Windows OCR needs the encoded PNG; PaddleOCR reads the bitmap and WeChat OCR writes a BMP.
+            bool needPng = OcrService.ResolveEngine(_settings) == OcrEngineKind.Windows;
             var built = await BuildAndEncodeAsync(includePng: needPng)
                 .ConfigureAwait(true);
             if (built == null)
@@ -243,58 +236,6 @@ public sealed partial class SnipWindow
         }
 
         return WeChatOcrService.IsOcrComponentAvailable();
-    }
-
-    /// <summary>
-    /// When HyMT2Sharp is selected and no usable GGUF is configured, offer to
-    /// download the recommended 2Bit model into LocalAppData and fill the path.
-    /// </summary>
-    private bool EnsureHyMtModelReady()
-    {
-        if (_settings.TranslatorProvider != TranslatorProvider.HyMT2Sharp)
-        {
-            return true;
-        }
-
-        var resolved = HyMtModelDownloader.ResolveGgufPath(_settings);
-        if (resolved != null)
-        {
-            _settings.HyMtGgufPath = resolved;
-            return true;
-        }
-
-        var answer = ShowOverlayMessageBox(
-            Properties.Resources.tr_download_prompt,
-            Properties.Resources.tip_translate,
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-        if (answer != MessageBoxResult.Yes)
-        {
-            ShowOverlayMessageBox(
-                Properties.Resources.tr_err_gguf_path,
-                Properties.Resources.tip_translate,
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return false;
-        }
-
-        var (ok, path, downloadError) = RunWithOverlayNotTopmost(
-            () => HyMtModelDownloadDialog.ShowDialogAndDownload(
-                owner: this,
-                customDownloadUrl: _settings.HyMtCustomDownloadUrl));
-        if (!ok || string.IsNullOrWhiteSpace(path))
-        {
-            ShowOverlayMessageBox(
-                downloadError ?? Properties.Resources.tr_err_download_network,
-                Properties.Resources.tr_download_title,
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return false;
-        }
-
-        _settings.HyMtGgufPath = path;
-        HyMtGgufPathPersister.Persist(path);
-        return true;
     }
 
     /// <summary>

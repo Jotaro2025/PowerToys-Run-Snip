@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -26,12 +27,8 @@ public partial class Main
     private const string OptionCaptureDelayMs = "CaptureDelayMs";
     private const string OptionScrollIntervalMs = "ScrollIntervalMs";
     private const string OptionScrollMaxTiles = "ScrollMaxTiles";
-    private const string OptionUnloadHyMt = "UnloadHyMtModel";
-    private const string OptionHyMtIdleUnloadMinutes = "HyMtIdleUnloadMinutes";
     private const string OptionGlobalHotkey = "GlobalHotkey";
     private const string OptionTranslatorProvider = "TranslatorProvider";
-    private const string OptionBilibiliModel = "BilibiliModel";
-    private const string OptionDirectImageTranslate = "DirectImageTranslate";
     private const string OptionOcrEngine = "OcrEngine";
     private const string OptionOcrBackend = "OcrBackend";
     private const string OptionPrewarmOcrOnCapture = "PrewarmOcrOnCapture";
@@ -44,13 +41,11 @@ public partial class Main
     private const string OptionLocalApiToken = "LocalApiToken";
     private const string OptionLocalApiAllowedOrigins = "LocalApiAllowedOrigins";
     private const string OptionUiLanguage = "UiLanguage";
-    private const string OptionHttpBaseUrl = "HttpBaseUrl";
-    private const string OptionHttpApiKey = "HttpApiKey";
-    private const string OptionHttpModel = "HttpModel";
-    private const string OptionHyMtGgufPath = "HyMtGgufPath";
-    private const string OptionHyMtBackend = "HyMtBackend";
-    private const string OptionDownloadHyMt = "DownloadRecommendedHyMtModel";
-    private const string OptionHyMtCustomDownloadUrl = "HyMtCustomDownloadUrl";
+    private const string OptionFirefoxNmtModelDir = "FirefoxNmtModelDir";
+    private const string OptionFirefoxNmtSourceLanguage = "FirefoxNmtSourceLanguage";
+    private const string OptionFirefoxNmtOfflineMode = "FirefoxNmtOfflineMode";
+    private const string OptionFirefoxNmtIdleUnloadMinutes = "FirefoxNmtIdleUnloadMinutes";
+    private const string OptionUnloadFirefoxNmt = "UnloadFirefoxNmtModel";
     private const string OptionCheckForUpdates = "CheckForUpdates";
     private const string OptionVerboseScrollLogging = "VerboseScrollLogging";
 
@@ -125,26 +120,6 @@ public partial class Main
         },
         new PluginAdditionalOption()
         {
-            Key = OptionUnloadHyMt,
-            DisplayLabel = Properties.Resources.opt_unload_hymt_label,
-            DisplayDescription = Properties.Resources.opt_unload_hymt_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = false,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionHyMtIdleUnloadMinutes,
-            DisplayLabel = Properties.Resources.opt_hymt_idle_unload_label,
-            DisplayDescription = Properties.Resources.opt_hymt_idle_unload_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.HyMtIdleUnloadMinutes,
-            NumberBoxMin = 0,
-            NumberBoxMax = HyMT2SharpTranslatorCache.MaxIdleUnloadMinutes,
-            NumberBoxSmallChange = 1,
-            NumberBoxLargeChange = 10,
-        },
-        new PluginAdditionalOption()
-        {
             Key = OptionUiLanguage,
             DisplayLabel = Properties.Resources.opt_ui_lang_label,
             DisplayDescription = Properties.Resources.opt_ui_lang_desc,
@@ -209,10 +184,6 @@ public partial class Main
             PlaceholderText = "auto | zh-Hans-CN | en-US",
         },
 
-        // PowerToys Run AdditionalOptions has no IsVisible / conditional-fold API
-        // (settings UI shows every option). Engine-specific fields use «HTTP ·» /
-        // «HyMT ·» label prefixes so Off / HTTP / HyMT groups stay scannable.
-        // Prefer the dedicated settings window (Run → Settings) which folds fields.
         new PluginAdditionalOption()
         {
             Key = OptionTranslatorProvider,
@@ -222,28 +193,55 @@ public partial class Main
             ComboBoxValue = (int)_settings.TranslatorProvider,
             ComboBoxItems =
             [
+                new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_firefox_nmt, "5"),
                 new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_off, "0"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_http, "1"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_hymt, "2"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_bilibili, "4"),
             ],
         },
         new PluginAdditionalOption()
         {
-            Key = OptionBilibiliModel,
-            DisplayLabel = Properties.Resources.opt_tr_bilibili_model_label,
-            DisplayDescription = Properties.Resources.opt_tr_bilibili_model_desc,
+            Key = OptionFirefoxNmtModelDir,
+            DisplayLabel = Properties.Resources.opt_tr_fnmt_dir_label,
+            DisplayDescription = Properties.Resources.opt_tr_fnmt_dir_desc,
             PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.BilibiliModel,
-            PlaceholderText = TranslatorFactory.DefaultBilibiliModel,
+            TextValue = _settings.FirefoxNmtModelDir,
+            PlaceholderText = FirefoxNmt.Models.MozillaModelManager.DefaultModelDirectory,
         },
         new PluginAdditionalOption()
         {
-            Key = OptionDirectImageTranslate,
-            DisplayLabel = Properties.Resources.opt_tr_direct_image_label,
-            DisplayDescription = Properties.Resources.opt_tr_direct_image_desc,
+            Key = OptionFirefoxNmtSourceLanguage,
+            DisplayLabel = Properties.Resources.opt_tr_fnmt_src_label,
+            DisplayDescription = Properties.Resources.opt_tr_fnmt_src_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+            TextValue = string.IsNullOrWhiteSpace(_settings.FirefoxNmtSourceLanguage) ? "auto" : _settings.FirefoxNmtSourceLanguage,
+            PlaceholderText = "auto | en | ja | zh-Hans",
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionFirefoxNmtOfflineMode,
+            DisplayLabel = Properties.Resources.opt_tr_fnmt_offline_label,
+            DisplayDescription = Properties.Resources.opt_tr_fnmt_offline_desc,
             PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.DirectImageTranslate,
+            Value = _settings.FirefoxNmtOfflineMode,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionFirefoxNmtIdleUnloadMinutes,
+            DisplayLabel = Properties.Resources.opt_tr_fnmt_idle_label,
+            DisplayDescription = Properties.Resources.opt_tr_fnmt_idle_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+            NumberValue = _settings.FirefoxNmtIdleUnloadMinutes,
+            NumberBoxMin = 0,
+            NumberBoxMax = FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes,
+            NumberBoxSmallChange = 1,
+            NumberBoxLargeChange = 10,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionUnloadFirefoxNmt,
+            DisplayLabel = Properties.Resources.opt_tr_fnmt_unload_label,
+            DisplayDescription = Properties.Resources.opt_tr_fnmt_unload_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+            Value = false,
         },
         new PluginAdditionalOption()
         {
@@ -309,78 +307,6 @@ public partial class Main
         },
         new PluginAdditionalOption()
         {
-            Key = OptionHttpBaseUrl,
-            DisplayLabel = Properties.Resources.opt_tr_http_url_label,
-            DisplayDescription = Properties.Resources.opt_tr_http_url_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.HttpBaseUrl,
-            PlaceholderText = "http://127.0.0.1:8080/v1",
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionHttpApiKey,
-            DisplayLabel = Properties.Resources.opt_tr_http_key_label,
-            DisplayDescription = Properties.Resources.opt_tr_http_key_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-
-            // Never dump DPAPI ciphertext into the PT textbox. Empty = keep existing key on save.
-            TextValue = string.Empty,
-            PlaceholderText = Properties.Resources.opt_tr_http_key_placeholder,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionHttpModel,
-            DisplayLabel = Properties.Resources.opt_tr_http_model_label,
-            DisplayDescription = Properties.Resources.opt_tr_http_model_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.HttpModel,
-            PlaceholderText = "hy-mt2",
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionHyMtGgufPath,
-            DisplayLabel = Properties.Resources.opt_tr_hymt_path_label,
-            DisplayDescription = Properties.Resources.opt_tr_hymt_path_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = string.IsNullOrWhiteSpace(_settings.HyMtGgufPath)
-                && HyMtModelDownloader.IsValidCachedFile(HyMtModelDownloader.DefaultCachePath)
-                ? HyMtModelDownloader.DefaultCachePath
-                : _settings.HyMtGgufPath,
-            PlaceholderText = HyMtModelDownloader.DefaultCachePath,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionDownloadHyMt,
-            DisplayLabel = Properties.Resources.opt_tr_hymt_download_label,
-            DisplayDescription = Properties.Resources.opt_tr_hymt_download_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = false,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionHyMtCustomDownloadUrl,
-            DisplayLabel = Properties.Resources.opt_tr_hymt_custom_url_label,
-            DisplayDescription = Properties.Resources.opt_tr_hymt_custom_url_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.HyMtCustomDownloadUrl,
-            PlaceholderText = "https://…/Hy-MT2-1.8B-2Bit.gguf",
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionHyMtBackend,
-            DisplayLabel = Properties.Resources.opt_tr_hymt_backend_label,
-            DisplayDescription = Properties.Resources.opt_tr_hymt_backend_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Combobox,
-            ComboBoxValue = (int)_settings.HyMtBackend,
-            ComboBoxItems =
-            [
-                new KeyValuePair<string, string>(Properties.Resources.opt_tr_hymt_backend_auto, "0"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_tr_hymt_backend_cpu, "1"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_tr_hymt_backend_vulkan, "2"),
-            ],
-        },
-        new PluginAdditionalOption()
-        {
             Key = OptionCheckForUpdates,
             DisplayLabel = Properties.Resources.opt_check_updates_label,
             DisplayDescription = Properties.Resources.opt_check_updates_desc,
@@ -435,15 +361,6 @@ public partial class Main
             _settings.ScrollMaxTiles = (int)Math.Clamp(scrollMax.Value, 10, 500);
         }
 
-        var idleUnload = options.FirstOrDefault(x => x.Key == OptionHyMtIdleUnloadMinutes)?.NumberValue;
-        if (idleUnload.HasValue)
-        {
-            _settings.HyMtIdleUnloadMinutes = (int)Math.Clamp(idleUnload.Value, 0, HyMT2SharpTranslatorCache.MaxIdleUnloadMinutes);
-        }
-
-        HyMT2SharpTranslatorCache.ConfigureIdleUnload(_settings.HyMtIdleUnloadMinutes);
-        WeChatOcrService.ConfigureIdleRecycle(_settings.HyMtIdleUnloadMinutes);
-
         _settings.CheckForUpdates = options.FirstOrDefault(x => x.Key == OptionCheckForUpdates)?.Value ?? false;
         _settings.VerboseScrollLogging = options.FirstOrDefault(x => x.Key == OptionVerboseScrollLogging)?.Value ?? false;
         SnipVerbose.ScrollLogging = _settings.VerboseScrollLogging;
@@ -458,13 +375,6 @@ public partial class Main
         if (strokeWidth.HasValue && strokeWidth.Value > 0)
         {
             _settings.LastStrokeWidth = Math.Clamp(strokeWidth.Value, 1.0, 24.0);
-        }
-
-        var unloadHyMt = options.FirstOrDefault(x => x.Key == OptionUnloadHyMt);
-        if (unloadHyMt is { Value: true })
-        {
-            unloadHyMt.Value = false;
-            _ = UnloadHyMtAsync();
         }
 
         var hotkey = options.FirstOrDefault(x => x.Key == OptionGlobalHotkey)?.TextValue;
@@ -496,28 +406,11 @@ public partial class Main
         }
 
         var providerOpt = options.FirstOrDefault(x => x.Key == OptionTranslatorProvider);
-        if (providerOpt != null
-            && Enum.IsDefined(typeof(TranslatorProvider), providerOpt.ComboBoxValue))
+        if (providerOpt != null)
         {
-            _settings.TranslatorProvider = (TranslatorProvider)providerOpt.ComboBoxValue;
-
-            // Tencent TMT is implemented but hidden from the UI for now; a settings.json
-            // left on it falls back to Off instead of silently using a hidden engine.
-            if (_settings.TranslatorProvider == TranslatorProvider.Tencent)
-            {
-                _settings.TranslatorProvider = TranslatorProvider.Off;
-            }
-        }
-
-        var bilibiliModel = options.FirstOrDefault(x => x.Key == OptionBilibiliModel)?.TextValue?.Trim();
-        _settings.BilibiliModel = string.IsNullOrEmpty(bilibiliModel)
-            ? TranslatorFactory.DefaultBilibiliModel
-            : bilibiliModel;
-
-        var directImageOpt = options.FirstOrDefault(x => x.Key == OptionDirectImageTranslate);
-        if (directImageOpt != null)
-        {
-            _settings.DirectImageTranslate = directImageOpt.Value;
+            _settings.TranslatorProvider = Enum.IsDefined(typeof(TranslatorProvider), providerOpt.ComboBoxValue)
+                ? (TranslatorProvider)providerOpt.ComboBoxValue
+                : TranslatorProvider.FirefoxNmt;
         }
 
         _settings.TargetLanguage = options.FirstOrDefault(x => x.Key == OptionTargetLanguage)?.TextValue
@@ -579,59 +472,28 @@ public partial class Main
             _settings.UiLanguage = string.Empty;
         }
 
-        _settings.HttpBaseUrl = options.FirstOrDefault(x => x.Key == OptionHttpBaseUrl)?.TextValue
-            ?? _settings.HttpBaseUrl;
-        var storedApiKey = options.FirstOrDefault(x => x.Key == OptionHttpApiKey)?.TextValue ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(storedApiKey))
+        _settings.FirefoxNmtModelDir = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtModelDir)?.TextValue?.Trim() ?? string.Empty;
+        var fnmtSrc = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtSourceLanguage)?.TextValue?.Trim();
+        _settings.FirefoxNmtSourceLanguage = string.IsNullOrWhiteSpace(fnmtSrc) ? "auto" : fnmtSrc;
+        var fnmtOffline = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtOfflineMode);
+        if (fnmtOffline != null)
         {
-            // PowerToys AdditionalOptions textbox is always shown empty (placeholder only).
-            // Empty on save means "keep the in-memory / previously loaded key", then re-Persist
-            // Protect() so PT cannot wipe settings.json with a blank TextValue.
-            if (!string.IsNullOrEmpty(_settings.HttpApiKey))
-            {
-                EnsureProtectedApiKeyPersisted(_settings.HttpApiKey);
-            }
-        }
-        else
-        {
-            _settings.HttpApiKey = SecretProtector.Unprotect(storedApiKey);
-            if (SecretProtector.NeedsMigration(storedApiKey))
-            {
-                MigrateApiKeyToProtected(_settings.HttpApiKey);
-            }
-            else if (!SecretProtector.IsProtected(storedApiKey))
-            {
-                // Fresh plaintext typed in AdditionalOptions → encrypt to disk.
-                MigrateApiKeyToProtected(_settings.HttpApiKey);
-            }
+            _settings.FirefoxNmtOfflineMode = fnmtOffline.Value;
         }
 
-        _settings.HttpModel = options.FirstOrDefault(x => x.Key == OptionHttpModel)?.TextValue
-            ?? _settings.HttpModel;
-        _settings.HyMtGgufPath = options.FirstOrDefault(x => x.Key == OptionHyMtGgufPath)?.TextValue ?? string.Empty;
-        _settings.HyMtCustomDownloadUrl = options.FirstOrDefault(x => x.Key == OptionHyMtCustomDownloadUrl)?.TextValue
-            ?? string.Empty;
-
-        var backendOpt = options.FirstOrDefault(x => x.Key == OptionHyMtBackend);
-        if (backendOpt != null
-            && Enum.IsDefined(typeof(HyMtBackendKind), backendOpt.ComboBoxValue))
+        var fnmtIdle = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtIdleUnloadMinutes)?.NumberValue;
+        if (fnmtIdle.HasValue)
         {
-            _settings.HyMtBackend = (HyMtBackendKind)backendOpt.ComboBoxValue;
+            _settings.FirefoxNmtIdleUnloadMinutes = (int)Math.Clamp(fnmtIdle.Value, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes);
         }
 
-        // Action-like checkbox: download recommended GGUF, fill path, then clear the check.
-        var downloadOpt = options.FirstOrDefault(x => x.Key == OptionDownloadHyMt);
-        if (downloadOpt != null && downloadOpt.Value)
+        FirefoxNmtTranslatorCache.ConfigureIdleUnload(_settings.FirefoxNmtIdleUnloadMinutes);
+        WeChatOcrService.ConfigureIdleRecycle(_settings.FirefoxNmtIdleUnloadMinutes);
+        var unloadFnmt = options.FirstOrDefault(x => x.Key == OptionUnloadFirefoxNmt);
+        if (unloadFnmt is { Value: true })
         {
-            downloadOpt.Value = false;
-            TryDownloadRecommendedModel(options);
-        }
-
-        // Prefer an existing LocalAppData cache when the path textbox is empty.
-        if (string.IsNullOrWhiteSpace(_settings.HyMtGgufPath)
-            && HyMtModelDownloader.IsValidCachedFile(HyMtModelDownloader.DefaultCachePath))
-        {
-            ApplyGgufPath(options, HyMtModelDownloader.DefaultCachePath);
+            unloadFnmt.Value = false;
+            _ = UnloadFirefoxNmtAsync();
         }
 
         UiLanguageHelper.Apply(_settings.UiLanguage);
@@ -640,66 +502,19 @@ public partial class Main
         LocalTranslationApi.Apply(_settings);
     }
 
-    private void TryDownloadRecommendedModel(IEnumerable<PluginAdditionalOption> options)
+    private async Task UnloadFirefoxNmtAsync()
     {
-        // UpdateSettings may run off the WPF UI thread; dialogs/MessageBox need the host dispatcher.
-        void Run()
+        try
         {
-            try
+            await FirefoxNmtTranslatorCache.UnloadAsync().ConfigureAwait(false);
+            if (!_disposed)
             {
-                var (ok, path, error) = HyMtModelDownloadDialog.ShowDialogAndDownload(
-                    customDownloadUrl: _settings.HyMtCustomDownloadUrl);
-                if (ok && !string.IsNullOrWhiteSpace(path))
-                {
-                    ApplyGgufPath(options, path);
-                    MessageBox.Show(
-                        $"{Properties.Resources.tr_download_settings_ok} {path}",
-                        Properties.Resources.tr_download_title,
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
-                    return;
-                }
-
-                if (!string.IsNullOrWhiteSpace(error))
-                {
-                    MessageBox.Show(
-                        error,
-                        Properties.Resources.tr_download_title,
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Exception($"Snip recommended Hy-MT2 download failed: {ex.Message}", ex, GetType());
-                MessageBox.Show(
-                    $"{Properties.Resources.tr_err_download_network} {ex.Message}",
-                    Properties.Resources.tr_download_title,
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                Notify(Properties.Resources.opt_tr_fnmt_unload_done, string.Empty);
             }
         }
-
-        var dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher != null && !dispatcher.CheckAccess())
+        catch (Exception ex)
         {
-            dispatcher.BeginInvoke(new Action(Run));
-            return;
+            Log.Exception($"Snip FirefoxNmt unload failed: {ex.Message}", ex, GetType());
         }
-
-        Run();
-    }
-
-    private void ApplyGgufPath(IEnumerable<PluginAdditionalOption> options, string path)
-    {
-        _settings.HyMtGgufPath = path;
-        var pathOpt = options?.FirstOrDefault(x => x.Key == OptionHyMtGgufPath);
-        if (pathOpt != null)
-        {
-            pathOpt.TextValue = path;
-        }
-
-        // Persist into PowerToys Run settings.json (+ sidecar) so restart shows the path.
-        HyMtGgufPathPersister.Persist(path);
     }
 }

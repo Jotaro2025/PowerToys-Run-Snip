@@ -32,7 +32,6 @@ public sealed partial class SnipSettingsWindow
         _delayMs.Text = _draft.CaptureDelayMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _scrollIntervalMs.Text = _draft.ScrollIntervalMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _scrollMaxTiles.Text = _draft.ScrollMaxTiles.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _hymtIdleUnload.Text = _draft.HyMtIdleUnloadMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         var hotkey = _draft.GlobalHotkey ?? string.Empty;
         _hotkeyBox.Text = hotkey;
@@ -45,10 +44,6 @@ public sealed partial class SnipSettingsWindow
         _prewarmOcr.IsChecked = _draft.PrewarmOcrOnCapture;
         SelectWindowsOcrLanguage(_draft.WindowsOcrLanguage);
         SelectProvider(_draft.TranslatorProvider);
-        _bilibiliModel.Text = string.IsNullOrWhiteSpace(_draft.BilibiliModel)
-            ? TranslatorFactory.DefaultBilibiliModel
-            : _draft.BilibiliModel;
-        _directImageTranslate.IsChecked = _draft.DirectImageTranslate;
         _targetLang.Text = _draft.TargetLanguage ?? string.Empty;
         _translationCache.IsChecked = _draft.TranslationCacheEnabled;
         _prewarmTranslator.IsChecked = _draft.PrewarmTranslatorOnTranslate;
@@ -58,17 +53,11 @@ public sealed partial class SnipSettingsWindow
         _localApiOrigins.Text = _draft.LocalApiAllowedOrigins ?? string.Empty;
         UpdateLocalApiStatus();
         UpdateTranslationCacheStatus(cleared: false);
-        _httpUrl.Text = _draft.HttpBaseUrl ?? string.Empty;
-        var key = _draft.HttpApiKey ?? string.Empty;
-        _httpKeyPassword.Password = key;
-        _httpKeyPlain.Text = key;
-        _httpKeyShow.IsChecked = false;
-        _httpKeyPassword.Visibility = Visibility.Visible;
-        _httpKeyPlain.Visibility = Visibility.Collapsed;
-        _httpModel.Text = _draft.HttpModel ?? string.Empty;
-        _hymtPath.Text = _draft.HyMtGgufPath ?? string.Empty;
-        _hymtCustomUrl.Text = _draft.HyMtCustomDownloadUrl ?? string.Empty;
-        SelectBackend(_draft.HyMtBackend);
+        _fnmtModelDir.Text = _draft.FirefoxNmtModelDir ?? string.Empty;
+        SelectFirefoxNmtSourceLanguage(_draft.FirefoxNmtSourceLanguage);
+        _fnmtOfflineMode.IsChecked = _draft.FirefoxNmtOfflineMode;
+        _fnmtIdleUnload.Text = _draft.FirefoxNmtIdleUnloadMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        RefreshInstalledFirefoxNmtPacks();
     }
 
     private void OnSave()
@@ -127,22 +116,12 @@ public sealed partial class SnipSettingsWindow
         }
 
         _draft.ScrollMaxTiles = Math.Clamp(scrollMax, 10, 500);
-        if (!int.TryParse(_hymtIdleUnload.Text?.Trim(), out var idleUnload))
-        {
-            idleUnload = _draft.HyMtIdleUnloadMinutes;
-        }
-
-        _draft.HyMtIdleUnloadMinutes = Math.Clamp(idleUnload, 0, HyMT2SharpTranslatorCache.MaxIdleUnloadMinutes);
         _draft.GlobalHotkey = HotkeyParser.Normalize(hotkeyText);
         _draft.OcrEngine = SelectedOcrEngine();
         _draft.OcrBackend = SelectedOcrBackend();
         _draft.PrewarmOcrOnCapture = _prewarmOcr.IsChecked == true;
         _draft.WindowsOcrLanguage = SelectedWindowsOcrLanguage();
         _draft.TranslatorProvider = SelectedProvider();
-        _draft.BilibiliModel = string.IsNullOrWhiteSpace(_bilibiliModel.Text)
-            ? TranslatorFactory.DefaultBilibiliModel
-            : _bilibiliModel.Text.Trim();
-        _draft.DirectImageTranslate = _directImageTranslate.IsChecked == true;
         _draft.TargetLanguage = string.IsNullOrWhiteSpace(_targetLang.Text) ? "简体中文" : _targetLang.Text.Trim();
         _draft.TranslationCacheEnabled = _translationCache.IsChecked == true;
         _draft.PrewarmTranslatorOnTranslate = _prewarmTranslator.IsChecked == true;
@@ -164,12 +143,15 @@ public sealed partial class SnipSettingsWindow
         _draft.LocalApiAllowedOrigins = _localApiOrigins.Text?.Trim() ?? string.Empty;
         var uiLang = SelectedUiLanguage();
         _draft.UiLanguage = uiLang == UiLanguageHelper.System ? string.Empty : uiLang;
-        _draft.HttpBaseUrl = _httpUrl.Text?.Trim() ?? string.Empty;
-        _draft.HttpApiKey = GetHttpApiKeyFromUi();
-        _draft.HttpModel = _httpModel.Text?.Trim() ?? string.Empty;
-        _draft.HyMtGgufPath = _hymtPath.Text?.Trim() ?? string.Empty;
-        _draft.HyMtCustomDownloadUrl = _hymtCustomUrl.Text?.Trim() ?? string.Empty;
-        _draft.HyMtBackend = SelectedBackend();
+        _draft.FirefoxNmtModelDir = _fnmtModelDir.Text?.Trim() ?? string.Empty;
+        _draft.FirefoxNmtSourceLanguage = SelectedFirefoxNmtSourceLanguage();
+        _draft.FirefoxNmtOfflineMode = _fnmtOfflineMode.IsChecked == true;
+        if (!int.TryParse(_fnmtIdleUnload.Text?.Trim(), out var fnmtIdleUnload))
+        {
+            fnmtIdleUnload = _draft.FirefoxNmtIdleUnloadMinutes;
+        }
+
+        _draft.FirefoxNmtIdleUnloadMinutes = Math.Clamp(fnmtIdleUnload, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes);
     }
 
     private void OnUiLanguageSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -282,45 +264,9 @@ public sealed partial class SnipSettingsWindow
     private void UpdateTranslateVisibility()
     {
         var provider = SelectedProvider();
-        _bilibiliPanel.Visibility = provider == TranslatorProvider.BilibiliIndex
+        _firefoxNmtPanel.Visibility = provider == TranslatorProvider.FirefoxNmt
             ? Visibility.Visible
             : Visibility.Collapsed;
-        _httpPanel.Visibility = provider == TranslatorProvider.HttpOpenAi
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        _hymtPanel.Visibility = provider == TranslatorProvider.HyMT2Sharp
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        _directImageTranslate.IsEnabled = provider is TranslatorProvider.BilibiliIndex or TranslatorProvider.HttpOpenAi;
-    }
-
-    private void OnHttpKeyShowToggled(object sender, RoutedEventArgs e)
-    {
-        bool show = _httpKeyShow.IsChecked == true;
-        if (show)
-        {
-            _httpKeyPlain.Text = _httpKeyPassword.Password ?? string.Empty;
-            _httpKeyPassword.Visibility = Visibility.Collapsed;
-            _httpKeyPlain.Visibility = Visibility.Visible;
-            _httpKeyShow.Content = Properties.Resources.settings_http_key_hide;
-        }
-        else
-        {
-            _httpKeyPassword.Password = _httpKeyPlain.Text ?? string.Empty;
-            _httpKeyPlain.Visibility = Visibility.Collapsed;
-            _httpKeyPassword.Visibility = Visibility.Visible;
-            _httpKeyShow.Content = Properties.Resources.settings_http_key_show;
-        }
-    }
-
-    private string GetHttpApiKeyFromUi()
-    {
-        if (_httpKeyShow?.IsChecked == true)
-        {
-            return _httpKeyPlain?.Text?.Trim() ?? string.Empty;
-        }
-
-        return _httpKeyPassword?.Password?.Trim() ?? string.Empty;
     }
 
     private void SelectWindowsOcrLanguage(string tag)
@@ -410,81 +356,249 @@ public sealed partial class SnipSettingsWindow
         return TranslatorProvider.Off;
     }
 
-    private void SelectBackend(HyMtBackendKind backend)
+    private void SelectFirefoxNmtSourceLanguage(string lang)
     {
-        for (var i = 0; i < _hymtBackend.Items.Count; i++)
+        string want = string.IsNullOrWhiteSpace(lang) ? "auto" : lang.Trim();
+        for (int i = 0; i < _fnmtSourceLang.Items.Count; i++)
         {
-            if (_hymtBackend.Items[i] is ComboBoxItem item && item.Tag is HyMtBackendKind b && b == backend)
+            if (_fnmtSourceLang.Items[i] is ComboBoxItem item
+                && item.Tag is string t
+                && t.Equals(want, StringComparison.OrdinalIgnoreCase))
             {
-                _hymtBackend.SelectedIndex = i;
+                _fnmtSourceLang.SelectedIndex = i;
                 return;
             }
         }
 
-        _hymtBackend.SelectedIndex = 0;
+        _fnmtSourceLang.Items.Add(new ComboBoxItem { Content = want, Tag = want });
+        _fnmtSourceLang.SelectedIndex = _fnmtSourceLang.Items.Count - 1;
     }
 
-    private HyMtBackendKind SelectedBackend()
-    {
-        if (_hymtBackend.SelectedItem is ComboBoxItem item && item.Tag is HyMtBackendKind b)
-        {
-            return b;
-        }
+    private string SelectedFirefoxNmtSourceLanguage()
+        => _fnmtSourceLang?.SelectedItem is ComboBoxItem item && item.Tag is string t && !string.IsNullOrWhiteSpace(t)
+            ? t
+            : "auto";
 
-        return HyMtBackendKind.Auto;
+    private string EffectiveFirefoxNmtModelDir()
+        => FirefoxNmtTranslator.ResolveModelDir(_fnmtModelDir?.Text);
+
+    private string EffectiveFirefoxNmtConfigDir()
+    {
+        string modelDir = EffectiveFirefoxNmtModelDir();
+        return Path.Combine(Path.GetDirectoryName(modelDir) ?? modelDir, "config");
     }
 
-    private void BrowseGguf()
+    private void BrowseFirefoxNmtDir()
     {
-        var dialog = new OpenFileDialog
+        var dialog = new OpenFolderDialog
         {
-            Title = Properties.Resources.opt_tr_hymt_path_label,
-            Filter = "GGUF (*.gguf)|*.gguf|All files (*.*)|*.*",
-            CheckFileExists = true,
+            Title = StripEnginePrefix(Properties.Resources.opt_tr_fnmt_dir_label, "Firefox NMT"),
         };
-        if (!string.IsNullOrWhiteSpace(_hymtPath.Text))
+        string current = EffectiveFirefoxNmtModelDir();
+        if (Directory.Exists(current))
         {
-            try
-            {
-                dialog.InitialDirectory = Path.GetDirectoryName(_hymtPath.Text);
-                dialog.FileName = Path.GetFileName(_hymtPath.Text);
-            }
-            catch (ArgumentException)
-            {
-                // Malformed path text: dialog just opens without an initial dir.
-            }
+            dialog.InitialDirectory = current;
         }
 
-        if (dialog.ShowDialog(this) == true)
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
         {
-            _hymtPath.Text = dialog.FileName;
+            _fnmtModelDir.Text = dialog.FolderName;
+            RefreshInstalledFirefoxNmtPacks();
         }
     }
 
-    private void DownloadRecommended()
+    private void OpenFirefoxNmtDir()
     {
-        var custom = _hymtCustomUrl.Text?.Trim() ?? string.Empty;
-        var (ok, path, error) = HyMtModelDownloadDialog.ShowDialogAndDownload(
-            customDownloadUrl: custom,
-            owner: this);
-        if (ok && !string.IsNullOrWhiteSpace(path))
+        string dir = EffectiveFirefoxNmtModelDir();
+        try
         {
-            _hymtPath.Text = path;
-            MessageBox.Show(
-                $"{Properties.Resources.tr_download_settings_ok} {path}",
-                Properties.Resources.tr_download_title,
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Open FirefoxNmt folder failed: {ex.Message}", typeof(SnipSettingsWindow));
+        }
+    }
+
+    private void PopulateDefaultFirefoxNmtPairs()
+    {
+        _fnmtDownloadPair.Items.Clear();
+        (string From, string To)[] popular =
+        [
+            ("en", "zh-Hans"),
+            ("zh-Hans", "en"),
+            ("en", "zh-Hant"),
+            ("ja", "en"),
+            ("ko", "en"),
+            ("fr", "en"),
+            ("de", "en"),
+            ("es", "en"),
+            ("ru", "en"),
+            ("en", "ja"),
+            ("en", "ko"),
+            ("en", "fr"),
+            ("en", "de"),
+            ("en", "es"),
+            ("en", "ru"),
+        ];
+
+        foreach (var (from, to) in popular)
+        {
+            _fnmtDownloadPair.Items.Add(new ComboBoxItem
+            {
+                Content = $"{from} → {to}",
+                Tag = (from, to),
+            });
+        }
+
+        _fnmtDownloadPair.SelectedIndex = 0;
+    }
+
+    private void RefreshInstalledFirefoxNmtPacks()
+    {
+        if (_fnmtInstalledPacksPanel == null)
+        {
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(error))
+        _fnmtInstalledPacksPanel.Children.Clear();
+        using var manager = new FirefoxNmt.Models.MozillaModelManager(
+            EffectiveFirefoxNmtModelDir(),
+            EffectiveFirefoxNmtConfigDir(),
+            offline: true);
+        var packs = manager.GetInstalledLanguagePacks();
+        if (packs.Count == 0)
         {
-            MessageBox.Show(
-                error,
-                Properties.Resources.tr_download_title,
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            _fnmtInstalledPacksPanel.Children.Add(Hint(Properties.Resources.settings_fnmt_packs_none));
+            return;
+        }
+
+        foreach (var pack in packs)
+        {
+            double mb = pack.SizeBytes / (1024.0 * 1024.0);
+            string state = pack.IsOnnxReady
+                ? Properties.Resources.settings_fnmt_packs_ready
+                : Properties.Resources.settings_fnmt_packs_incomplete;
+
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            var del = SecondaryButton(Properties.Resources.settings_fnmt_packs_delete);
+            del.Padding = new Thickness(8, 2, 8, 2);
+            del.FontSize = 11.5;
+            DockPanel.SetDock(del, Dock.Right);
+            del.Click += (_, _) =>
+            {
+                try
+                {
+                    FirefoxNmtTranslatorCache.Unload();
+                    using var mgr = new FirefoxNmt.Models.MozillaModelManager(
+                        EffectiveFirefoxNmtModelDir(),
+                        EffectiveFirefoxNmtConfigDir(),
+                        offline: true);
+                    mgr.RemoveLanguagePair(pack.FromLang, pack.ToLang);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"Delete FirefoxNmt pack failed: {ex.Message}", typeof(SnipSettingsWindow));
+                }
+
+                RefreshInstalledFirefoxNmtPacks();
+            };
+
+            var label = new TextBlock
+            {
+                Text = string.Create(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    $"{pack.FromLang} → {pack.ToLang}   ({mb:F1} MB · {state})"),
+                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12.5,
+            };
+
+            row.Children.Add(del);
+            row.Children.Add(label);
+            _fnmtInstalledPacksPanel.Children.Add(row);
+        }
+    }
+
+    private async System.Threading.Tasks.Task RefreshFirefoxNmtRegistryAsync()
+    {
+        if (_fnmtRefreshPacksBtn == null || _fnmtPackStatus == null)
+        {
+            return;
+        }
+
+        _fnmtRefreshPacksBtn.IsEnabled = false;
+        _fnmtDownloadBtn.IsEnabled = false;
+        try
+        {
+            using var manager = new FirefoxNmt.Models.MozillaModelManager(
+                EffectiveFirefoxNmtModelDir(),
+                EffectiveFirefoxNmtConfigDir(),
+                offline: false);
+            await manager.RefreshRecordsAsync().ConfigureAwait(true);
+            var pairs = await manager.GetAvailableLanguagePairsAsync().ConfigureAwait(true);
+
+            _fnmtDownloadPair.Items.Clear();
+            foreach (var (from, to) in pairs)
+            {
+                _fnmtDownloadPair.Items.Add(new ComboBoxItem
+                {
+                    Content = $"{from} → {to}",
+                    Tag = (from, to),
+                });
+            }
+
+            if (_fnmtDownloadPair.Items.Count > 0)
+            {
+                _fnmtDownloadPair.SelectedIndex = 0;
+            }
+
+            _fnmtPackStatus.Text = $"{pairs.Count} pairs loaded.";
+        }
+        catch (Exception ex)
+        {
+            _fnmtPackStatus.Text = ex.Message;
+        }
+        finally
+        {
+            _fnmtRefreshPacksBtn.IsEnabled = true;
+            _fnmtDownloadBtn.IsEnabled = true;
+        }
+    }
+
+    private async System.Threading.Tasks.Task DownloadSelectedFirefoxNmtPackAsync()
+    {
+        if (_fnmtDownloadPair?.SelectedItem is not ComboBoxItem item || item.Tag is not ValueTuple<string, string> pair)
+        {
+            return;
+        }
+
+        string pairLabel = $"{pair.Item1} → {pair.Item2}";
+        _fnmtDownloadBtn.IsEnabled = false;
+        _fnmtRefreshPacksBtn.IsEnabled = false;
+        _fnmtPackStatus.Text = Properties.Resources.settings_fnmt_packs_downloading.Replace("{0}", pairLabel, StringComparison.Ordinal);
+
+        try
+        {
+            string modelDir = EffectiveFirefoxNmtModelDir();
+            string configDir = EffectiveFirefoxNmtConfigDir();
+            await System.Threading.Tasks.Task.Run(async () =>
+            {
+                using var manager = new FirefoxNmt.Models.MozillaModelManager(modelDir, configDir, offline: false);
+                await manager.EnsureModelAsync(pair.Item1, pair.Item2).ConfigureAwait(false);
+            }).ConfigureAwait(true);
+
+            _fnmtPackStatus.Text = Properties.Resources.settings_fnmt_packs_download_ok.Replace("{0}", pairLabel, StringComparison.Ordinal);
+            RefreshInstalledFirefoxNmtPacks();
+        }
+        catch (Exception ex)
+        {
+            _fnmtPackStatus.Text = ex.Message;
+        }
+        finally
+        {
+            _fnmtDownloadBtn.IsEnabled = true;
+            _fnmtRefreshPacksBtn.IsEnabled = true;
         }
     }
 }

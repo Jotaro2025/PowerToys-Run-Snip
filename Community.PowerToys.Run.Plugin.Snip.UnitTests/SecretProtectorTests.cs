@@ -55,15 +55,15 @@ public class SecretProtectorTests
     }
 
     [TestMethod]
-    public void PersistedSettingsStoreProtectedApiKey()
+    public void PersistedSettingsStoreProtectedToken()
     {
-        var settings = new SnipSettings { HttpApiKey = "sk-roundtrip" };
-        var patch = SnipSettingsPersister.BuildPatchesFromSettings(settings).Single(p => p.Key == "HttpApiKey");
+        var settings = new SnipSettings { LocalApiToken = "sk-roundtrip" };
+        var patch = SnipSettingsPersister.BuildPatchesFromSettings(settings).Single(p => p.Key == "LocalApiToken");
         Assert.IsTrue(SecretProtector.IsProtected(patch.TextValue));
 
         var path = Path.Combine(Path.GetTempPath(), "snip-secret-" + Guid.NewGuid().ToString("N") + ".json");
         File.WriteAllText(path, """
-            { "plugins": [ { "Id": "7667E8C5E74948F7B2D6B5E7CED60783", "AdditionalOptions": [ { "Key": "HttpApiKey", "TextValue": "sk-roundtrip" } ] } ] }
+            { "plugins": [ { "Id": "7667E8C5E74948F7B2D6B5E7CED60783", "AdditionalOptions": [ { "Key": "LocalApiToken", "TextValue": "sk-roundtrip" } ] } ] }
             """);
         try
         {
@@ -72,7 +72,7 @@ public class SecretProtectorTests
             Assert.IsFalse(text.Contains("sk-roundtrip", StringComparison.Ordinal), "Plaintext key must be gone from settings.json.");
 
             var stored = JsonNode.Parse(text)!["plugins"]![0]!["AdditionalOptions"]!.AsArray()
-                .First(o => (string)o!["Key"] == "HttpApiKey")!["TextValue"]!.GetValue<string>();
+                .First(o => (string)o!["Key"] == "LocalApiToken")!["TextValue"]!.GetValue<string>();
             Assert.AreEqual("sk-roundtrip", SecretProtector.Unprotect(stored));
         }
         finally

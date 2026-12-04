@@ -152,42 +152,12 @@ public sealed partial class SnipSettingsWindow
     private UIElement BuildTranslateTab()
     {
         _provider = CreateCombo();
+        _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_firefox_nmt, Tag = TranslatorProvider.FirefoxNmt });
         _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_off, Tag = TranslatorProvider.Off });
-        _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_http, Tag = TranslatorProvider.HttpOpenAi });
-        _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_hymt, Tag = TranslatorProvider.HyMT2Sharp });
-        _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_bilibili, Tag = TranslatorProvider.BilibiliIndex });
         _provider.SelectionChanged += (_, _) => UpdateTranslateVisibility();
 
         _targetLang = CreateTextBox();
-        _httpUrl = CreateTextBox();
-        _httpModel = CreateTextBox();
-        _bilibiliModel = CreateTextBox();
-        _directImageTranslate = new CheckBox
-        {
-            Content = Properties.Resources.opt_tr_direct_image_label,
-        };
-
-        _bilibiliPanel = Card(
-            SectionHeader("Bilibili Index-Translate"),
-            Field(Properties.Resources.opt_tr_bilibili_model_label, _bilibiliModel, Properties.Resources.opt_tr_bilibili_model_desc));
-
-        _httpPanel = Card(
-            SectionHeader("HTTP"),
-            Field(StripEnginePrefix(Properties.Resources.opt_tr_http_url_label, "HTTP"), _httpUrl),
-            Field(StripEnginePrefix(Properties.Resources.opt_tr_http_key_label, "HTTP"), BuildHttpKeyRow()),
-            Field(StripEnginePrefix(Properties.Resources.opt_tr_http_model_label, "HTTP"), _httpModel));
-
-        _hymtPanel = Card(
-            SectionHeader("HyMT"),
-            Field(StripEnginePrefix(Properties.Resources.opt_tr_hymt_path_label, "HyMT"), BuildHyMtPathRow()),
-            BuildHyMtActionsRow(),
-            Field(StripEnginePrefix(Properties.Resources.opt_tr_hymt_custom_url_label, "HyMT"), _hymtCustomUrl = CreateTextBox()),
-            Field(StripEnginePrefix(Properties.Resources.opt_tr_hymt_backend_label, "HyMT"), BuildBackendCombo()),
-            Field(
-                StripEnginePrefix(Properties.Resources.opt_hymt_idle_unload_label, "HyMT"),
-                _hymtIdleUnload = NumberBox(),
-                Properties.Resources.opt_hymt_idle_unload_desc),
-            BuildUnloadRow());
+        _firefoxNmtPanel = BuildFirefoxNmtCard();
 
         _translationCache = new CheckBox
         {
@@ -212,14 +182,11 @@ public sealed partial class SnipSettingsWindow
                 SectionHeader(Properties.Resources.settings_section_translate),
                 Field(StripEnginePrefix(Properties.Resources.opt_tr_provider_label, "翻译"), _provider, Properties.Resources.settings_tr_fold_hint),
                 Field(StripEnginePrefix(Properties.Resources.opt_tr_lang_label, "翻译"), _targetLang),
-                Field(null, _directImageTranslate, Properties.Resources.opt_tr_direct_image_desc),
                 Field(null, _prewarmTranslator, Properties.Resources.opt_prewarm_translator_desc),
                 Field(null, _translationCache),
                 Field(null, BuildTranslationCacheRow(), Properties.Resources.opt_tr_cache_desc),
                 _translationCacheStatus),
-            _bilibiliPanel,
-            _httpPanel,
-            _hymtPanel,
+            _firefoxNmtPanel,
             Card(
                 SectionHeader(Properties.Resources.settings_local_api_section),
                 Field(null, _localApiEnabled, Properties.Resources.opt_local_api_enabled_desc),
@@ -349,68 +316,96 @@ public sealed partial class SnipSettingsWindow
         return label;
     }
 
-    private UIElement BuildHttpKeyRow()
+    private Border BuildFirefoxNmtCard()
     {
-        _httpKeyShow = new CheckBox
+        _fnmtModelDir = CreateTextBox();
+        _fnmtSourceLang = BuildFirefoxNmtSourceCombo();
+        _fnmtOfflineMode = new CheckBox
         {
-            Content = Properties.Resources.settings_http_key_show,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(10, 0, 0, 0),
+            Content = StripEnginePrefix(Properties.Resources.opt_tr_fnmt_offline_label, "Firefox NMT"),
         };
-        DockPanel.SetDock(_httpKeyShow, Dock.Right);
+        _fnmtIdleUnload = NumberBox();
 
-        _httpKeyPassword = CreatePasswordBox();
-        _httpKeyPlain = CreateTextBox();
-        _httpKeyPlain.Visibility = Visibility.Collapsed;
+        _fnmtInstalledPacksPanel = new StackPanel();
+        var packsBox = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0xFA, 0xFA, 0xFC)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xEA)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = _fnmtInstalledPacksPanel,
+        };
 
-        var keyHost = new Grid();
-        keyHost.Children.Add(_httpKeyPassword);
-        keyHost.Children.Add(_httpKeyPlain);
+        _fnmtDownloadPair = CreateCombo();
+        PopulateDefaultFirefoxNmtPairs();
 
-        var row = new DockPanel();
-        row.Children.Add(_httpKeyShow);
-        row.Children.Add(keyHost);
-        _httpKeyShow.Checked += OnHttpKeyShowToggled;
-        _httpKeyShow.Unchecked += OnHttpKeyShowToggled;
-        return row;
+        _fnmtDownloadBtn = SecondaryButton(Properties.Resources.settings_fnmt_packs_download);
+        _fnmtDownloadBtn.Margin = new Thickness(8, 0, 0, 0);
+        _fnmtDownloadBtn.Click += async (_, _) => await DownloadSelectedFirefoxNmtPackAsync();
+
+        _fnmtRefreshPacksBtn = SecondaryButton(Properties.Resources.settings_fnmt_packs_refresh);
+        _fnmtRefreshPacksBtn.Margin = new Thickness(8, 0, 0, 0);
+        _fnmtRefreshPacksBtn.Click += async (_, _) => await RefreshFirefoxNmtRegistryAsync();
+
+        DockPanel.SetDock(_fnmtRefreshPacksBtn, Dock.Right);
+        DockPanel.SetDock(_fnmtDownloadBtn, Dock.Right);
+        var downloadRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        downloadRow.Children.Add(_fnmtRefreshPacksBtn);
+        downloadRow.Children.Add(_fnmtDownloadBtn);
+        downloadRow.Children.Add(_fnmtDownloadPair);
+
+        _fnmtPackStatus = Hint(string.Empty);
+
+        return Card(
+            SectionHeader(Properties.Resources.settings_fnmt_section),
+            WithBottomGap(Hint(Properties.Resources.settings_fnmt_subtitle)),
+            Field(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_dir_label, "Firefox NMT"), BuildFirefoxNmtDirRow(), Properties.Resources.opt_tr_fnmt_dir_desc),
+            Field(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_src_label, "Firefox NMT"), _fnmtSourceLang, Properties.Resources.opt_tr_fnmt_src_desc),
+            Field(null, _fnmtOfflineMode, Properties.Resources.opt_tr_fnmt_offline_desc),
+            Field(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_idle_label, "Firefox NMT"), _fnmtIdleUnload, Properties.Resources.opt_tr_fnmt_idle_desc),
+            BuildFirefoxNmtUnloadRow(),
+            Field(Properties.Resources.settings_fnmt_packs_title, packsBox),
+            downloadRow,
+            _fnmtPackStatus);
     }
 
-    private UIElement BuildHyMtPathRow()
+    private UIElement BuildFirefoxNmtDirRow()
     {
+        var open = SecondaryButton(Properties.Resources.settings_fnmt_open_dir);
+        open.Margin = new Thickness(8, 0, 0, 0);
+        DockPanel.SetDock(open, Dock.Right);
+        open.Click += (_, _) => OpenFirefoxNmtDir();
+
         var browse = SecondaryButton(Properties.Resources.settings_browse);
         browse.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(browse, Dock.Right);
-        browse.Click += (_, _) => BrowseGguf();
-
-        _hymtPath = CreateTextBox();
+        browse.Click += (_, _) => BrowseFirefoxNmtDir();
 
         var row = new DockPanel();
+        row.Children.Add(open);
         row.Children.Add(browse);
-        row.Children.Add(_hymtPath);
+        row.Children.Add(_fnmtModelDir);
         return row;
     }
 
-    private UIElement BuildHyMtActionsRow()
+    private ComboBox BuildFirefoxNmtSourceCombo()
     {
-        var download = SecondaryButton(StripEnginePrefix(Properties.Resources.opt_tr_hymt_download_label, "HyMT"));
-        download.Margin = new Thickness(0, 0, 0, 12);
-        download.HorizontalAlignment = HorizontalAlignment.Left;
-        download.Click += (_, _) => DownloadRecommended();
-        return download;
+        var combo = CreateCombo();
+        combo.Items.Add(new ComboBoxItem { Content = Properties.Resources.settings_fnmt_src_auto, Tag = "auto" });
+        string[] common = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "fr", "de", "es", "ru", "pt", "it", "vi", "ar"];
+        foreach (string code in common)
+        {
+            combo.Items.Add(new ComboBoxItem { Content = code, Tag = code });
+        }
+
+        return combo;
     }
 
-    private ComboBox BuildBackendCombo()
+    private UIElement BuildFirefoxNmtUnloadRow()
     {
-        _hymtBackend = CreateCombo();
-        _hymtBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_hymt_backend_auto, Tag = HyMtBackendKind.Auto });
-        _hymtBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_hymt_backend_cpu, Tag = HyMtBackendKind.Cpu });
-        _hymtBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_hymt_backend_vulkan, Tag = HyMtBackendKind.Vulkan });
-        return _hymtBackend;
-    }
-
-    private UIElement BuildUnloadRow()
-    {
-        var unload = SecondaryButton(Properties.Resources.settings_unload_hymt);
+        var unload = SecondaryButton(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_unload_label, "Firefox NMT"));
         unload.Margin = new Thickness(0, 0, 0, 12);
         unload.HorizontalAlignment = HorizontalAlignment.Left;
         unload.Click += async (_, _) =>
@@ -418,11 +413,11 @@ public sealed partial class SnipSettingsWindow
             unload.IsEnabled = false;
             try
             {
-                await HyMT2SharpTranslatorCache.UnloadAsync();
+                await FirefoxNmtTranslatorCache.UnloadAsync();
                 if (IsVisible)
                 {
                     MessageBox.Show(
-                        Properties.Resources.opt_unload_hymt_done,
+                        Properties.Resources.opt_tr_fnmt_unload_done,
                         Title,
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
@@ -430,7 +425,7 @@ public sealed partial class SnipSettingsWindow
             }
             catch (Exception ex)
             {
-                Log.Exception($"Snip model unload failed: {ex.Message}", ex, typeof(SnipSettingsWindow));
+                Log.Exception($"Snip FirefoxNmt unload failed: {ex.Message}", ex, typeof(SnipSettingsWindow));
                 if (IsVisible)
                 {
                     MessageBox.Show(ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error);

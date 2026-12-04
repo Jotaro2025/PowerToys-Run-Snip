@@ -76,8 +76,7 @@ public class TranslationPipelineTests
     private static SnipSettings Settings(bool cache)
         => new()
         {
-            TranslatorProvider = TranslatorProvider.HttpOpenAi,
-            HttpModel = "test-model",
+            TranslatorProvider = TranslatorProvider.FirefoxNmt,
             TargetLanguage = "简体中文",
             TranslationCacheEnabled = cache,
         };

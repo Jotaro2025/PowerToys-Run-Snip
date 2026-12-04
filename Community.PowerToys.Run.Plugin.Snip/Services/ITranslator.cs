@@ -25,15 +25,3 @@ public interface ITranslator
         IProgress<TranslatorProgress>? progress = null,
         CancellationToken cancellationToken = default);
 }
-
-/// <summary>Optional capability for translators that accept an image directly (zero OCR dependency).</summary>
-public interface IMultimodalImageTranslator
-{
-    /// <summary>
-    /// Recognizes and translates text directly from PNG bytes into <paramref name="targetLanguage"/>.
-    /// </summary>
-    Task<string> TranslateImageAsync(
-        byte[] pngBytes,
-        string targetLanguage,
-        CancellationToken cancellationToken = default);
-}

@@ -1020,4 +1020,121 @@
   <data name="tr_status_vision_done" xml:space="preserve">
     <value>多模态直译完成（{0}）</value>
   </data>
+  <data name="opt_tr_provider_firefox_nmt" xml:space="preserve">
+    <value>Firefox NMT（推荐 · 本地极速离线）</value>
+  </data>
+  <data name="opt_tr_fnmt_dir_label" xml:space="preserve">
+    <value>Firefox NMT · 模型缓存目录</value>
+  </data>
+  <data name="opt_tr_fnmt_dir_desc" xml:space="preserve">
+    <value>存放 Mozilla NMT 语言包与转换后 ONNX 模型的目录；留空默认 %LocalAppData%\firefoxnmt\models。</value>
+  </data>
+  <data name="opt_tr_fnmt_src_label" xml:space="preserve">
+    <value>Firefox NMT · 源语言</value>
+  </data>
+  <data name="opt_tr_fnmt_src_desc" xml:space="preserve">
+    <value>auto（按行自动识别，默认）或指定语言代码（如 en、ja、ko、fr、de、zh-Hans）。</value>
+  </data>
+  <data name="opt_tr_fnmt_offline_label" xml:space="preserve">
+    <value>Firefox NMT · 严格离线模式</value>
+  </data>
+  <data name="opt_tr_fnmt_offline_desc" xml:space="preserve">
+    <value>仅使用本地已缓存的语言包模型，翻译时不发起任何网络请求。</value>
+  </data>
+  <data name="opt_tr_fnmt_idle_label" xml:space="preserve">
+    <value>Firefox NMT · 空闲自动卸载（分钟）</value>
+  </data>
+  <data name="opt_tr_fnmt_idle_desc" xml:space="preserve">
+    <value>空闲超过指定分钟数后自动释放内存中的 ONNX 会话（0 = 不卸载，最大 240）。</value>
+  </data>
+  <data name="opt_tr_fnmt_unload_label" xml:space="preserve">
+    <value>Firefox NMT · 立即卸载缓存模型</value>
+  </data>
+  <data name="opt_tr_fnmt_unload_desc" xml:space="preserve">
+    <value>勾选并保存后立即释放内存中已加载的 Firefox NMT ONNX 会话。</value>
+  </data>
+  <data name="opt_tr_fnmt_unload_done" xml:space="preserve">
+    <value>已卸载 Firefox NMT 缓存模型。</value>
+  </data>
+  <data name="tr_err_firefox_nmt_failed" xml:space="preserve">
+    <value>Firefox NMT 翻译失败：{0}</value>
+  </data>
+  <data name="tr_err_firefox_nmt_lang" xml:space="preserve">
+    <value>不支持的 Firefox NMT 语言：{0}。请使用 en、zh-Hans、zh-Hant、ja、ko、fr、de、es、ru 等。</value>
+  </data>
+  <data name="settings_fnmt_section" xml:space="preserve">
+    <value>Firefox NMT（推荐 · 本地极速离线）</value>
+  </data>
+  <data name="settings_fnmt_subtitle" xml:space="preserve">
+    <value>基于 Mozilla Bergamot / Marian ONNX 的轻量级本地推理引擎，离线推理速度远快于 Hy-MT2；首次翻译自动按语言对下载并转换模型，非英语对自动通过英语中转。</value>
+  </data>
+  <data name="settings_fnmt_open_dir" xml:space="preserve">
+    <value>打开目录</value>
+  </data>
+  <data name="settings_fnmt_src_auto" xml:space="preserve">
+    <value>自动识别 (auto)</value>
+  </data>
+  <data name="settings_fnmt_packs_title" xml:space="preserve">
+    <value>语言包模型管理</value>
+  </data>
+  <data name="settings_fnmt_packs_none" xml:space="preserve">
+    <value>暂无已缓存的语言包。首次翻译时会自动下载，也可在下方预先下载常用语言包。</value>
+  </data>
+  <data name="settings_fnmt_packs_refresh" xml:space="preserve">
+    <value>刷新列表</value>
+  </data>
+  <data name="settings_fnmt_packs_download" xml:space="preserve">
+    <value>下载语言包</value>
+  </data>
+  <data name="settings_fnmt_packs_downloading" xml:space="preserve">
+    <value>正在下载并转换 {0}…</value>
+  </data>
+  <data name="settings_fnmt_packs_download_ok" xml:space="preserve">
+    <value>语言包 {0} 已就绪。</value>
+  </data>
+  <data name="settings_fnmt_packs_delete" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="settings_fnmt_packs_ready" xml:space="preserve">
+    <value>ONNX 已就绪</value>
+  </data>
+  <data name="settings_fnmt_packs_incomplete" xml:space="preserve">
+    <value>未完整</value>
+  </data>
+  <data name="cmd_text_translate_title" xml:space="preserve">
+    <value>文本翻译</value>
+  </data>
+  <data name="cmd_text_translate_subtitle" xml:space="preserve">
+    <value>打开本地离线文本翻译窗口（也可直接输入 "snip t 要翻译的文本"）</value>
+  </data>
+  <data name="txt_tr_window_title" xml:space="preserve">
+    <value>Snip · 本地离线文本翻译 (Firefox NMT)</value>
+  </data>
+  <data name="txt_tr_btn_translate" xml:space="preserve">
+    <value>翻译</value>
+  </data>
+  <data name="txt_tr_btn_swap" xml:space="preserve">
+    <value>互换语言</value>
+  </data>
+  <data name="txt_tr_btn_clear" xml:space="preserve">
+    <value>清空</value>
+  </data>
+  <data name="txt_tr_btn_copy" xml:space="preserve">
+    <value>复制</value>
+  </data>
+  <data name="txt_tr_source_header" xml:space="preserve">
+    <value>原文</value>
+  </data>
+  <data name="txt_tr_target_header" xml:space="preserve">
+    <value>译文</value>
+  </data>
+  <data name="txt_tr_hint_shortcut" xml:space="preserve">
+    <value>按 Ctrl+Enter 翻译 · Esc 关闭</value>
+  </data>
+  <data name="txt_tr_copied" xml:space="preserve">
+    <value>已复制到剪贴板。</value>
+  </data>
+  <data name="txt_tr_done" xml:space="preserve">
+    <value>完成</value>
+  </data>
 </root>

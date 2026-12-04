@@ -29,8 +29,8 @@ public class TranslationMemoryTests
 
         _settings = new SnipSettings
         {
-            TranslatorProvider = TranslatorProvider.HttpOpenAi,
-            HttpModel = "test-model",
+            TranslatorProvider = TranslatorProvider.FirefoxNmt,
+            FirefoxNmtSourceLanguage = "auto",
             TargetLanguage = "简体中文",
         };
     }
@@ -69,7 +69,7 @@ public class TranslationMemoryTests
         Assert.IsNull(TranslationMemory.Lookup(["hello"], key + "x", "简体中文")[0], "provider/model key must isolate");
         Assert.IsNull(TranslationMemory.Lookup(["hello"], key, "English")[0], "target language must isolate");
 
-        var other = new SnipSettings { TranslatorProvider = TranslatorProvider.HttpOpenAi, HttpModel = "other" };
+        var other = new SnipSettings { TranslatorProvider = TranslatorProvider.FirefoxNmt, FirefoxNmtSourceLanguage = "ja" };
         Assert.IsNull(TranslationMemory.Lookup(["hello"], TranslationMemory.BuildProviderKey(other), "简体中文")[0]);
     }
 
@@ -130,55 +130,14 @@ public class TranslationMemoryTests
     }
 
     [TestMethod]
-    public void BuildProviderKey_ChangesWithModelAndBackend()
+    public void BuildProviderKey_ChangesWithSourceLanguage()
     {
-        var http = new SnipSettings { TranslatorProvider = TranslatorProvider.HttpOpenAi, HttpModel = "a" };
-        var http2 = new SnipSettings { TranslatorProvider = TranslatorProvider.HttpOpenAi, HttpModel = "b" };
-        Assert.AreNotEqual(TranslationMemory.BuildProviderKey(http), TranslationMemory.BuildProviderKey(http2));
+        var auto = new SnipSettings { TranslatorProvider = TranslatorProvider.FirefoxNmt, FirefoxNmtSourceLanguage = "auto" };
+        var ja = new SnipSettings { TranslatorProvider = TranslatorProvider.FirefoxNmt, FirefoxNmtSourceLanguage = "ja" };
+        Assert.AreNotEqual(TranslationMemory.BuildProviderKey(auto), TranslationMemory.BuildProviderKey(ja));
 
-        var hymt = new SnipSettings { TranslatorProvider = TranslatorProvider.HyMT2Sharp, HyMtGgufPath = @"C:\m\model.gguf" };
-        var hymtVulkan = new SnipSettings
-        {
-            TranslatorProvider = TranslatorProvider.HyMT2Sharp,
-            HyMtGgufPath = @"C:\m\model.gguf",
-            HyMtBackend = HyMtBackendKind.Vulkan,
-        };
-        Assert.AreNotEqual(TranslationMemory.BuildProviderKey(hymt), TranslationMemory.BuildProviderKey(hymtVulkan));
-        StringAssert.Contains(TranslationMemory.BuildProviderKey(hymt), @"C:\M\MODEL.GGUF");
-    }
-
-    [TestMethod]
-    public void BuildProviderKey_IsolatesEndpointsAndNormalizesEquivalentUrls()
-    {
-        _settings.HttpBaseUrl = "https://FIRST.example/v1/";
-        string first = TranslationMemory.BuildProviderKey(_settings);
-        _settings.HttpBaseUrl = "https://first.example:443/v1";
-        Assert.AreEqual(first, TranslationMemory.BuildProviderKey(_settings));
-        _settings.HttpBaseUrl = "https://second.example/v1";
-        Assert.AreNotEqual(first, TranslationMemory.BuildProviderKey(_settings));
-        _settings.HttpBaseUrl = "https://first.example/other";
-        Assert.AreNotEqual(first, TranslationMemory.BuildProviderKey(_settings));
-    }
-
-    [TestMethod]
-    public void BuildProviderKey_TracksFullModelPathAndFileVersion()
-    {
-        string modelPath = _path + ".gguf";
-        try
-        {
-            File.WriteAllText(modelPath, "model version one");
-            var settings = new SnipSettings { TranslatorProvider = TranslatorProvider.HyMT2Sharp, HyMtGgufPath = modelPath };
-            string original = TranslationMemory.BuildProviderKey(settings);
-            settings.HyMtGgufPath = Path.Combine(Path.GetDirectoryName(modelPath), "other", Path.GetFileName(modelPath));
-            Assert.AreNotEqual(original, TranslationMemory.BuildProviderKey(settings));
-            settings.HyMtGgufPath = modelPath;
-            File.AppendAllText(modelPath, " version two");
-            Assert.AreNotEqual(original, TranslationMemory.BuildProviderKey(settings));
-        }
-        finally
-        {
-            File.Delete(modelPath);
-        }
+        var off = new SnipSettings { TranslatorProvider = TranslatorProvider.Off };
+        Assert.AreEqual("off", TranslationMemory.BuildProviderKey(off));
     }
 
     [TestMethod]

@@ -37,6 +37,13 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
     internal const int MaxTotalChars = 20000;
     internal const int DefaultMaxRequestsPerMinute = 120;
 
+    private static readonly string[] SupportedLanguages =
+    [
+        "en", "zh-Hans", "zh-Hant", "ja", "ko", "fr", "de", "es", "ru",
+        "pt", "it", "nl", "pl", "vi", "ar", "tr", "id", "uk", "cs",
+        "sv", "da", "fi", "nb", "el", "he", "hu", "ro", "bg", "th", "hi",
+    ];
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -50,6 +57,7 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
     private readonly string _token;
     private readonly string[] _allowedOrigins;
     private readonly Func<IReadOnlyList<string>, string, CancellationToken, Task<IReadOnlyList<string>>> _translate;
+    private readonly Func<IReadOnlyList<string>, string?, string, bool, CancellationToken, Task<IReadOnlyList<string>>>? _translateWithOptions;
     private readonly int _maxRequestsPerMinute;
     private readonly SemaphoreSlim _concurrency = new(4, 4);
     private readonly SemaphoreSlim _connections = new(16, 16);
@@ -70,11 +78,33 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         int maxRequestsPerMinute = DefaultMaxRequestsPerMinute,
         TimeSpan? requestTimeout = null,
         TimeSpan? translationTimeout = null)
+        : this(
+            port,
+            token,
+            allowedOrigins,
+            translate,
+            translateWithOptions: null,
+            maxRequestsPerMinute,
+            requestTimeout,
+            translationTimeout)
+    {
+    }
+
+    internal LocalTranslationApiServer(
+        int port,
+        string token,
+        IReadOnlyList<string> allowedOrigins,
+        Func<IReadOnlyList<string>, string, CancellationToken, Task<IReadOnlyList<string>>> translate,
+        Func<IReadOnlyList<string>, string?, string, bool, CancellationToken, Task<IReadOnlyList<string>>>? translateWithOptions,
+        int maxRequestsPerMinute = DefaultMaxRequestsPerMinute,
+        TimeSpan? requestTimeout = null,
+        TimeSpan? translationTimeout = null)
     {
         RequestedPort = port;
         _token = token ?? string.Empty;
         _allowedOrigins = allowedOrigins?.Where(o => !string.IsNullOrWhiteSpace(o)).ToArray() ?? [];
         _translate = translate ?? throw new ArgumentNullException(nameof(translate));
+        _translateWithOptions = translateWithOptions;
         _maxRequestsPerMinute = Math.Max(1, maxRequestsPerMinute);
         _requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(30);
         _translationTimeout = translationTimeout ?? TimeSpan.FromMinutes(5);
@@ -308,24 +338,60 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
             return;
         }
 
-        if (!IsAuthorized(headers))
+        var (path, queryToken) = SplitPathAndQueryToken(target);
+
+        if (string.Equals(method, "GET", StringComparison.Ordinal))
+        {
+            if (path.Equals("/health", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/__heartbeat__", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/__lbheartbeat__", StringComparison.OrdinalIgnoreCase))
+            {
+                string json = JsonSerializer.Serialize(
+                    new { status = "ok", engine = "firefoxnmt", port = Port },
+                    JsonOptions);
+                await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            if (path.Equals("/version", StringComparison.OrdinalIgnoreCase))
+            {
+                string json = JsonSerializer.Serialize(
+                    new { version = "1.7.0", engine = "firefoxnmt" },
+                    JsonOptions);
+                await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+        }
+
+        string? deeplxPathToken = ExtractDeeplxPathToken(path);
+        if (!IsAuthorized(headers, queryToken, deeplxPathToken))
         {
             await WriteJsonAsync(stream, 401, "Unauthorized", "{\"error\":\"missing or invalid bearer token\"}", allowOrigin, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        if (string.Equals(method, "GET", StringComparison.Ordinal)
-            && target.Equals("/v1/health", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(method, "GET", StringComparison.Ordinal))
         {
-            string json = JsonSerializer.Serialize(
-                new { status = "ok", engine = "hymt", port = Port },
-                JsonOptions);
-            await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken).ConfigureAwait(false);
-            return;
+            if (path.Equals("/v1/health", StringComparison.OrdinalIgnoreCase))
+            {
+                string json = JsonSerializer.Serialize(
+                    new { status = "ok", engine = "firefoxnmt", port = Port },
+                    JsonOptions);
+                await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            if (path.Equals("/languages", StringComparison.OrdinalIgnoreCase))
+            {
+                string json = JsonSerializer.Serialize(
+                    new { languages = SupportedLanguages },
+                    JsonOptions);
+                await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken).ConfigureAwait(false);
+                return;
+            }
         }
 
-        if (!string.Equals(method, "POST", StringComparison.Ordinal)
-            || !target.Equals("/v1/translate", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(method, "POST", StringComparison.Ordinal) || !IsSupportedPostPath(path, deeplxPathToken))
         {
             await WriteJsonAsync(stream, 404, "Not Found", "{\"error\":\"not found\"}", allowOrigin, cancellationToken).ConfigureAwait(false);
             return;
@@ -390,27 +456,37 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
             return;
         }
 
-        TranslateRequest? request;
-        try
+        if (path.Equals("/detect", StringComparison.OrdinalIgnoreCase))
         {
-            request = JsonSerializer.Deserialize<TranslateRequest>(body, JsonOptions);
-        }
-        catch (JsonException)
-        {
-            await WriteJsonAsync(stream, 400, "Bad Request", "{\"error\":\"invalid json\"}", allowOrigin, cancellationToken).ConfigureAwait(false);
+            DetectRequest? detectReq;
+            try
+            {
+                detectReq = JsonSerializer.Deserialize<DetectRequest>(body, JsonOptions);
+            }
+            catch (JsonException)
+            {
+                await WriteJsonAsync(stream, 400, "Bad Request", "{\"error\":\"invalid json\"}", allowOrigin, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            if (detectReq == null || string.IsNullOrWhiteSpace(detectReq.Text))
+            {
+                await WriteJsonAsync(stream, 400, "Bad Request", "{\"error\":\"text is required\"}", allowOrigin, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            string detected = FirefoxNmtTranslator.DetectSourceLanguage(detectReq.Text, "en");
+            string detectJson = JsonSerializer.Serialize(new { language = detected }, JsonOptions);
+            await WriteJsonAsync(stream, 200, "OK", detectJson, allowOrigin, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        var (validationStatus, validationError) = ValidateTranslateRequest(request);
-        if (validationError != null)
+        var (parseError, normalizedCall) = ParseRouteTranslateCall(path, deeplxPathToken, body);
+        if (parseError != null || normalizedCall == null)
         {
-            await WriteJsonAsync(
-                stream,
-                validationStatus,
-                validationStatus == 400 ? "Bad Request" : "Payload Too Large",
-                $"{{\"error\":\"{validationError}\"}}",
-                allowOrigin,
-                cancellationToken).ConfigureAwait(false);
+            int status = parseError == "too many texts" || parseError == "text too long" || parseError == "texts too large" ? 413 : 400;
+            string reason = status == 400 ? "Bad Request" : "Payload Too Large";
+            await WriteJsonAsync(stream, status, reason, ErrorJson(parseError ?? "invalid request"), allowOrigin, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -423,21 +499,21 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         try
         {
             translationTask = Task.Run(
-                () => _translate(request!.Texts!, request.Target ?? string.Empty, inferenceTimeout.Token),
+                () => _translateWithOptions != null
+                    ? _translateWithOptions(normalizedCall.Texts, normalizedCall.FromLang, normalizedCall.TargetLang, normalizedCall.IsHtml, inferenceTimeout.Token)
+                    : _translate(normalizedCall.Texts, normalizedCall.TargetLang, inferenceTimeout.Token),
                 inferenceTimeout.Token);
             var translations = await translationTask.WaitAsync(inferenceTimeout.Token).ConfigureAwait(false);
             inferenceTimeout.Token.ThrowIfCancellationRequested();
             timeout.CancelAfter(_requestTimeout);
 
-            if (translations == null || translations.Count != request!.Texts!.Count)
+            if (translations == null || translations.Count != normalizedCall.Texts.Count)
             {
                 await WriteJsonAsync(stream, 502, "Bad Gateway", "{\"error\":\"translator returned an unexpected result\"}", allowOrigin, cancellationToken).ConfigureAwait(false);
                 return;
             }
 
-            string json = JsonSerializer.Serialize(
-                new { translations, count = translations.Count },
-                JsonOptions);
+            string json = normalizedCall.FormatResponse(translations);
             await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken).ConfigureAwait(false);
         }
         catch (LocalApiUnavailableException ex)
@@ -542,16 +618,335 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
         }
     }
 
-    private bool IsAuthorized(IReadOnlyDictionary<string, string> headers)
+    private bool IsAuthorized(IReadOnlyDictionary<string, string> headers, string? queryToken, string? pathToken)
     {
-        if (_token.Length == 0 || !headers.TryGetValue("authorization", out var value))
+        if (_token.Length == 0)
         {
             return false;
         }
 
-        byte[] expected = Encoding.UTF8.GetBytes("Bearer " + _token);
-        byte[] actual = Encoding.UTF8.GetBytes(value.Trim());
+        if (headers.TryGetValue("authorization", out var value) && FixedTimeTokenEquals("Bearer " + _token, value.Trim()))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(queryToken) && FixedTimeTokenEquals(_token, queryToken.Trim()))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrEmpty(pathToken) && FixedTimeTokenEquals(_token, pathToken.Trim()))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool FixedTimeTokenEquals(string expectedValue, string actualValue)
+    {
+        byte[] expected = Encoding.UTF8.GetBytes(expectedValue);
+        byte[] actual = Encoding.UTF8.GetBytes(actualValue);
         return actual.Length == expected.Length && CryptographicOperations.FixedTimeEquals(actual, expected);
+    }
+
+    private static (string Path, string? QueryToken) SplitPathAndQueryToken(string target)
+    {
+        int q = target.IndexOf('?', StringComparison.Ordinal);
+        if (q < 0)
+        {
+            return (target, null);
+        }
+
+        string path = target[..q];
+        string query = target[(q + 1)..];
+        foreach (string part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = part.IndexOf('=', StringComparison.Ordinal);
+            if (eq > 0 && part[..eq].Equals("token", StringComparison.OrdinalIgnoreCase))
+            {
+                return (path, Uri.UnescapeDataString(part[(eq + 1)..]));
+            }
+        }
+
+        return (path, null);
+    }
+
+    private static string? ExtractDeeplxPathToken(string path)
+    {
+        // Matches /deeplx/{token}/translate
+        const string prefix = "/deeplx/";
+        const string suffix = "/translate";
+        if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+            && path.Length > prefix.Length + suffix.Length)
+        {
+            return path[prefix.Length..^suffix.Length];
+        }
+
+        return null;
+    }
+
+    private static bool IsSupportedPostPath(string path, string? deeplxPathToken)
+        => path.Equals("/v1/translate", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/translate", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/translate/batch", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/detect", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/imme", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/kiss", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/deeplx", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/deeplx/translate", StringComparison.OrdinalIgnoreCase)
+            || deeplxPathToken != null
+            || path.Equals("/hcfy", StringComparison.OrdinalIgnoreCase);
+
+    private static (string? Error, RouteTranslateCall? Call) ParseRouteTranslateCall(string path, string? deeplxPathToken, byte[] body)
+    {
+        try
+        {
+            if (path.Equals("/v1/translate", StringComparison.OrdinalIgnoreCase))
+            {
+                var req = JsonSerializer.Deserialize<TranslateRequest>(body, JsonOptions);
+                var (_, err) = ValidateTranslateRequest(req);
+                if (err != null)
+                {
+                    return (err, null);
+                }
+
+                return (null, new RouteTranslateCall(
+                    req!.Texts!,
+                    null,
+                    req.Target ?? string.Empty,
+                    false,
+                    res => JsonSerializer.Serialize(new { translations = res, count = res.Count }, JsonOptions)));
+            }
+
+            if (path.Equals("/translate", StringComparison.OrdinalIgnoreCase))
+            {
+                var req = JsonSerializer.Deserialize<MTranSingleRequest>(body, JsonOptions);
+                if (req == null || req.Text == null || string.IsNullOrWhiteSpace(req.To))
+                {
+                    return ("text and to are required", null);
+                }
+
+                var list = new List<string> { req.Text };
+                var (_, err) = ValidateTextsList(list);
+                if (err != null)
+                {
+                    return (err, null);
+                }
+
+                return (null, new RouteTranslateCall(
+                    list,
+                    req.From,
+                    req.To,
+                    req.Html,
+                    res => JsonSerializer.Serialize(new { result = res[0] }, JsonOptions)));
+            }
+
+            if (path.Equals("/translate/batch", StringComparison.OrdinalIgnoreCase))
+            {
+                var req = JsonSerializer.Deserialize<MTranBatchRequest>(body, JsonOptions);
+                if (req == null || req.Texts == null || req.Texts.Count == 0 || string.IsNullOrWhiteSpace(req.To))
+                {
+                    return ("texts and to are required", null);
+                }
+
+                var (_, err) = ValidateTextsList(req.Texts);
+                if (err != null)
+                {
+                    return (err, null);
+                }
+
+                return (null, new RouteTranslateCall(
+                    req.Texts,
+                    req.From,
+                    req.To,
+                    req.Html,
+                    res => JsonSerializer.Serialize(new { results = res }, JsonOptions)));
+            }
+
+            if (path.Equals("/imme", StringComparison.OrdinalIgnoreCase))
+            {
+                var req = JsonSerializer.Deserialize<ImmeRequest>(body, JsonOptions);
+                if (req == null || req.TextList == null || req.TextList.Count == 0 || string.IsNullOrWhiteSpace(req.TargetLang))
+                {
+                    return ("text_list and target_lang are required", null);
+                }
+
+                var (_, err) = ValidateTextsList(req.TextList);
+                if (err != null)
+                {
+                    return (err, null);
+                }
+
+                string detectedLang = req.SourceLang ?? "auto";
+                return (null, new RouteTranslateCall(
+                    req.TextList,
+                    req.SourceLang,
+                    req.TargetLang,
+                    false,
+                    res => JsonSerializer.Serialize(
+                        new
+                        {
+                            translations = res.Select(t => new { detected_source_lang = detectedLang, text = t }).ToArray(),
+                        },
+                        JsonOptions)));
+            }
+
+            if (path.Equals("/kiss", StringComparison.OrdinalIgnoreCase))
+            {
+                var req = JsonSerializer.Deserialize<KissRequest>(body, JsonOptions);
+                if (req == null || string.IsNullOrWhiteSpace(req.To))
+                {
+                    return ("to is required", null);
+                }
+
+                string srcLang = req.From ?? "auto";
+                if (req.Texts != null && req.Texts.Count > 0)
+                {
+                    var (_, err) = ValidateTextsList(req.Texts);
+                    if (err != null)
+                    {
+                        return (err, null);
+                    }
+
+                    return (null, new RouteTranslateCall(
+                        req.Texts,
+                        req.From,
+                        req.To,
+                        false,
+                        res => JsonSerializer.Serialize(
+                            new { translations = res.Select(t => new { text = t, src = srcLang }).ToArray() },
+                            JsonOptions)));
+                }
+
+                if (req.Text != null)
+                {
+                    var list = new List<string> { req.Text };
+                    var (_, err) = ValidateTextsList(list);
+                    if (err != null)
+                    {
+                        return (err, null);
+                    }
+
+                    return (null, new RouteTranslateCall(
+                        list,
+                        req.From,
+                        req.To,
+                        false,
+                        res => JsonSerializer.Serialize(new { text = res[0], src = srcLang }, JsonOptions)));
+                }
+
+                return ("text or texts is required", null);
+            }
+
+            if (path.Equals("/deeplx", StringComparison.OrdinalIgnoreCase)
+                || path.Equals("/deeplx/translate", StringComparison.OrdinalIgnoreCase)
+                || deeplxPathToken != null)
+            {
+                var req = JsonSerializer.Deserialize<DeeplxRequest>(body, JsonOptions);
+                if (req == null || req.Text == null || string.IsNullOrWhiteSpace(req.TargetLang))
+                {
+                    return ("text and target_lang are required", null);
+                }
+
+                var list = new List<string> { req.Text };
+                var (_, err) = ValidateTextsList(list);
+                if (err != null)
+                {
+                    return (err, null);
+                }
+
+                string srcOut = (string.IsNullOrWhiteSpace(req.SourceLang) ? "AUTO" : req.SourceLang).ToUpperInvariant();
+                string dstOut = req.TargetLang.ToUpperInvariant();
+                return (null, new RouteTranslateCall(
+                    list,
+                    req.SourceLang,
+                    req.TargetLang,
+                    false,
+                    res => JsonSerializer.Serialize(
+                        new
+                        {
+                            alternatives = Array.Empty<string>(),
+                            code = 200,
+                            data = res[0],
+                            id = RandomNumberGenerator.GetInt32(100000, int.MaxValue),
+                            method = "Free",
+                            source_lang = srcOut,
+                            target_lang = dstOut,
+                        },
+                        JsonOptions)));
+            }
+
+            if (path.Equals("/hcfy", StringComparison.OrdinalIgnoreCase))
+            {
+                var req = JsonSerializer.Deserialize<HcfyRequest>(body, JsonOptions);
+                if (req == null || req.Text == null || req.Destination == null || req.Destination.Count == 0)
+                {
+                    return ("text and destination are required", null);
+                }
+
+                string target = req.Destination[0];
+                string[] paragraphs = req.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                var list = new List<string>(paragraphs);
+                var (_, err) = ValidateTextsList(list);
+                if (err != null)
+                {
+                    return (err, null);
+                }
+
+                return (null, new RouteTranslateCall(
+                    list,
+                    req.Source,
+                    target,
+                    false,
+                    res => JsonSerializer.Serialize(
+                        new
+                        {
+                            text = req.Text,
+                            from = req.Source ?? "auto",
+                            to = target,
+                            result = res,
+                        },
+                        JsonOptions)));
+            }
+
+            return ("not found", null);
+        }
+        catch (JsonException)
+        {
+            return ("invalid json", null);
+        }
+    }
+
+    private static (int Status, string? Error) ValidateTextsList(IReadOnlyList<string> texts)
+    {
+        if (texts.Count > MaxTexts)
+        {
+            return (413, "too many texts");
+        }
+
+        long total = 0;
+        foreach (string text in texts)
+        {
+            if (text == null)
+            {
+                return (400, "texts must not contain null");
+            }
+
+            if (text.Length > MaxTextChars)
+            {
+                return (413, "text too long");
+            }
+
+            total += text.Length;
+            if (total > MaxTotalChars)
+            {
+                return (413, "texts too large");
+            }
+        }
+
+        return (0, null);
     }
 
     private bool IsAllowedHost(IReadOnlyDictionary<string, string> headers)
@@ -914,4 +1309,81 @@ internal sealed class LocalTranslationApiServer : IDisposable, IAsyncDisposable
 
         public string? Target { get; set; }
     }
+
+    private sealed class DetectRequest
+    {
+        public string? Text { get; set; }
+    }
+
+    private sealed class MTranSingleRequest
+    {
+        public string? From { get; set; }
+
+        public string? To { get; set; }
+
+        public string? Text { get; set; }
+
+        public bool Html { get; set; }
+    }
+
+    private sealed class MTranBatchRequest
+    {
+        public string? From { get; set; }
+
+        public string? To { get; set; }
+
+        public List<string>? Texts { get; set; }
+
+        public bool Html { get; set; }
+    }
+
+    private sealed class ImmeRequest
+    {
+        [System.Text.Json.Serialization.JsonPropertyName("source_lang")]
+        public string? SourceLang { get; set; }
+
+        [System.Text.Json.Serialization.JsonPropertyName("target_lang")]
+        public string? TargetLang { get; set; }
+
+        [System.Text.Json.Serialization.JsonPropertyName("text_list")]
+        public List<string>? TextList { get; set; }
+    }
+
+    private sealed class KissRequest
+    {
+        public string? From { get; set; }
+
+        public string? To { get; set; }
+
+        public string? Text { get; set; }
+
+        public List<string>? Texts { get; set; }
+    }
+
+    private sealed class DeeplxRequest
+    {
+        public string? Text { get; set; }
+
+        [System.Text.Json.Serialization.JsonPropertyName("source_lang")]
+        public string? SourceLang { get; set; }
+
+        [System.Text.Json.Serialization.JsonPropertyName("target_lang")]
+        public string? TargetLang { get; set; }
+    }
+
+    private sealed class HcfyRequest
+    {
+        public string? Text { get; set; }
+
+        public List<string>? Destination { get; set; }
+
+        public string? Source { get; set; }
+    }
+
+    private sealed record RouteTranslateCall(
+        IReadOnlyList<string> Texts,
+        string? FromLang,
+        string TargetLang,
+        bool IsHtml,
+        Func<IReadOnlyList<string>, string> FormatResponse);
 }

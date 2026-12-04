@@ -53,49 +53,4 @@ public class TranslatorProgressTests
             }
         }
     }
-
-    [TestMethod]
-    public async Task HttpTranslator_ReportsProgressPerChunkAndLine()
-    {
-        // Chunk parse fails on call 1 (malformed), so it falls back to per-line
-        // calls 2 and 3 — progress should tick 1 of 2, then 2 of 2.
-        var handler = new RecordingHandler(n => n switch
-        {
-            1 => """{"choices":[{"message":{"content":"garbage"}}]}""",
-            _ => """{"choices":[{"message":{"content":"1. 你好"}}]}""",
-        });
-        using var http = new HttpClient(handler)
-        {
-            BaseAddress = new Uri("http://127.0.0.1:9/v1/"),
-        };
-        using var translator = new HttpOpenAiTranslator("http://127.0.0.1:9/v1", apiKey: null, model: "test", http);
-
-        var progress = new SyncProgress();
-        var results = await translator.TranslateAsync(new[] { "Hello", "World" }, "简体中文", progress);
-
-        // Fallback path echoes per-line replies verbatim ("1. 你好" keeps its prefix).
-        CollectionAssert.AreEqual(new[] { "1. 你好", "1. 你好" }, results.ToArray());
-        Assert.AreEqual(3, handler.Calls, "one batch attempt + two per-line fallbacks");
-
-        var ticks = progress.Ticks.ToList();
-        Assert.AreEqual(2, ticks.Count, string.Join(", ", ticks));
-        Assert.AreEqual(1, ticks[0].Completed);
-        Assert.AreEqual(2, ticks[0].Total);
-        Assert.AreEqual(2, ticks[1].Completed);
-        Assert.AreEqual(2, ticks[1].Total);
-    }
-
-    [TestMethod]
-    public async Task NullProgressIsAccepted()
-    {
-        using var http = new HttpClient(new RecordingHandler(_ => """{"choices":[{"message":{"content":"1. 你好\n2. 世界"}}]}"""))
-        {
-            BaseAddress = new Uri("http://127.0.0.1:9/v1/"),
-        };
-        using var translator = new HttpOpenAiTranslator("http://127.0.0.1:9/v1", apiKey: null, model: "test", http);
-
-        var results = await translator.TranslateAsync(new[] { "Hello", "World" }, "简体中文", progress: null);
-        Assert.AreEqual(2, results.Count);
-        Assert.IsTrue(results.All(r => r.Length > 0));
-    }
 }

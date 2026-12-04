@@ -21,7 +21,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// </summary>
 internal static class SnipSettingsPersister
 {
-    public const string PluginId = HyMtGgufPathPersister.PluginId;
+    public const string PluginId = "7667E8C5E74948F7B2D6B5E7CED60783";
 
     private static readonly object WriteSync = new();
     private static readonly object QueueSync = new();
@@ -120,11 +120,16 @@ internal static class SnipSettingsPersister
             => new OptionPatch(key, OptionValueKind.ComboBox, comboBoxValue: value);
     }
 
-    public static string PowerToysRunSettingsPath => HyMtGgufPathPersister.PowerToysRunSettingsPath;
+    public static string PowerToysRunSettingsPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Microsoft",
+        "PowerToys",
+        "PowerToys Run",
+        "Settings",
+        "settings.json");
 
     /// <summary>
     /// Writes all <paramref name="patches"/> into the plugin's AdditionalOptions.
-    /// When a HyMtGgufPath text patch is present, also refreshes the LocalAppData sidecar.
     /// </summary>
     /// <returns>True when the PowerToys settings.json patch succeeded.</returns>
     public static bool Persist(IEnumerable<OptionPatch> patches, string? settingsFilePath = null)
@@ -138,22 +143,7 @@ internal static class SnipSettingsPersister
 
         lock (WriteSync)
         {
-            if (!TryPatchPowerToysRunSettings(list, settingsFilePath ?? PowerToysRunSettingsPath))
-            {
-                return false;
-            }
-
-            foreach (var patch in list)
-            {
-                if (patch.Kind == OptionValueKind.Text
-                    && string.Equals(patch.Key, HyMtGgufPathPersister.GgufPathOptionKey, StringComparison.Ordinal)
-                    && !string.IsNullOrWhiteSpace(patch.TextValue))
-                {
-                    HyMtGgufPathPersister.WriteSidecar(patch.TextValue.Trim());
-                }
-            }
-
-            return true;
+            return TryPatchPowerToysRunSettings(list, settingsFilePath ?? PowerToysRunSettingsPath);
         }
     }
 
@@ -175,8 +165,6 @@ internal static class SnipSettingsPersister
             OptionPatch.Bool("PrewarmOcrOnCapture", settings.PrewarmOcrOnCapture),
             OptionPatch.Text("WindowsOcrLanguage", string.IsNullOrWhiteSpace(settings.WindowsOcrLanguage) ? "auto" : settings.WindowsOcrLanguage),
             OptionPatch.ComboBox("TranslatorProvider", (int)settings.TranslatorProvider),
-            OptionPatch.Text("BilibiliModel", string.IsNullOrWhiteSpace(settings.BilibiliModel) ? TranslatorFactory.DefaultBilibiliModel : settings.BilibiliModel),
-            OptionPatch.Bool("DirectImageTranslate", settings.DirectImageTranslate),
             OptionPatch.Text("TargetLanguage", settings.TargetLanguage ?? string.Empty),
             OptionPatch.Bool("TranslationCacheEnabled", settings.TranslationCacheEnabled),
             OptionPatch.Bool("PrewarmTranslatorOnTranslate", settings.PrewarmTranslatorOnTranslate),
@@ -185,14 +173,10 @@ internal static class SnipSettingsPersister
             OptionPatch.Text("LocalApiToken", SecretProtector.Protect(settings.LocalApiToken ?? string.Empty)),
             OptionPatch.Text("LocalApiAllowedOrigins", settings.LocalApiAllowedOrigins ?? string.Empty),
             OptionPatch.Text("UiLanguage", UiLanguageHelper.ToPersistedValue(settings.UiLanguage)),
-            OptionPatch.Text("HttpBaseUrl", settings.HttpBaseUrl ?? string.Empty),
-            OptionPatch.Text("HttpApiKey", SecretProtector.Protect(settings.HttpApiKey ?? string.Empty)),
-            OptionPatch.Text("HttpModel", settings.HttpModel ?? string.Empty),
-            OptionPatch.Text("HyMtGgufPath", settings.HyMtGgufPath ?? string.Empty),
-            OptionPatch.Text("HyMtCustomDownloadUrl", settings.HyMtCustomDownloadUrl ?? string.Empty),
-            OptionPatch.Number("HyMtIdleUnloadMinutes", settings.HyMtIdleUnloadMinutes),
-            OptionPatch.ComboBox("HyMtBackend", (int)settings.HyMtBackend),
-            OptionPatch.Bool("DownloadRecommendedHyMtModel", false),
+            OptionPatch.Text("FirefoxNmtModelDir", settings.FirefoxNmtModelDir ?? string.Empty),
+            OptionPatch.Text("FirefoxNmtSourceLanguage", string.IsNullOrWhiteSpace(settings.FirefoxNmtSourceLanguage) ? "auto" : settings.FirefoxNmtSourceLanguage),
+            OptionPatch.Bool("FirefoxNmtOfflineMode", settings.FirefoxNmtOfflineMode),
+            OptionPatch.Number("FirefoxNmtIdleUnloadMinutes", settings.FirefoxNmtIdleUnloadMinutes),
             OptionPatch.Text("LastStrokeColorHex", string.IsNullOrWhiteSpace(settings.LastStrokeColorHex) ? "#EE204D" : settings.LastStrokeColorHex),
             OptionPatch.Number("LastStrokeWidth", settings.LastStrokeWidth > 0 ? settings.LastStrokeWidth : 3.0),
         ];

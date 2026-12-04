@@ -13,17 +13,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// <summary>Validates translator settings and builds an <see cref="ITranslator"/>.</summary>
 public static class TranslatorFactory
 {
-    public const string BilibiliBaseUrl = "https://index-translate.bilibili.com/v1";
-    public const string DefaultBilibiliModel = "Index-Translate-35B-A3B";
-    public const string BilibiliUserAgent = "Index-Translate-Client/1.0";
-
-    /// <summary>True when the active provider supports direct multimodal image translation without OCR.</summary>
-    public static bool SupportsDirectImageTranslate(SnipSettings settings)
-    {
-        ArgumentNullException.ThrowIfNull(settings);
-        return settings.TranslatorProvider is TranslatorProvider.BilibiliIndex or TranslatorProvider.HttpOpenAi;
-    }
-
     /// <summary>
     /// Returns a localized Chinese/English error when the provider is off or
     /// misconfigured; otherwise <c>null</c>.
@@ -37,61 +26,7 @@ public static class TranslatorFactory
             case TranslatorProvider.Off:
                 return Properties.Resources.tr_err_provider_off;
 
-            case TranslatorProvider.HttpOpenAi:
-                if (string.IsNullOrWhiteSpace(settings.HttpBaseUrl))
-                {
-                    return Properties.Resources.tr_err_http_url;
-                }
-
-                if (!Uri.TryCreate(settings.HttpBaseUrl.Trim(), UriKind.Absolute, out var uri)
-                    || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                {
-                    return Properties.Resources.tr_err_http_url;
-                }
-
-                if (string.IsNullOrWhiteSpace(settings.HttpModel))
-                {
-                    return Properties.Resources.tr_err_http_model;
-                }
-
-                if (string.IsNullOrWhiteSpace(settings.TargetLanguage))
-                {
-                    return Properties.Resources.tr_err_no_language;
-                }
-
-                return null;
-
-            case TranslatorProvider.HyMT2Sharp:
-            {
-                var resolved = HyMtModelDownloader.ResolveGgufPath(settings);
-                if (resolved == null)
-                {
-                    if (string.IsNullOrWhiteSpace(settings.HyMtGgufPath))
-                    {
-                        return Properties.Resources.tr_err_gguf_path;
-                    }
-
-                    return $"{Properties.Resources.tr_err_gguf_missing} {settings.HyMtGgufPath.Trim()}";
-                }
-
-                // Keep settings in sync when falling back to the LocalAppData cache.
-                settings.HyMtGgufPath = resolved;
-
-                if (string.IsNullOrWhiteSpace(settings.TargetLanguage))
-                {
-                    return Properties.Resources.tr_err_no_language;
-                }
-
-                return null;
-            }
-
-            case TranslatorProvider.Tencent:
-                if (string.IsNullOrWhiteSpace(settings.TencentSecretId)
-                    || string.IsNullOrWhiteSpace(settings.TencentSecretKey))
-                {
-                    return Properties.Resources.tr_err_tencent_key;
-                }
-
+            case TranslatorProvider.FirefoxNmt:
                 if (string.IsNullOrWhiteSpace(settings.TargetLanguage))
                 {
                     return Properties.Resources.tr_err_no_language;
@@ -99,19 +34,15 @@ public static class TranslatorFactory
 
                 try
                 {
-                    TencentTranslateTranslator.ResolveLanguageCode(settings.TargetLanguage);
+                    FirefoxNmtTranslator.ResolveLanguageCode(settings.TargetLanguage);
+                    if (!string.IsNullOrWhiteSpace(settings.FirefoxNmtSourceLanguage))
+                    {
+                        FirefoxNmtTranslator.NormalizeSourceLanguage(settings.FirefoxNmtSourceLanguage);
+                    }
                 }
                 catch (TranslatorException ex)
                 {
                     return ex.Message;
-                }
-
-                return null;
-
-            case TranslatorProvider.BilibiliIndex:
-                if (string.IsNullOrWhiteSpace(settings.TargetLanguage))
-                {
-                    return Properties.Resources.tr_err_no_language;
                 }
 
                 return null;
@@ -123,9 +54,8 @@ public static class TranslatorFactory
 
     /// <summary>
     /// Builds a translator for the current settings.
-    /// HTTP instances are owned by the caller (dispose after use).
-    /// HyMT2Sharp returns a process-wide cached instance — do not dispose;
-    /// call <see cref="HyMT2SharpTranslatorCache.Unload"/> on plugin shutdown.
+    /// FirefoxNmt returns a process-wide cached instance — do not dispose;
+    /// call <see cref="FirefoxNmtTranslatorCache.Unload"/> on plugin shutdown.
     /// </summary>
     public static ITranslator Create(SnipSettings settings)
     {
@@ -139,30 +69,17 @@ public static class TranslatorFactory
 
         return settings.TranslatorProvider switch
         {
-            TranslatorProvider.HttpOpenAi => new HttpOpenAiTranslator(
-                settings.HttpBaseUrl.Trim(),
-                settings.HttpApiKey?.Trim() ?? string.Empty,
-                settings.HttpModel.Trim()),
-            TranslatorProvider.HyMT2Sharp => GetHyMt(settings),
-            TranslatorProvider.Tencent => new TencentTranslateTranslator(
-                settings.TencentSecretId.Trim(),
-                settings.TencentSecretKey.Trim(),
-                settings.TencentRegion),
-            TranslatorProvider.BilibiliIndex => new HttpOpenAiTranslator(
-                BilibiliBaseUrl,
-                apiKey: null,
-                model: string.IsNullOrWhiteSpace(settings.BilibiliModel) ? DefaultBilibiliModel : settings.BilibiliModel.Trim(),
-                userAgent: BilibiliUserAgent,
-                maxConcurrency: 1),
+            TranslatorProvider.FirefoxNmt => GetFirefoxNmt(settings),
             _ => throw new TranslatorException(Properties.Resources.tr_err_provider_off),
         };
     }
 
-    private static HyMT2SharpTranslator GetHyMt(SnipSettings settings)
+    private static FirefoxNmtTranslator GetFirefoxNmt(SnipSettings settings)
     {
-        HyMT2SharpTranslatorCache.ConfigureIdleUnload(settings.HyMtIdleUnloadMinutes);
-        return HyMT2SharpTranslatorCache.GetOrCreate(
-            settings.HyMtGgufPath.Trim(),
-            settings.HyMtBackend);
+        FirefoxNmtTranslatorCache.ConfigureIdleUnload(settings.FirefoxNmtIdleUnloadMinutes);
+        return FirefoxNmtTranslatorCache.GetOrCreate(
+            settings.FirefoxNmtModelDir,
+            settings.FirefoxNmtSourceLanguage,
+            settings.FirefoxNmtOfflineMode);
     }
 }

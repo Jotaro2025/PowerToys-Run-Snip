@@ -1020,4 +1020,121 @@
   <data name="tr_status_vision_done" xml:space="preserve">
     <value>Image translated ({0})</value>
   </data>
+  <data name="opt_tr_provider_firefox_nmt" xml:space="preserve">
+    <value>Firefox NMT (Recommended · Fast Offline)</value>
+  </data>
+  <data name="opt_tr_fnmt_dir_label" xml:space="preserve">
+    <value>Firefox NMT · Model cache directory</value>
+  </data>
+  <data name="opt_tr_fnmt_dir_desc" xml:space="preserve">
+    <value>Folder for downloaded Mozilla NMT language packs and ONNX models. Empty = %LocalAppData%\firefoxnmt\models.</value>
+  </data>
+  <data name="opt_tr_fnmt_src_label" xml:space="preserve">
+    <value>Firefox NMT · Source language</value>
+  </data>
+  <data name="opt_tr_fnmt_src_desc" xml:space="preserve">
+    <value>auto (detect per line, default) or a language code such as en, ja, ko, fr, de, zh-Hans.</value>
+  </data>
+  <data name="opt_tr_fnmt_offline_label" xml:space="preserve">
+    <value>Firefox NMT · Strict offline mode</value>
+  </data>
+  <data name="opt_tr_fnmt_offline_desc" xml:space="preserve">
+    <value>Only use locally cached language packs; never access the network during translation.</value>
+  </data>
+  <data name="opt_tr_fnmt_idle_label" xml:space="preserve">
+    <value>Firefox NMT · Auto-unload idle minutes</value>
+  </data>
+  <data name="opt_tr_fnmt_idle_desc" xml:space="preserve">
+    <value>Release cached ONNX sessions after N idle minutes (0 = never, max 240).</value>
+  </data>
+  <data name="opt_tr_fnmt_unload_label" xml:space="preserve">
+    <value>Firefox NMT · Unload cached models now</value>
+  </data>
+  <data name="opt_tr_fnmt_unload_desc" xml:space="preserve">
+    <value>Check and save to immediately free loaded Firefox NMT ONNX sessions from memory.</value>
+  </data>
+  <data name="opt_tr_fnmt_unload_done" xml:space="preserve">
+    <value>Firefox NMT cached models unloaded.</value>
+  </data>
+  <data name="tr_err_firefox_nmt_failed" xml:space="preserve">
+    <value>Firefox NMT translation failed: {0}</value>
+  </data>
+  <data name="tr_err_firefox_nmt_lang" xml:space="preserve">
+    <value>Unsupported Firefox NMT language: {0}. Try en, zh-Hans, zh-Hant, ja, ko, fr, de, es, ru, etc.</value>
+  </data>
+  <data name="settings_fnmt_section" xml:space="preserve">
+    <value>Firefox NMT (Recommended · Fast Offline)</value>
+  </data>
+  <data name="settings_fnmt_subtitle" xml:space="preserve">
+    <value>Lightweight Mozilla Bergamot / Marian ONNX engine. Runs locally on CPU faster than Hy-MT2, auto-downloads language packs on first use, and pivots via English when needed.</value>
+  </data>
+  <data name="settings_fnmt_open_dir" xml:space="preserve">
+    <value>Open folder</value>
+  </data>
+  <data name="settings_fnmt_src_auto" xml:space="preserve">
+    <value>Auto-detect (auto)</value>
+  </data>
+  <data name="settings_fnmt_packs_title" xml:space="preserve">
+    <value>Language packs</value>
+  </data>
+  <data name="settings_fnmt_packs_none" xml:space="preserve">
+    <value>No language packs cached yet. Packs download automatically on first translation, or pre-download one below.</value>
+  </data>
+  <data name="settings_fnmt_packs_refresh" xml:space="preserve">
+    <value>Refresh list</value>
+  </data>
+  <data name="settings_fnmt_packs_download" xml:space="preserve">
+    <value>Download pack</value>
+  </data>
+  <data name="settings_fnmt_packs_downloading" xml:space="preserve">
+    <value>Downloading &amp; converting {0}…</value>
+  </data>
+  <data name="settings_fnmt_packs_download_ok" xml:space="preserve">
+    <value>Language pack {0} is ready.</value>
+  </data>
+  <data name="settings_fnmt_packs_delete" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="settings_fnmt_packs_ready" xml:space="preserve">
+    <value>ONNX ready</value>
+  </data>
+  <data name="settings_fnmt_packs_incomplete" xml:space="preserve">
+    <value>Incomplete</value>
+  </data>
+  <data name="cmd_text_translate_title" xml:space="preserve">
+    <value>Text Translate</value>
+  </data>
+  <data name="cmd_text_translate_subtitle" xml:space="preserve">
+    <value>Open offline Firefox NMT text translator (or type "snip t &lt;text&gt;")</value>
+  </data>
+  <data name="txt_tr_window_title" xml:space="preserve">
+    <value>Snip · Offline Text Translator (Firefox NMT)</value>
+  </data>
+  <data name="txt_tr_btn_translate" xml:space="preserve">
+    <value>Translate</value>
+  </data>
+  <data name="txt_tr_btn_swap" xml:space="preserve">
+    <value>Swap languages</value>
+  </data>
+  <data name="txt_tr_btn_clear" xml:space="preserve">
+    <value>Clear</value>
+  </data>
+  <data name="txt_tr_btn_copy" xml:space="preserve">
+    <value>Copy</value>
+  </data>
+  <data name="txt_tr_source_header" xml:space="preserve">
+    <value>Source text</value>
+  </data>
+  <data name="txt_tr_target_header" xml:space="preserve">
+    <value>Translation</value>
+  </data>
+  <data name="txt_tr_hint_shortcut" xml:space="preserve">
+    <value>Press Ctrl+Enter to translate · Esc to close</value>
+  </data>
+  <data name="txt_tr_copied" xml:space="preserve">
+    <value>Copied to clipboard.</value>
+  </data>
+  <data name="txt_tr_done" xml:space="preserve">
+    <value>Done</value>
+  </data>
 </root>

@@ -138,16 +138,4 @@ public class DownloadCacheTransactionTests
             () => DownloadCacheTransaction.CommitDirectory(target + ".missing", target));
         Assert.AreEqual("old", File.ReadAllText(Path.Combine(target, "asset")));
     }
-
-    [TestMethod]
-    public async Task HashCancellationPreservesPartial()
-    {
-        string path = Path.Combine(_root, "model.downloading");
-        await File.WriteAllBytesAsync(path, new byte[1024]);
-        using var cancelled = new CancellationTokenSource();
-        cancelled.Cancel();
-        await Assert.ThrowsAsync<OperationCanceledException>(
-            () => HyMtModelDownloader.FinalizePartialAsync(path, "test", 1, cancelled.Token));
-        Assert.AreEqual(1024L, new FileInfo(path).Length);
-    }
 }

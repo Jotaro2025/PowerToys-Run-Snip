@@ -72,12 +72,6 @@
     <PackageReference Include="WeChatOcr" Version="1.0.5" />
 
     <!--
-      In-process Hunyuan MT2 translator (Apache-2.0). Weights are NOT referenced:
-      the user supplies a GGUF path in settings (Sdcb.GgufWeights.* would add ~573MB).
-    -->
-    <PackageReference Include="Sdcb.HyMT2Sharp" Version="2.0.0" />
-
-    <!--
       PaddleOCR text extraction (Apache-2.0, pure C# PP-OCRv6 inference, no native
       binaries). ChineseV6Tiny embeds DET+REC+dictionary (+CLS) as assembly
       resources (~6 MB), so the engine works offline on x64 and ARM64 with no
@@ -85,6 +79,13 @@
     -->
     <PackageReference Include="Sdcb.SimdPaddleOCR" Version="3.0.0-preview.1" />
     <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny" Version="1.0.1" />
+
+    <!--
+      In-process Firefox NMT (Mozilla Bergamot / Marian ONNX) offline translator.
+      ZstdSharp.Port provides pure-C# Zstd decompression on .NET 10 (PowerToys host).
+    -->
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.5" />
 
   </ItemGroup>
 
