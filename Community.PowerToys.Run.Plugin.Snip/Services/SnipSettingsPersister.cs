@@ -125,7 +125,6 @@ internal static class SnipSettingsPersister
         "Microsoft",
         "PowerToys",
         "PowerToys Run",
-        "Settings",
         "settings.json");
 
     /// <summary>
