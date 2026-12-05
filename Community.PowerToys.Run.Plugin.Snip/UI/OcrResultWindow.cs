@@ -279,7 +279,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         var image = _image;
         var token = _cts.Token;
         var scanTask = Task.Run(
-            () => QrAndBarcodeScanner.Scan(image, token),
+            () => ScanCodesSafely(image, token),
             token);
 
         try
@@ -359,6 +359,34 @@ public sealed class OcrResultWindow : Window, IDisposable
             {
                 // Already reported by WhenAll above, or the owner has closed.
             }
+        }
+    }
+
+    /// <summary>
+    /// Runs QR/barcode scanning without letting unexpected decoder errors abort
+    /// the concurrent OCR text recognition.
+    /// </summary>
+    internal static System.Collections.Generic.IReadOnlyList<QrAndBarcodeScanner.ScanResult> ScanCodesSafely(
+        BitmapSource image,
+        CancellationToken token,
+        Func<BitmapSource, CancellationToken, System.Collections.Generic.IReadOnlyList<QrAndBarcodeScanner.ScanResult>>? scanner = null)
+    {
+        try
+        {
+            return (scanner ?? QrAndBarcodeScanner.Scan)(image, token);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (ObjectDisposedException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Snip QR/barcode scan skipped: {ex.Message}", typeof(OcrResultWindow));
+            return Array.Empty<QrAndBarcodeScanner.ScanResult>();
         }
     }
 

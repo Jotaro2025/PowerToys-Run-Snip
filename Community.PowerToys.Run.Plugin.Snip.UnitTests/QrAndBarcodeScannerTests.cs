@@ -4,7 +4,11 @@
 
 using System;
 using System.Linq;
+using System.Threading;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Community.PowerToys.Run.Plugin.Snip.Services;
+using Community.PowerToys.Run.Plugin.Snip.UI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Community.PowerToys.Run.Plugin.Snip.UnitTests;
@@ -92,5 +96,85 @@ public class QrAndBarcodeScannerTests
         Assert.IsTrue(QrAndBarcodeScanner.TryNormalizeHttpUrl("http://example.org/test", out _));
         Assert.IsFalse(QrAndBarcodeScanner.TryNormalizeHttpUrl("javascript:alert(1)", out _));
         Assert.IsFalse(QrAndBarcodeScanner.TryNormalizeHttpUrl("plain text", out _));
+    }
+
+    [TestMethod]
+    public void TryDecodeQrBitstream_RejectsOutOfRangeAlphanumericPair()
+    {
+        // Version 1 Alphanumeric: 4-bit mode (0010) + 9-bit count (2) + 11-bit value (2025..2047).
+        // 2025 / 45 == 45 == AlphanumericTable.Length, which previously threw IndexOutOfRangeException.
+        foreach (int invalidPair in new[] { 2025, 2047 })
+        {
+            byte[] codewords = PackBits(
+                (0b0010, 4),
+                (2, 9),
+                (invalidPair, 11));
+
+            bool ok = QrAndBarcodeScanner.TryDecodeQrBitstream(codewords, version: 1, out string text);
+            Assert.IsFalse(ok, $"expected false for invalid alphanumeric value {invalidPair}");
+            Assert.IsNull(text);
+        }
+    }
+
+    [TestMethod]
+    public void TryDecodeQrBitstream_RejectsOutOfRangeNumericValues()
+    {
+        // Version 1 Numeric: 4-bit mode (0001) + 10-bit count (3) + 10-bit value (1000..1023).
+        byte[] codewords = PackBits(
+            (0b0001, 4),
+            (3, 10),
+            (1000, 10));
+
+        bool ok = QrAndBarcodeScanner.TryDecodeQrBitstream(codewords, version: 1, out string text);
+        Assert.IsFalse(ok);
+        Assert.IsNull(text);
+    }
+
+    [TestMethod]
+    public void ScanCodesSafely_IsolatesUnexpectedScannerException()
+    {
+        var bmp = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] { 0, 0, 0, 255 }, 4);
+        bmp.Freeze();
+
+        var results = OcrResultWindow.ScanCodesSafely(
+            bmp,
+            CancellationToken.None,
+            (_, _) => throw new IndexOutOfRangeException("Index was outside the bounds of the array."));
+
+        Assert.IsNotNull(results);
+        Assert.AreEqual(0, results.Count);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.ThrowsExactly<OperationCanceledException>(() =>
+            OcrResultWindow.ScanCodesSafely(
+                bmp,
+                cts.Token,
+                (_, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return Array.Empty<QrAndBarcodeScanner.ScanResult>();
+                }));
+    }
+
+    private static byte[] PackBits(params (int Value, int Width)[] fields)
+    {
+        int totalBits = fields.Sum(f => f.Width);
+        byte[] buf = new byte[(totalBits + 7) / 8];
+        int bitPos = 0;
+        foreach (var (value, width) in fields)
+        {
+            for (int i = width - 1; i >= 0; i--)
+            {
+                if (((value >> i) & 1) != 0)
+                {
+                    buf[bitPos >> 3] |= (byte)(1 << (7 - (bitPos & 7)));
+                }
+
+                bitPos++;
+            }
+        }
+
+        return buf;
     }
 }

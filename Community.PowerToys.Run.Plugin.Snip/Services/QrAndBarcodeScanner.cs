@@ -646,7 +646,7 @@ internal static class QrAndBarcodeScanner
         return TryDecodeQrBitstream(codewords, version, out decoded);
     }
 
-    private static bool TryDecodeQrBitstream(ReadOnlySpan<byte> codewords, int version, out string? text)
+    internal static bool TryDecodeQrBitstream(ReadOnlySpan<byte> codewords, int version, out string? text)
     {
         text = null;
         int bitPos = 0;
@@ -693,7 +693,8 @@ internal static class QrAndBarcodeScanner
             }
             else if (mode == 0b0010)
             {
-                // Alphanumeric mode
+                // Alphanumeric mode: pairs encode 45*a + b (0..2024 in 11 bits);
+                // values 2025..2047 are invalid and would index past AlphanumericTable.
                 int countBits = version <= 9 ? 9 : 11;
                 if (bitPos + countBits > totalBits)
                 {
@@ -704,23 +705,31 @@ internal static class QrAndBarcodeScanner
                 while (count >= 2 && bitPos + 11 <= totalBits)
                 {
                     int v = ReadBits(codewords, ref bitPos, 11);
-                    sb.Append(AlphanumericTable[v / 45]);
-                    sb.Append(AlphanumericTable[v % 45]);
+                    int hi = v / AlphanumericTable.Length;
+                    if (hi >= AlphanumericTable.Length)
+                    {
+                        return false;
+                    }
+
+                    sb.Append(AlphanumericTable[hi]);
+                    sb.Append(AlphanumericTable[v % AlphanumericTable.Length]);
                     count -= 2;
                 }
 
                 if (count == 1 && bitPos + 6 <= totalBits)
                 {
                     int v = ReadBits(codewords, ref bitPos, 6);
-                    if (v < AlphanumericTable.Length)
+                    if (v >= AlphanumericTable.Length)
                     {
-                        sb.Append(AlphanumericTable[v]);
+                        return false;
                     }
+
+                    sb.Append(AlphanumericTable[v]);
                 }
             }
             else if (mode == 0b0001)
             {
-                // Numeric mode
+                // Numeric mode: 3 digits <= 999, 2 digits <= 99, 1 digit <= 9.
                 int countBits = version <= 9 ? 10 : 12;
                 if (bitPos + countBits > totalBits)
                 {
@@ -731,6 +740,11 @@ internal static class QrAndBarcodeScanner
                 while (count >= 3 && bitPos + 10 <= totalBits)
                 {
                     int v = ReadBits(codewords, ref bitPos, 10);
+                    if (v >= 1000)
+                    {
+                        return false;
+                    }
+
                     sb.Append(v.ToString("D3", System.Globalization.CultureInfo.InvariantCulture));
                     count -= 3;
                 }
@@ -738,11 +752,21 @@ internal static class QrAndBarcodeScanner
                 if (count == 2 && bitPos + 7 <= totalBits)
                 {
                     int v = ReadBits(codewords, ref bitPos, 7);
+                    if (v >= 100)
+                    {
+                        return false;
+                    }
+
                     sb.Append(v.ToString("D2", System.Globalization.CultureInfo.InvariantCulture));
                 }
                 else if (count == 1 && bitPos + 4 <= totalBits)
                 {
                     int v = ReadBits(codewords, ref bitPos, 4);
+                    if (v >= 10)
+                    {
+                        return false;
+                    }
+
                     sb.Append(v.ToString("D1", System.Globalization.CultureInfo.InvariantCulture));
                 }
             }
