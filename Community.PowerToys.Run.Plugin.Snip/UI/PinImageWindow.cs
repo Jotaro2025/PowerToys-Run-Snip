@@ -146,6 +146,7 @@ public sealed class PinImageWindow : Window
         SizeChanged += (sender, e) => RepositionStatusBadge();
         Closed += (sender, e) =>
         {
+            _statusBadgeTimer?.Stop();
             CloseClickThroughBadge();
             CloseStatusBadge();
         };
