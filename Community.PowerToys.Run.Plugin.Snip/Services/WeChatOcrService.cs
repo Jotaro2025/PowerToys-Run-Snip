@@ -52,6 +52,7 @@ public static class WeChatOcrService
 
     /// <summary>WeChatOcr keeps process-wide state; run one recognition at a time.</summary>
     private static readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
+    private static readonly object IdleTimerLock = new();
 
     /// <summary>
     /// Reused OCR component: launching WeChatOCR.exe and loading the recognition
@@ -142,35 +143,38 @@ public static class WeChatOcrService
             return;
         }
 
-        _idleTimer ??= new Timer(
-            _ =>
-            {
-                try
+        lock (IdleTimerLock)
+        {
+            _idleTimer ??= new Timer(
+                _ =>
                 {
-                    if (_idleTimeout != TimeSpan.Zero
-                        && _sharedOcr != null
-                        && DateTime.UtcNow - _lastUseUtc >= _idleTimeout
-                        && Gate.Wait(0))
+                    try
                     {
-                        try
+                        if (_idleTimeout != TimeSpan.Zero
+                            && _sharedOcr != null
+                            && DateTime.UtcNow - _lastUseUtc >= _idleTimeout
+                            && Gate.Wait(0))
                         {
-                            TryDisposeSharedOcr();
-                            Log.Info("Snip WeChat OCR idle recycle: child process disposed.", typeof(WeChatOcrService));
-                        }
-                        finally
-                        {
-                            Gate.Release();
+                            try
+                            {
+                                TryDisposeSharedOcr();
+                                Log.Info("Snip WeChat OCR idle recycle: child process disposed.", typeof(WeChatOcrService));
+                            }
+                            finally
+                            {
+                                Gate.Release();
+                            }
                         }
                     }
-                }
-                catch (Exception ex)
-                {
-                    Log.Warn($"Snip WeChat OCR idle recycle: {ex.Message}", typeof(WeChatOcrService));
-                }
-            },
-            null,
-            dueTime: TimeSpan.FromMinutes(1),
-            period: TimeSpan.FromMinutes(1));
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"Snip WeChat OCR idle recycle: {ex.Message}", typeof(WeChatOcrService));
+                    }
+                },
+                null,
+                dueTime: TimeSpan.FromMinutes(1),
+                period: TimeSpan.FromMinutes(1));
+        }
     }
 
     /// <summary>OCR assets next to the plugin DLL (full package / local build).</summary>
@@ -305,9 +309,16 @@ public static class WeChatOcrService
         BitmapSource frozen = image;
         if (!frozen.IsFrozen)
         {
-            var clone = frozen.Clone();
-            clone.Freeze();
-            frozen = clone;
+            if (frozen.CanFreeze)
+            {
+                frozen.Freeze();
+            }
+            else
+            {
+                var clone = frozen.Clone();
+                clone.Freeze();
+                frozen = clone;
+            }
         }
 
         var imagePath = Path.Combine(Path.GetTempPath(), $"snip-ocr-{Guid.NewGuid():N}.bmp");
@@ -484,7 +495,9 @@ public static class WeChatOcrService
                         }
                     });
 
-                    await Task.WhenAny(tcs.Task, Task.Delay(AttemptTimeout, cancellationToken)).ConfigureAwait(false);
+                    using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    await Task.WhenAny(tcs.Task, Task.Delay(AttemptTimeout, attemptCts.Token)).ConfigureAwait(false);
+                    attemptCts.Cancel();
                     cancellationToken.ThrowIfCancellationRequested();
                 }
             }
@@ -519,6 +532,12 @@ public static class WeChatOcrService
     /// </summary>
     public static void ShutdownOcr()
     {
+        lock (IdleTimerLock)
+        {
+            _idleTimer?.Dispose();
+            _idleTimer = null;
+        }
+
         if (!Gate.Wait(0))
         {
             // A recognition is in flight; let it finish and dispose its own way.
