@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -304,16 +305,15 @@ public sealed class AnnotationCanvas : FrameworkElement
     /// records, so the key fully identifies the visual; freezing also lets WPF
     /// skip per-render change tracking.
     /// </summary>
-    private static readonly Dictionary<(Color Stroke, double Width), Pen> SharedPens = new();
+    private static readonly ConcurrentDictionary<(Color Stroke, double Width), Pen> SharedPens = new();
 
-    private static readonly Dictionary<Color, SolidColorBrush> SharedBrushes = new();
+    private static readonly ConcurrentDictionary<Color, SolidColorBrush> SharedBrushes = new();
 
     private static Pen GetAnnotationPen(Annotation a)
     {
-        var key = (a.Stroke, a.StrokeWidth);
-        if (!SharedPens.TryGetValue(key, out var pen))
+        return SharedPens.GetOrAdd((a.Stroke, a.StrokeWidth), static key =>
         {
-            pen = new Pen(new SolidColorBrush(a.Stroke), a.StrokeWidth)
+            var pen = new Pen(GetFrozenBrush(key.Stroke), key.Width)
             {
                 // Round joins/caps match the old per-annotation pens (pen strokes
                 // used them explicitly; harmless for lines/rects).
@@ -322,35 +322,25 @@ public sealed class AnnotationCanvas : FrameworkElement
                 LineJoin = PenLineJoin.Round,
             };
             pen.Freeze();
-            SharedPens[key] = pen;
-        }
+            return pen;
+        });
+    }
 
-        return pen;
+    private static SolidColorBrush GetFrozenBrush(Color color)
+    {
+        return SharedBrushes.GetOrAdd(color, static c =>
+        {
+            var brush = new SolidColorBrush(c);
+            brush.Freeze();
+            return brush;
+        });
     }
 
     private static SolidColorBrush GetAnnotationBrush(Annotation a)
-    {
-        if (!SharedBrushes.TryGetValue(a.Stroke, out var brush))
-        {
-            brush = new SolidColorBrush(a.Stroke);
-            brush.Freeze();
-            SharedBrushes[a.Stroke] = brush;
-        }
-
-        return brush;
-    }
+        => GetFrozenBrush(a.Stroke);
 
     private static SolidColorBrush GetFillBrush(Annotation a, Color fill)
-    {
-        if (!SharedBrushes.TryGetValue(fill, out var brush))
-        {
-            brush = new SolidColorBrush(fill);
-            brush.Freeze();
-            SharedBrushes[fill] = brush;
-        }
-
-        return brush;
-    }
+        => GetFrozenBrush(fill);
 
     private static StreamGeometry CreatePolyline(IReadOnlyList<Point> points, bool isFilled)
     {

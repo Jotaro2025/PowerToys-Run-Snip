@@ -60,6 +60,7 @@ public static class LocalTranslationApi
             }
 
             StopLocked();
+            FirefoxNmtTranslatorCache.ConfigureIdleUnload(settings.FirefoxNmtIdleUnloadMinutes);
             var server = new LocalTranslationApiServer(
                 port,
                 token,
@@ -182,7 +183,6 @@ public static class LocalTranslationApi
             throw new LocalApiUnavailableException(Properties.Resources.local_api_err_provider);
         }
 
-        FirefoxNmtTranslatorCache.ConfigureIdleUnload(settings.FirefoxNmtIdleUnloadMinutes);
         var translator = FirefoxNmtTranslatorCache.GetOrCreate(
             settings.FirefoxNmtModelDir,
             settings.FirefoxNmtSourceLanguage,

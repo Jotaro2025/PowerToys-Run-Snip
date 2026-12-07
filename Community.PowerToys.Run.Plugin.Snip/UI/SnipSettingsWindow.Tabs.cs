@@ -173,9 +173,9 @@ public sealed partial class SnipSettingsWindow
         return TabPage(
             SectionHeader(Properties.Resources.settings_section_translate),
             SettingsCard(
-                SettingsRow("\uE8C1", StripEnginePrefix(Properties.Resources.opt_tr_provider_label, "翻译"), _provider, Properties.Resources.settings_tr_fold_hint)),
+                SettingsRow("\uE8C1", StripEnginePrefix(Properties.Resources.opt_tr_provider_label, "翻译", "Translate"), _provider, Properties.Resources.settings_tr_fold_hint)),
             SettingsCard(
-                SettingsRow("\uF2B7", StripEnginePrefix(Properties.Resources.opt_tr_lang_label, "翻译"), _targetLang)),
+                SettingsRow("\uF2B7", StripEnginePrefix(Properties.Resources.opt_tr_lang_label, "翻译", "Translate"), _targetLang)),
             SettingsCard(
                 SettingsRow("\uE945", Properties.Resources.opt_prewarm_translator_label, _prewarmTranslator, Properties.Resources.opt_prewarm_translator_desc)),
             SettingsCard(
@@ -537,23 +537,31 @@ public sealed partial class SnipSettingsWindow
     /// Drops the «HTTP ·» / «HyMT ·» / «翻译 ·» prefixes the PowerToys settings page needs
     /// for flat lists; inside an engine card the header already says which engine it is.
     /// </summary>
-    private static string StripEnginePrefix(string label, string engine)
+    private static string StripEnginePrefix(string label, params string[] engines)
     {
-        if (string.IsNullOrEmpty(label))
+        if (string.IsNullOrEmpty(label) || engines == null)
         {
             return label;
         }
 
-        string prefix = engine + " · ";
-        if (label.StartsWith(prefix, StringComparison.Ordinal))
+        foreach (var engine in engines)
         {
-            return label[prefix.Length..];
-        }
+            if (string.IsNullOrEmpty(engine))
+            {
+                continue;
+            }
 
-        prefix = engine + " ";
-        if (label.StartsWith(prefix, StringComparison.Ordinal))
-        {
-            return label[prefix.Length..];
+            string prefix = engine + " · ";
+            if (label.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return label[prefix.Length..];
+            }
+
+            prefix = engine + " ";
+            if (label.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return label[prefix.Length..];
+            }
         }
 
         return label;

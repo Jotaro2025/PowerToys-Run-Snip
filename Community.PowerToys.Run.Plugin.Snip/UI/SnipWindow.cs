@@ -32,9 +32,16 @@ public sealed partial class SnipWindow : Window
 {
     private static readonly Color ChromeColor = Color.FromRgb(80, 220, 100);
 
-    private static readonly SolidColorBrush SnapHoverStroke = new SolidColorBrush(Color.FromRgb(72, 210, 110));
+    private static readonly SolidColorBrush SnapHoverStroke = CreateFrozenBrush(72, 210, 110);
 
-    private static readonly SolidColorBrush SnapWindowStroke = new SolidColorBrush(Color.FromRgb(0, 183, 255));
+    private static readonly SolidColorBrush SnapWindowStroke = CreateFrozenBrush(0, 183, 255);
+
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
 
     /// <summary>Subtle hint that screenshot mode is active (no selection yet).</summary>
     private readonly SolidColorBrush _idleDimBrush = new SolidColorBrush(Color.FromArgb(88, 0, 0, 0));

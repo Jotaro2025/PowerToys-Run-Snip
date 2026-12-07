@@ -23,9 +23,9 @@
     <NeutralLanguage>en-US</NeutralLanguage>
 
     <!--
-      Copy NuGet dependencies (WeChatOcr, Sdcb.HyMT2Sharp, Google.Protobuf, Newtonsoft.Json) next to
-      the plugin and emit a .deps.json, so PowerToys Run can resolve them from the
-      plugin folder when plugin.json sets "DynamicLoading": true.
+      Copy NuGet dependencies (WeChatOcr, Sdcb.SimdPaddleOCR, Microsoft.ML.OnnxRuntime,
+      ZstdSharp.Port) next to the plugin and emit a .deps.json, so PowerToys Run can
+      resolve them from the plugin folder when plugin.json sets "DynamicLoading": true.
     -->
     <EnableDynamicLoading>true</EnableDynamicLoading>
 

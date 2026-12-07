@@ -489,4 +489,87 @@ public class LocalTranslationApiServerTests
             Assert.AreEqual(200, reply.Status, reply.Body);
         }
     }
+
+    [TestMethod]
+    public async Task KeepAlive_ReusesSingleTcpConnectionAcrossRequests()
+    {
+        using var server = new LocalTranslationApiServer(0, Token, Array.Empty<string>(), Echo());
+        server.Start();
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, server.Port);
+        using var stream = client.GetStream();
+
+        string body1 = """{"texts":["hello"],"target":"zh-Hans"}""";
+        string req1 =
+            $"POST /v1/translate HTTP/1.1\r\n" +
+            $"Host: 127.0.0.1:{server.Port}\r\n" +
+            $"Authorization: Bearer {Token}\r\n" +
+            $"Content-Type: application/json\r\n" +
+            $"Content-Length: {Encoding.UTF8.GetByteCount(body1)}\r\n" +
+            "\r\n" +
+            body1;
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(req1));
+
+        string resp1 = await ReadHttpResponseAsync(stream);
+        StringAssert.Contains(resp1, "HTTP/1.1 200 OK");
+        StringAssert.Contains(resp1, "Connection: keep-alive");
+        StringAssert.Contains(resp1, "T:hello");
+
+        string body2 = """{"texts":["world"],"target":"zh-Hans"}""";
+        string req2 =
+            $"POST /v1/translate HTTP/1.1\r\n" +
+            $"Host: 127.0.0.1:{server.Port}\r\n" +
+            $"Authorization: Bearer {Token}\r\n" +
+            $"Content-Type: application/json\r\n" +
+            $"Content-Length: {Encoding.UTF8.GetByteCount(body2)}\r\n" +
+            $"Connection: close\r\n" +
+            "\r\n" +
+            body2;
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(req2));
+
+        string resp2 = await ReadHttpResponseAsync(stream);
+        StringAssert.Contains(resp2, "HTTP/1.1 200 OK");
+        StringAssert.Contains(resp2, "Connection: close");
+        StringAssert.Contains(resp2, "T:world");
+        Assert.AreEqual(2, server.TotalRequests);
+    }
+
+    private static async Task<string> ReadHttpResponseAsync(NetworkStream stream)
+    {
+        var buffer = new byte[4096];
+        var sb = new StringBuilder();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (true)
+        {
+            int n = await stream.ReadAsync(buffer, cts.Token);
+            if (n <= 0)
+            {
+                break;
+            }
+
+            sb.Append(Encoding.UTF8.GetString(buffer, 0, n));
+            string current = sb.ToString();
+            int headerEnd = current.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            if (headerEnd >= 0)
+            {
+                int contentLength = 0;
+                foreach (string line in current[..headerEnd].Split("\r\n"))
+                {
+                    if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int.TryParse(line["Content-Length:".Length..].Trim(), out contentLength);
+                    }
+                }
+
+                int bodyBytes = Encoding.UTF8.GetByteCount(current[(headerEnd + 4)..]);
+                if (bodyBytes >= contentLength)
+                {
+                    return current;
+                }
+            }
+        }
+
+        return sb.ToString();
+    }
 }

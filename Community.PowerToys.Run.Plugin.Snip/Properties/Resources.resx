@@ -366,7 +366,7 @@
     <value>Image translator</value>
   </data>
   <data name="opt_tr_provider_desc" xml:space="preserve">
-    <value>Off until configured. HTTP talks to any OpenAI-compatible /v1/chat/completions (e.g. HyMT2Sharp.Server). HyMT2Sharp loads a local GGUF (weights not bundled). PowerToys Run cannot hide unused engine fields dynamically—look for the «HTTP · …» / «HyMT · …» prefixes below.</value>
+    <value>Uses Firefox NMT (local offline ONNX translation; language models download automatically on first use) or Off to disable image translation.</value>
   </data>
   <data name="opt_tr_provider_off" xml:space="preserve">
     <value>Off</value>

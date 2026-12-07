@@ -33,8 +33,15 @@ public sealed class PinImageWindow : Window
     private const double ZoomStep = 1.1;
     private const double OpacityStep = 0.05;
 
-    private static readonly SolidColorBrush NormalBorderBrush = new(Color.FromRgb(72, 210, 110));
-    private static readonly SolidColorBrush ClickThroughBorderBrush = new(Color.FromRgb(56, 189, 248));
+    private static readonly SolidColorBrush NormalBorderBrush = CreateFrozenBrush(72, 210, 110);
+    private static readonly SolidColorBrush ClickThroughBorderBrush = CreateFrozenBrush(56, 189, 248);
+
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
 
     private readonly BitmapSource _bitmap;
     private readonly Image _imageView;

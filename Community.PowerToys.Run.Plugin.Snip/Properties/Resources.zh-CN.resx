@@ -366,7 +366,7 @@
     <value>图片翻译引擎</value>
   </data>
   <data name="opt_tr_provider_desc" xml:space="preserve">
-    <value>默认关闭，需自行配置。HTTP 可对接任意 OpenAI 兼容的 /v1/chat/completions（如 HyMT2Sharp.Server）。HyMT2Sharp 从本机 GGUF 加载（不捆绑权重）。PowerToys Run 的 AdditionalOptions 无法按引擎动态隐藏无关项——请看下方「HTTP · …」「HyMT · …」前缀分组。</value>
+    <value>默认使用 Firefox NMT（本地离线 ONNX 翻译，首次使用时自动下载对应语言模型），也可选择「关闭」以停用图片翻译。</value>
   </data>
   <data name="opt_tr_provider_off" xml:space="preserve">
     <value>关闭</value>
