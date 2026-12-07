@@ -507,14 +507,18 @@ public sealed class OcrResultWindow : Window, IDisposable
     /// </summary>
     private void ShowTransientStatus(string message, Color color)
     {
-        _statusClearTimer ??= new System.Windows.Threading.DispatcherTimer
+        if (_statusClearTimer == null)
         {
-            Interval = TimeSpan.FromSeconds(2),
-        };
+            _statusClearTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(2),
+            };
+            _statusClearTimer.Tick += StatusClearTimerTick;
+        }
+
         _statusClearTimer.Stop();
         _status.Foreground = new SolidColorBrush(color);
         _status.Text = message;
-        _statusClearTimer.Tick += StatusClearTimerTick;
         _statusClearTimer.Start();
     }
 

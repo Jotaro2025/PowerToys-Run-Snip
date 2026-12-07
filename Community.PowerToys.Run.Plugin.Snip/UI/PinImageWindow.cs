@@ -349,16 +349,20 @@ public sealed class PinImageWindow : Window
         badge.Show();
         RepositionStatusBadge();
 
-        _statusBadgeTimer ??= new System.Windows.Threading.DispatcherTimer
+        if (_statusBadgeTimer == null)
         {
-            Interval = TimeSpan.FromSeconds(2),
-        };
+            _statusBadgeTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(2),
+            };
+            _statusBadgeTimer.Tick += (_, _) =>
+            {
+                _statusBadgeTimer.Stop();
+                CloseStatusBadge();
+            };
+        }
+
         _statusBadgeTimer.Stop();
-        _statusBadgeTimer.Tick += (sender, e) =>
-        {
-            _statusBadgeTimer.Stop();
-            CloseStatusBadge();
-        };
         _statusBadgeTimer.Start();
     }
 
