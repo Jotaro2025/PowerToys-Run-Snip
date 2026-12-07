@@ -84,8 +84,15 @@ public static class ClipboardService
         BitmapSource frozen = bitmap;
         if (!frozen.IsFrozen)
         {
-            frozen = bitmap.Clone();
-            frozen.Freeze();
+            if (frozen.CanFreeze)
+            {
+                frozen.Freeze();
+            }
+            else
+            {
+                frozen = bitmap.Clone();
+                frozen.Freeze();
+            }
         }
 
         const int asyncPixelThreshold = 512 * 512;
