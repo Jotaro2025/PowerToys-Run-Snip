@@ -22,6 +22,16 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 internal sealed class MagnifierHud
 {
+    private static readonly SolidColorBrush SwatchBorderBrush = CreateFrozenBrush(160, 255, 255, 255);
+    private static readonly SolidColorBrush ColorTextBrush = CreateFrozenBrush(255, 220, 224, 232);
+
+    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
     private readonly Border _hud;
     private readonly System.Windows.Controls.Image _image;
     private readonly Border _swatch;
@@ -63,7 +73,7 @@ internal sealed class MagnifierHud
             Width = 12,
             Height = 12,
             CornerRadius = new CornerRadius(2),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(160, 255, 255, 255)),
+            BorderBrush = SwatchBorderBrush,
             BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center,
@@ -77,7 +87,7 @@ internal sealed class MagnifierHud
         };
         _colorText = new TextBlock
         {
-            Foreground = new SolidColorBrush(Color.FromRgb(220, 224, 232)),
+            Foreground = ColorTextBrush,
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
         };

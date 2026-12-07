@@ -31,7 +31,17 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 public sealed partial class TranslateResultWindow : Window, IDisposable
 {
     private static readonly Color Accent = Color.FromRgb(72, 210, 110);
-    private static readonly Color ErrorColor = Color.FromRgb(214, 48, 49);
+    private static readonly SolidColorBrush SuccessBrush = CreateFrozenBrush(48, 175, 85);
+    private static readonly SolidColorBrush ErrorBrush = CreateFrozenBrush(214, 48, 49);
+    private static readonly SolidColorBrush MutedStatusBrush = CreateFrozenBrush(100, 100, 108);
+    private static readonly SolidColorBrush WarningBrush = CreateFrozenBrush(180, 120, 40);
+
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
 
     private readonly byte[]? _png;
     private readonly BitmapSource _originalImage;
@@ -474,8 +484,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             }
 
             string? warningText = !string.IsNullOrEmpty(partialWarning) ? partialWarning : tallTip;
-            _status.Foreground = new SolidColorBrush(
-                string.IsNullOrEmpty(warningText) ? Color.FromRgb(100, 100, 108) : Color.FromRgb(180, 120, 40));
+            _status.Foreground = string.IsNullOrEmpty(warningText) ? MutedStatusBrush : WarningBrush;
             _status.Text = string.IsNullOrEmpty(warningText)
                 ? Properties.Resources.tr_status_done
                     .Replace("{0}", _lines.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal)
@@ -699,7 +708,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         _overlay.Visibility = Visibility.Visible;
         _busyBadge.Visibility = Visibility.Visible;
         _overlayText.Text = message;
-        _overlayText.Foreground = isError ? new SolidColorBrush(ErrorColor) : Brushes.White;
+        _overlayText.Foreground = isError ? ErrorBrush : Brushes.White;
         _editExpander.Visibility = Visibility.Collapsed;
         _imageView.BeginAnimation(UIElement.OpacityProperty, null);
         _imageView.Opacity = 0.55;
@@ -741,7 +750,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         _actionBusy = true;
         UpdateActionButtons(enabled: false);
         Cursor = Cursors.AppStarting;
-        _status.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+        _status.Foreground = MutedStatusBrush;
         _status.Text = Properties.Resources.tr_busy_rerender;
 
         try
@@ -757,7 +766,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             _imageView.BeginAnimation(UIElement.OpacityProperty, null);
             _imageView.Opacity = 1;
             _imageView.Source = rendered;
-            _status.Foreground = new SolidColorBrush(Color.FromRgb(48, 175, 85));
+            _status.Foreground = SuccessBrush;
             _status.Text = Properties.Resources.tr_status_reapplied;
             UpdateActionButtons(enabled: true);
             Cursor = null;
@@ -772,7 +781,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             if (!_closed)
             {
                 Cursor = null;
-                _status.Foreground = new SolidColorBrush(ErrorColor);
+                _status.Foreground = ErrorBrush;
                 _status.Text = $"{Properties.Resources.tr_err_rerender} {ex.Message}";
                 UpdateActionButtons(enabled: true);
             }
@@ -835,7 +844,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
                 return;
             }
 
-            _status.Foreground = new SolidColorBrush(Color.FromRgb(48, 175, 85));
+            _status.Foreground = SuccessBrush;
             _status.Text = $"{Properties.Resources.tr_image_saved} {dialog.FileName}";
             UpdateActionButtons(enabled: true);
         }
@@ -844,7 +853,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             Log.Exception($"Snip translate save image failed: {ex.Message}", ex, GetType());
             if (!_closed)
             {
-                _status.Foreground = new SolidColorBrush(ErrorColor);
+                _status.Foreground = ErrorBrush;
                 _status.Text = $"{Properties.Resources.tr_err_save_image} {ex.Message}";
                 UpdateActionButtons(enabled: true);
             }
@@ -875,13 +884,13 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         try
         {
             Clipboard.SetText(text);
-            _status.Foreground = new SolidColorBrush(Color.FromRgb(48, 175, 85));
+            _status.Foreground = SuccessBrush;
             _status.Text = Properties.Resources.ocr_copied;
         }
         catch (ExternalException ex)
         {
             Log.Exception($"Snip translate clipboard copy failed: {ex.Message}", ex, GetType());
-            _status.Foreground = new SolidColorBrush(ErrorColor);
+            _status.Foreground = ErrorBrush;
             _status.Text = Properties.Resources.ocr_copy_failed;
         }
     }
@@ -904,7 +913,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
                 return;
             }
 
-            _status.Foreground = new SolidColorBrush(Color.FromRgb(48, 175, 85));
+            _status.Foreground = SuccessBrush;
             _status.Text = Properties.Resources.tr_image_copied;
             UpdateActionButtons(enabled: true);
         }
@@ -913,7 +922,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             Log.Exception($"Snip translate image copy failed: {ex.Message}", ex, GetType());
             if (!_closed)
             {
-                _status.Foreground = new SolidColorBrush(ErrorColor);
+                _status.Foreground = ErrorBrush;
                 _status.Text = Properties.Resources.ocr_copy_failed;
                 UpdateActionButtons(enabled: true);
             }

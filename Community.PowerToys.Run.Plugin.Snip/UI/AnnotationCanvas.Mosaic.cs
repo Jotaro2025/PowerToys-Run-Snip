@@ -1,0 +1,230 @@
+// Copyright (c) Microsoft Corporation
+// The Microsoft Corporation licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for more information.
+
+using System;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+using Community.PowerToys.Run.Plugin.Snip.Core.Annotations;
+using Community.PowerToys.Run.Plugin.Snip.Models;
+using Community.PowerToys.Run.Plugin.Snip.Services;
+
+namespace Community.PowerToys.Run.Plugin.Snip.UI;
+
+public sealed partial class AnnotationCanvas
+{
+    private bool ShouldPreviewMosaic(MosaicAnnotation m)
+    {
+        if (ReferenceEquals(m, _livePreview))
+        {
+            return true;
+        }
+
+        // Select-tool move/resize of a committed mosaic while the mouse is down.
+        if (_dragging
+            && ActiveTool == ToolIds.Select
+            && SelectedIndex is int idx
+            && idx >= 0
+            && idx < Items.Count
+            && ReferenceEquals(Items[idx], m))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private void InvalidateMosaicPreview()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastMosaicInvalidateUtc).TotalMilliseconds < MosaicInvalidateMinMs)
+        {
+            return;
+        }
+
+        _lastMosaicInvalidateUtc = now;
+        InvalidateVisual();
+    }
+
+    private bool IsMosaicDragInteraction()
+    {
+        if (ActiveTool == ToolIds.Mosaic)
+        {
+            return true;
+        }
+
+        return ActiveTool == ToolIds.Select
+            && SelectedIndex is int idx
+            && idx >= 0
+            && idx < Items.Count
+            && Items[idx] is MosaicAnnotation;
+    }
+
+    private void DrawMosaic(DrawingContext dc, MosaicAnnotation m, bool preview)
+    {
+        var src = SourceBitmap;
+        if (src == null)
+        {
+            return;
+        }
+
+        int sw = src.PixelWidth;
+        int sh = src.PixelHeight;
+        var origin = SourceOffset;
+        double scale = SourceDpiScale;
+        if (scale <= 0)
+        {
+            scale = 1.0;
+        }
+
+        var rect = m.Rect;
+        int x0 = Math.Max(0, (int)Math.Floor((rect.X + origin.X) * scale));
+        int y0 = Math.Max(0, (int)Math.Floor((rect.Y + origin.Y) * scale));
+        int x1 = Math.Min(sw, (int)Math.Ceiling((rect.Right + origin.X) * scale));
+        int y1 = Math.Min(sh, (int)Math.Ceiling((rect.Bottom + origin.Y) * scale));
+        int regionW = x1 - x0;
+        int regionH = y1 - y0;
+        if (regionW <= 0 || regionH <= 0)
+        {
+            return;
+        }
+
+        var dest = new Rect(
+            (x0 / scale) - origin.X,
+            (y0 / scale) - origin.Y,
+            regionW / scale,
+            regionH / scale);
+        if (m.Effect == MosaicEffectKind.SolidRedact)
+        {
+            dc.DrawRectangle(GetFrozenBrush(m.Stroke), null, dest);
+            return;
+        }
+
+        int bs = Math.Max(4, (int)Math.Round(m.BlockSize * scale));
+        var mode = preview
+            ? MosaicBlocks.SampleMode.Preview2x2
+            : MosaicBlocks.SampleMode.FullAverage;
+
+        // Committed mosaics are immutable: cache the rendered region and skip the
+        // pixel work on every later render pass. Drag previews stay on the shared
+        // scratch overlay because their rect shrinks/grows continuously.
+        StrongBox<WriteableBitmap>? box = null;
+        if (!preview
+            && _mosaicCache.TryGetValue(m, out box)
+            && box?.Value is WriteableBitmap cached
+            && cached.PixelWidth == regionW
+            && cached.PixelHeight == regionH)
+        {
+            dc.DrawImage(cached, dest);
+            return;
+        }
+
+        WriteableBitmap target;
+        if (preview)
+        {
+            EnsureMosaicOverlay(regionW, regionH);
+            target = _mosaicOverlay!;
+        }
+        else
+        {
+            box ??= new StrongBox<WriteableBitmap>();
+            WriteableBitmap? existingTarget = box.Value;
+            if (existingTarget == null
+                || existingTarget.PixelWidth != regionW
+                || existingTarget.PixelHeight != regionH
+                || existingTarget.Format != PixelFormats.Bgra32)
+            {
+                target = new WriteableBitmap(regionW, regionH, 96, 96, PixelFormats.Bgra32, null);
+                box.Value = target;
+            }
+            else
+            {
+                target = existingTarget;
+            }
+        }
+
+        target.Lock();
+        src.Lock();
+        try
+        {
+            unsafe
+            {
+                if (m.Effect == MosaicEffectKind.GaussianBlur)
+                {
+                    int radius = preview ? Math.Max(2, bs / 2) : Math.Max(3, bs);
+                    MosaicBlocks.FillGaussianBlur(
+                        (byte*)src.BackBuffer,
+                        src.BackBufferStride,
+                        sw,
+                        sh,
+                        (byte*)target.BackBuffer,
+                        target.BackBufferStride,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        radius);
+                }
+                else
+                {
+                    MosaicBlocks.Fill(
+                        (byte*)src.BackBuffer,
+                        src.BackBufferStride,
+                        sw,
+                        sh,
+                        (byte*)target.BackBuffer,
+                        target.BackBufferStride,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        bs,
+                        mode);
+                }
+            }
+
+            target.AddDirtyRect(new Int32Rect(0, 0, regionW, regionH));
+        }
+        finally
+        {
+            src.Unlock();
+            target.Unlock();
+        }
+
+        if (preview)
+        {
+            // Draw only the used sub-rect when the scratch bitmap is larger.
+            var crop = new CroppedBitmap(_mosaicOverlay, new Int32Rect(0, 0, regionW, regionH));
+            dc.DrawImage(crop, dest);
+        }
+        else
+        {
+            dc.DrawImage(target, dest);
+        }
+    }
+
+    private void EnsureMosaicOverlay(int width, int height)
+    {
+        if (_mosaicOverlay != null
+            && _mosaicOverlay.PixelWidth >= width
+            && _mosaicOverlay.PixelHeight >= height
+            && _mosaicOverlay.Format == PixelFormats.Bgra32)
+        {
+            return;
+        }
+
+        // Grow with a little slack so drag resize reallocates less often.
+        int allocW = Math.Max(width, _mosaicOverlay?.PixelWidth ?? 0);
+        int allocH = Math.Max(height, _mosaicOverlay?.PixelHeight ?? 0);
+        allocW = Math.Max(allocW, width);
+        allocH = Math.Max(allocH, height);
+        _mosaicOverlay = new WriteableBitmap(allocW, allocH, 96, 96, PixelFormats.Bgra32, null);
+    }
+
+    /// <summary>Maps toolbar stroke width to mosaic tile size (thicker = coarser).</summary>
+    private static int MosaicBlockSizeFromStroke(double strokeWidth)
+        => Math.Clamp((int)Math.Round(strokeWidth * 4), 4, 48);
+}
