@@ -27,6 +27,13 @@ public sealed partial class SnipWindow
 
     private void ToggleScrollCapture(bool scrollUp)
     {
+        if (!_imageRect.IsEmpty)
+        {
+            // Scroll capture photographs the desktop behind the overlay; it has
+            // no meaning when editing an existing image.
+            return;
+        }
+
         // Was async void: faults (including from the finally / recovery path)
         // would escape to the Dispatcher. Observe and log instead.
         SafeFireAndForget.Run(

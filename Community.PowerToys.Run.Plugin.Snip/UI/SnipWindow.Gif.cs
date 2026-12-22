@@ -21,6 +21,13 @@ public sealed partial class SnipWindow
 
     private void OnRecordGifToggled(object? sender, EventArgs e)
     {
+        if (!_imageRect.IsEmpty)
+        {
+            // GIF recording captures the desktop behind the overlay; disabled
+            // when editing an existing image.
+            return;
+        }
+
         if (_disposed || _gifSaving)
         {
             return;

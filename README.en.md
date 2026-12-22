@@ -25,18 +25,25 @@ In PowerToys Run, type the keyword `snip` for (icons adapt automatically to ligh
 - **Region screenshot**: overlay selection + annotate / scroll capture / GIF recording / OCR / image translate / pin
 - **Active window**: capture the current active window directly
 - **Full screen**: capture the active monitor directly
+- **Repeat Last Selection**: capture again with the last confirmed region pre-selected (or type `snip repeat`); the selection is stored as physical pixels plus monitor identity — reused verbatim across DPI-only changes, scaled proportionally on resolution changes, clamped into the current desktop if its monitor was removed, and falls back to a region capture with a notice when nothing is stored yet
 - **Text translation**: open the standalone text translator window, or type `snip t <text>`, `snip tr <text>`, `snip translate <text>`, or `snip 翻译 <text>` inline in Run
+- **Screenshot History**: confirmed / saved / copied images are kept (most recent 50, up to 200 MB, DPAPI-encrypted under LocalAppData, never synced) and can be reopened for editing, copied, saved, pinned or deleted; image files can also be dropped onto the history window to edit. Or type `snip history`. Can be disabled or cleared in settings (on by default; disabling stops new recording, existing entries stay until cleared)
+- **Edit Clipboard Image**: open the clipboard image (or a copied image file) in the same editor as a screenshot — annotate / OCR / translate / pin / copy / save all work; or type `snip paste` / `snip clipboard`
+- **Open Image File…**: edit a PNG / JPEG / WebP / BMP file (detected by file header, JPEG EXIF orientation applied); or type `snip open <path>`
 - **Settings**: opens the Fluent-styled dedicated Snip settings window (also available via the context menu gear action or `Ctrl+Shift+S` on any `snip` result)
 
-You can also configure a **global hotkey** in settings to start a region capture directly; delayed captures show a visible countdown overlay.
+You can also configure **global hotkeys** in settings — one each for region / full screen / active window / screenshot history / clipboard-image edit / repeat last selection (all disabled by default; empty disables that action; the same combination cannot be assigned to two actions and the settings page checks this live and blocks saving. Combinations already owned by other apps or PowerToys itself cannot be detected in advance; a registration failure is reported and affects only that action); delayed captures show a visible countdown overlay.
 
 ### Region editor
 
-- Drag to select, eight-handle resize, magnifier HUD, and live size tip
+- Drag to select, eight-handle resize, magnifier HUD, and live size tip (floating label above the selection shows physical-pixel size)
+- **Fixed aspect-ratio lock**: toolbar ratio chip or the `R` key cycles Free / 16:9 / 4:3 / 1:1 (choose before dragging); drag-create and eight-handle resize keep the ratio and stay inside the overlay (or the image bounds when editing an existing image); switching ratio with a selection up shrinks it around its center. Holding `Shift` while dragging temporarily locks 1:1 (a toolbar-locked ratio takes precedence)
 - **9 annotation tools**: rectangle, ellipse, arrow, line, pen, translucent highlight, numbered step, text, mosaic (cycles pixelate / Gaussian blur / solid fill on click)
-- 7-color palette + 4 stroke widths (remembers last used color and width); undo / redo
-- Export formats: **PNG (default) / JPEG / BMP**
-- Shortcuts: Enter finish, Esc cancel, right-click cancel, Ctrl+C copy, Ctrl+S save, Ctrl+Z undo, Ctrl+Y redo, Delete remove selected annotation
+- 7-color palette + **custom color picker** (HSV / hex / RGB; the 8 most recent custom colors persist and show in the toolbar) + 4 stroke widths (remembers last used color and width); undo / redo. Text annotations can carry a **rounded background** (toolbar `T` toggle; color/opacity in settings; captured at create/edit time so old text is not restyled)
+- Export formats: **PNG (default) / JPEG (quality setting, default 92) / WebP / BMP**. WebP encodes through the system WIC registry: WPF/WinRT have no built-in WebP encoder and Microsoft's WebP extension is decode-only, so on stock Windows saving WebP reports a clear error and keeps the editing session (no empty file); with a third-party WIC WebP encoder installed it saves normally
+- **Save file-name template**: editable in settings with live preview; placeholders `{date}` `{time}` `{datetime}` `{ms}` `{width}` `{height}` `{seq}` / `{seq:000}`, applied to auto-save and every Save-As default name; invalid characters become `_`, collisions take the next sequence/suffix and never overwrite. Empty keeps `snapshot_yyyyMMdd_HHmmss_fff`
+- **Export beautification** (off by default): padding (32px) / corner radius (12px) / shadow / background (white; empty = transparent). Applies to confirm / copy / save (including auto-save and screenshot history); OCR, image translate and pinning keep exact pixels
+- Shortcuts: Enter finish, Esc cancel, right-click cancel, Ctrl+C copy, Ctrl+S save, Ctrl+Z undo, Ctrl+Y redo, Delete remove selected annotation, R cycle aspect-ratio lock, Shift while dragging for temporary 1:1, **arrow keys nudge the selection 1px (Ctrl 10px, Shift resizes, Ctrl+Shift resizes 10px; ratio lock is kept)**
 - **Scroll capture** (UX from TDS): after selecting a region, click **Scroll capture** — hole-punches the overlay, auto-scrolls with live preview, and stitches once on Done/Save. Wheel prefers `SendInput(MOUSEEVENTF_WHEEL)` (works with Chromium/Edge), then falls back to UIA / `WM_MOUSEWHEEL`; overlay is session-hidden once to reduce flicker; mid-stop via floating **Stop** strip / Esc / Space keeps frames already captured. Retained raw tiles have a 256 MiB budget; capture stops with a save hint at the memory or stitched-height limit
 - **GIF recording**: built-in zero-dependency GIF89a encoder; scales the selection proportionally to a max dimension of 960 px, targets an 80 ms sampling interval, and records actual capture timing for playback. Use the floating **Stop** strip / Esc / Space to save. Capture saves automatically at 300 frames or its 24–256 MiB retained-frame budget. A pending save blocks another recording; closing the snip window cancels capture and encoding
 - **Text extraction (OCR) & barcode scanning**: runs OCR in parallel with zero-dependency QR code (including recursive multi-QR) and Code-128B barcode scanning; editable result window with copy (`Ctrl+C`) and Markdown table / JSON export (`Ctrl+E`); closing returns to the overlay
@@ -114,8 +121,9 @@ Loaded with `DynamicLoading`; `Wox.Plugin` and related assemblies come from Powe
 1. Open PowerToys Run and type `snip`
 2. Choose **Region screenshot**, **Active window**, or **Full screen**, then annotate / scroll capture / GIF / OCR / translate / pin / copy / save
 3. Or choose **Text translation** (or type `snip t Hello world` inline)
+   Or choose **Edit Clipboard Image** (`snip paste`) / **Open Image File…** (`snip open <path>`) to re-edit an existing image in the same editor (large images preview scaled down, export keeps the original resolution; the selection can crop but never extends past the image)
 4. Or choose **Settings** (or use the context menu / `Ctrl+Shift+S`) for the dedicated settings window
-5. If a global hotkey is configured, it starts a region capture directly
+5. If global hotkeys are configured, they trigger their actions directly (region / full screen / window / history / clipboard edit / repeat last selection)
 
 ## Settings
 
@@ -133,10 +141,11 @@ PowerToys Settings → PowerToys Run → Snip **AdditionalOptions** also work. M
 | Copy to clipboard after capture | On by default |
 | Notify after copy | Off by default; shows a Run notification when copied |
 | Auto-save after region capture | Off by default |
+| Keep screenshot history | On by default; most recent 50 / 200 MB, DPAPI-encrypted under LocalAppData; disable or clear in the dedicated settings window |
 | Capture delay (ms) | Default 150, time for Run to hide; > 0 shows a countdown overlay |
 | Scroll interval / max tiles | Default 200 ms / 200 tiles |
 | UI language | `system` / `en` / `zh-CN` |
-| Global hotkey | e.g. `Ctrl+Shift+S`; empty disables |
+| Global hotkeys (six actions) | One each for region (legacy `GlobalHotkey` key) / full screen / active window / screenshot history / clipboard-image edit / repeat last selection, e.g. `Ctrl+Shift+S`; empty disables that action, all off by default; intra-plugin conflicts are checked live in the dedicated settings window, external ownership is reported on registration failure |
 | PaddleOCR backend / Preload OCR | See “Text extraction (OCR)” below |
 | Translation engine | `Firefox NMT (local offline, default)` / `Off` |
 | Target language / Source language | Default target `简体中文`, source `auto` |

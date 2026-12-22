@@ -3,8 +3,10 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -27,17 +29,34 @@ public sealed partial class SnipSettingsWindow
     {
         SelectUiLanguage(_draft.UiLanguage);
         _saveDir.Text = _draft.SaveDirectory ?? string.Empty;
+        _fileNameTemplate.Text = _draft.FileNameTemplate ?? string.Empty;
+        _jpegQuality.Text = _draft.JpegQuality.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        UpdateFileNamePreview();
+        _textBackground.IsChecked = _draft.TextBackgroundEnabled;
+        _textBackgroundColor.Text = _draft.TextBackgroundColorHex ?? "#000000";
+        _textBackgroundOpacity.Text = _draft.TextBackgroundOpacityPercent.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _beautify.IsChecked = _draft.BeautifyEnabled;
+        _beautifyPadding.Text = _draft.BeautifyPadding.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _beautifyRadius.Text = _draft.BeautifyCornerRadius.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _beautifyShadow.IsChecked = _draft.BeautifyShadow;
+        _beautifyBackground.Text = _draft.BeautifyBackgroundColorHex ?? string.Empty;
         _copyAfter.IsChecked = _draft.CopyAfterCapture;
         _autoSave.IsChecked = _draft.AutoSaveAfterCapture;
+        _historyEnabled.IsChecked = _draft.HistoryEnabled;
+        UpdateHistoryStatus(cleared: false);
         _delayMs.Text = _draft.CaptureDelayMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _scrollIntervalMs.Text = _draft.ScrollIntervalMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _scrollMaxTiles.Text = _draft.ScrollMaxTiles.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-        var hotkey = _draft.GlobalHotkey ?? string.Empty;
-        _hotkeyBox.Text = hotkey;
-        _hotkeyStatus.Text = string.IsNullOrWhiteSpace(hotkey)
-            ? Properties.Resources.settings_hotkey_disabled
-            : Properties.Resources.settings_hotkey_current.Replace("{0}", hotkey, StringComparison.Ordinal);
+        foreach (var action in HotkeyBindings.All)
+        {
+            if (_hotkeyBoxes.TryGetValue(action, out var box))
+            {
+                box.Text = HotkeyBindings.Get(_draft, action);
+            }
+        }
+
+        UpdateHotkeyStatus();
 
         SelectOcrBackend(_draft.OcrBackend);
         _prewarmOcr.IsChecked = _draft.PrewarmOcrOnCapture;
@@ -67,6 +86,19 @@ public sealed partial class SnipSettingsWindow
         RefreshInstalledFirefoxNmtPacks();
     }
 
+    /// <summary>Live preview of the file-name template at a sample 1920x1080 size.</summary>
+    private void UpdateFileNamePreview()
+    {
+        if (_fileNamePreview == null || _fileNameTemplate == null)
+        {
+            return;
+        }
+
+        string name = ScreenshotFileSaver.BuildFileName(_fileNameTemplate.Text, 1920, 1080);
+        _fileNamePreview.Text = Properties.Resources.settings_filename_preview
+            .Replace("{0}", name, StringComparison.Ordinal);
+    }
+
     private void OnSave(bool closeWindow)
     {
         if (!int.TryParse(_delayMs.Text?.Trim(), out var delay) || delay < 0)
@@ -76,19 +108,22 @@ public sealed partial class SnipSettingsWindow
 
         delay = Math.Min(2000, delay);
 
-        var hotkeyText = (_hotkeyBox.Text ?? string.Empty).Trim();
-        if (!string.IsNullOrEmpty(hotkeyText)
-            && !HotkeyParser.TryParse(hotkeyText, out _, out _, out var parseError))
+        // Format + intra-plugin duplicate check across all six actions.
+        // Conflicts with other apps/PowerToys cannot be detected here; they
+        // are reported by the registration notification after saving.
+        var hotkeyErrors = HotkeyBindings.Validate(HotkeyBindingsFromUi());
+        if (hotkeyErrors.Count > 0)
         {
             MessageBox.Show(
-                parseError ?? Properties.Resources.settings_hotkey_invalid,
+                string.Join("\n", hotkeyErrors.Select(HotkeyBindings.Describe)),
                 Title,
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
+            UpdateHotkeyStatus();
             return;
         }
 
-        CaptureDraftFromUi(delay, hotkeyText);
+        CaptureDraftFromUi(delay);
 
         if (!SnipSettingsPersister.Persist(SnipSettingsPersister.BuildPatchesFromSettings(_draft)))
         {
@@ -116,11 +151,32 @@ public sealed partial class SnipSettingsWindow
         Close();
     }
 
-    private void CaptureDraftFromUi(int delay, string hotkeyText)
+    private void CaptureDraftFromUi(int delay)
     {
         _draft.SaveDirectory = _saveDir.Text?.Trim() ?? string.Empty;
+        _draft.FileNameTemplate = _fileNameTemplate.Text?.Trim() ?? string.Empty;
+        _draft.JpegQuality = int.TryParse(_jpegQuality.Text?.Trim(), out var jpegQuality)
+            ? Math.Clamp(jpegQuality, 1, 100)
+            : _draft.JpegQuality;
+        _draft.TextBackgroundEnabled = _textBackground.IsChecked == true;
+        _draft.TextBackgroundColorHex = string.IsNullOrWhiteSpace(_textBackgroundColor.Text)
+            ? "#000000"
+            : _textBackgroundColor.Text.Trim();
+        _draft.TextBackgroundOpacityPercent = int.TryParse(_textBackgroundOpacity.Text?.Trim(), out var textBgOpacity)
+            ? Math.Clamp(textBgOpacity, 0, 100)
+            : _draft.TextBackgroundOpacityPercent;
+        _draft.BeautifyEnabled = _beautify.IsChecked == true;
+        _draft.BeautifyPadding = int.TryParse(_beautifyPadding.Text?.Trim(), out var beautifyPadding)
+            ? Math.Clamp(beautifyPadding, 0, 256)
+            : _draft.BeautifyPadding;
+        _draft.BeautifyCornerRadius = int.TryParse(_beautifyRadius.Text?.Trim(), out var beautifyRadius)
+            ? Math.Clamp(beautifyRadius, 0, 64)
+            : _draft.BeautifyCornerRadius;
+        _draft.BeautifyShadow = _beautifyShadow.IsChecked == true;
+        _draft.BeautifyBackgroundColorHex = _beautifyBackground.Text?.Trim() ?? string.Empty;
         _draft.CopyAfterCapture = _copyAfter.IsChecked == true;
         _draft.AutoSaveAfterCapture = _autoSave.IsChecked == true;
+        _draft.HistoryEnabled = _historyEnabled.IsChecked == true;
         _draft.CaptureDelayMs = delay;
         if (!int.TryParse(_scrollIntervalMs.Text?.Trim(), out var scrollInterval))
         {
@@ -134,7 +190,13 @@ public sealed partial class SnipSettingsWindow
         }
 
         _draft.ScrollMaxTiles = Math.Clamp(scrollMax, 10, 500);
-        _draft.GlobalHotkey = HotkeyParser.Normalize(hotkeyText);
+        foreach (var action in HotkeyBindings.All)
+        {
+            string text = _hotkeyBoxes.TryGetValue(action, out var box)
+                ? (box.Text ?? string.Empty).Trim()
+                : HotkeyBindings.Get(_draft, action);
+            HotkeyBindings.Set(_draft, action, HotkeyParser.Normalize(text));
+        }
         // PaddleOCR is the only engine; persist the migrated value so a
         // legacy engine setting is overwritten on save.
         _draft.OcrEngine = OcrEngineKind.SimdPaddle;
@@ -196,7 +258,7 @@ public sealed partial class SnipSettingsWindow
         }
 
         delay = Math.Min(2000, delay);
-        CaptureDraftFromUi(delay, (_hotkeyBox.Text ?? string.Empty).Trim());
+        CaptureDraftFromUi(delay);
         _draft.UiLanguage = next == UiLanguageHelper.System ? string.Empty : next;
         UiLanguageHelper.Apply(_draft.UiLanguage);
 
@@ -249,17 +311,64 @@ public sealed partial class SnipSettingsWindow
         return UiLanguageHelper.System;
     }
 
+    /// <summary>Current text of every hotkey box, keyed by action.</summary>
+    private IReadOnlyDictionary<HotkeyAction, string> HotkeyBindingsFromUi()
+    {
+        var bindings = new Dictionary<HotkeyAction, string>();
+        foreach (var action in HotkeyBindings.All)
+        {
+            bindings[action] = _hotkeyBoxes.TryGetValue(action, out var box)
+                ? (box.Text ?? string.Empty).Trim()
+                : HotkeyBindings.Get(_draft, action);
+        }
+
+        return bindings;
+    }
+
+    /// <summary>
+    /// Live status under the hotkey rows: duplicate/invalid problems in red,
+    /// otherwise the disabled note or the external-conflict disclaimer.
+    /// </summary>
+    private void UpdateHotkeyStatus()
+    {
+        if (_hotkeyStatus == null)
+        {
+            return;
+        }
+
+        var bindings = HotkeyBindingsFromUi();
+        var errors = HotkeyBindings.Validate(bindings);
+        if (errors.Count > 0)
+        {
+            _hotkeyStatus.Text = string.Join("\n", errors.Select(HotkeyBindings.Describe));
+            _hotkeyStatus.Foreground = new SolidColorBrush(Color.FromRgb(180, 80, 60));
+            return;
+        }
+
+        _hotkeyStatus.Foreground = _theme.TextSecondary;
+        _hotkeyStatus.Text = bindings.Values.All(string.IsNullOrWhiteSpace)
+            ? Properties.Resources.settings_hotkey_disabled
+            : Properties.Resources.settings_hotkey_external_note;
+    }
+
     private void OnHotkeyPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (sender is not TextBox box)
+        {
+            return;
+        }
+
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (HotkeyParser.IsModifierKey(key))
+        if (HotkeyParser.IsModifierKey(key) || key == Key.Escape)
         {
             e.Handled = true;
             return;
         }
 
-        if (key == Key.Escape)
+        if (key is Key.Back or Key.Delete)
         {
+            box.Text = string.Empty;
+            UpdateHotkeyStatus();
             e.Handled = true;
             return;
         }
@@ -273,10 +382,8 @@ public sealed partial class SnipSettingsWindow
             return;
         }
 
-        var display = HotkeyParser.Format(mods, key);
-        _hotkeyBox.Text = display;
-        _hotkeyStatus.Text = Properties.Resources.settings_hotkey_current.Replace("{0}", display, StringComparison.Ordinal);
-        _hotkeyStatus.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+        box.Text = HotkeyParser.Format(mods, key);
+        UpdateHotkeyStatus();
         e.Handled = true;
     }
 

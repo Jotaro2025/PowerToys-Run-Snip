@@ -2,6 +2,7 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
 
@@ -32,4 +33,38 @@ public sealed class EditRequest
     /// <c>null</c> = idle dim until the user drags a region.
     /// </summary>
     public Rect? InitialSelection { get; init; }
+
+    /// <summary>When true, the toolbar shows the GIF record button.</summary>
+    public bool EnableGifRecording { get; init; } = true;
+
+    /// <summary>
+    /// Editing an existing image (clipboard / file / history) instead of a fresh
+    /// capture: the DIP rect the image occupies inside the overlay, centered and
+    /// possibly scaled down. The selection starts as this rect and is clamped to
+    /// it, window snapping is disabled, and scroll capture / GIF recording must
+    /// be turned off via <see cref="EnableScrollCapture"/> /
+    /// <see cref="EnableGifRecording"/> (they would capture the desktop behind
+    /// the overlay). <c>null</c> = screenshot session.
+    /// </summary>
+    public Rect? ImageRect { get; init; }
+
+    /// <summary>
+    /// Source image pixels per overlay DIP when <see cref="ImageRect"/> is set
+    /// (greater than the window DPI scale when a large image is scaled down to
+    /// fit). Export, mosaic sampling and the magnifier map through this scale
+    /// so output keeps the image's original resolution.
+    /// </summary>
+    public double SourcePixelsPerDip { get; init; }
+
+    /// <summary>Recently picked custom colors shown in the toolbar / picker (most recent first).</summary>
+    public IReadOnlyList<Color> RecentColors { get; init; } = [];
+
+    /// <summary>Whether new text annotations get a rounded background.</summary>
+    public bool TextBackgroundEnabled { get; init; }
+
+    /// <summary>Text background color (when <see cref="TextBackgroundEnabled"/>).</summary>
+    public Color TextBackgroundColor { get; init; } = Colors.Black;
+
+    /// <summary>Text background opacity, 0-100 percent.</summary>
+    public int TextBackgroundOpacityPercent { get; init; } = 55;
 }

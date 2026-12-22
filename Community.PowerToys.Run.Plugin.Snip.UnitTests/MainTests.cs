@@ -51,20 +51,80 @@ public class MainTests
     }
 
     [TestMethod]
-    public void QueryWithoutSearchReturnsRegionWindowFullscreenAndSettingsCommands()
+    public void QueryWithoutSearchReturnsAllCommands()
     {
         var main = CreateMain();
 
         var results = main.Query(new Query(string.Empty));
 
-        Assert.HasCount(5, results);
+        Assert.HasCount(9, results);
         Assert.AreEqual(Properties.Resources.cmd_region_title, results[0].Title);
         Assert.AreEqual(Properties.Resources.cmd_window_title, results[1].Title);
         Assert.AreEqual(Properties.Resources.cmd_fullscreen_title, results[2].Title);
-        Assert.AreEqual(Properties.Resources.cmd_text_translate_title, results[3].Title);
-        Assert.AreEqual(Properties.Resources.cmd_settings_title, results[4].Title);
+        Assert.AreEqual(Properties.Resources.cmd_repeat_title, results[3].Title);
+        Assert.AreEqual(Properties.Resources.cmd_text_translate_title, results[4].Title);
+        Assert.AreEqual(Properties.Resources.cmd_history_title, results[5].Title);
+        Assert.AreEqual(Properties.Resources.cmd_clipboard_title, results[6].Title);
+        Assert.AreEqual(Properties.Resources.cmd_open_file_title, results[7].Title);
+        Assert.AreEqual(Properties.Resources.cmd_settings_title, results[8].Title);
         Assert.IsNotNull(results[0].Action);
-        Assert.IsNotNull(results[4].Action);
+        Assert.IsNotNull(results[8].Action);
+    }
+
+    [TestMethod]
+    public void QueryHistoryKeywordReturnsHistoryCommand()
+    {
+        var main = CreateMain();
+
+        var results = main.Query(new Query("history"));
+
+        Assert.HasCount(1, results);
+        Assert.AreEqual(Properties.Resources.cmd_history_title, results[0].Title);
+    }
+
+    [TestMethod]
+    public void QueryRepeatKeywordReturnsRepeatCommand()
+    {
+        var main = CreateMain();
+
+        var results = main.Query(new Query("repeat"));
+
+        Assert.HasCount(1, results);
+        Assert.AreEqual(Properties.Resources.cmd_repeat_title, results[0].Title);
+    }
+
+    [TestMethod]
+    public void QueryPasteKeywordReturnsClipboardEditCommand()
+    {
+        var main = CreateMain();
+
+        var results = main.Query(new Query("paste"));
+
+        Assert.HasCount(1, results);
+        Assert.AreEqual(Properties.Resources.cmd_clipboard_title, results[0].Title);
+    }
+
+    [TestMethod]
+    public void QueryOpenPathReturnsOpenFileCommandForThatPath()
+    {
+        var main = CreateMain();
+
+        var results = main.Query(new Query("open \"C:\\shots\\a b.png\""));
+
+        Assert.HasCount(1, results);
+        StringAssert.Contains(results[0].Title, @"C:\shots\a b.png");
+    }
+
+    [TestMethod]
+    public void QueryMatchesHiddenKeywordsInEitherLanguage()
+    {
+        var main = CreateMain();
+
+        // English UI in this test: the Chinese keyword still finds the command.
+        var results = main.Query(new Query("剪贴板"));
+
+        Assert.HasCount(1, results);
+        Assert.AreEqual(Properties.Resources.cmd_clipboard_title, results[0].Title);
     }
 
     [TestMethod]
@@ -112,6 +172,7 @@ public class MainTests
                 new PluginAdditionalOption { Key = "AutoSaveAfterCapture", Value = true },
                 new PluginAdditionalOption { Key = "CaptureDelayMs", NumberValue = 300 },
                 new PluginAdditionalOption { Key = "GlobalHotkey", TextValue = "Ctrl+Shift+S" },
+                new PluginAdditionalOption { Key = "HistoryHotkey", TextValue = "control+alt+h" },
             },
         };
 
@@ -123,6 +184,8 @@ public class MainTests
         Assert.IsTrue(current["AutoSaveAfterCapture"].Value);
         Assert.AreEqual(300, current["CaptureDelayMs"].NumberValue);
         Assert.AreEqual("Ctrl+Shift+S", current["GlobalHotkey"].TextValue);
+        Assert.AreEqual("Ctrl+Alt+H", current["HistoryHotkey"].TextValue);
+        Assert.AreEqual(string.Empty, current["FullScreenHotkey"].TextValue);
     }
 
     [TestMethod]
@@ -146,6 +209,7 @@ public class MainTests
         var current = main.AdditionalOptions.ToDictionary(x => x.Key);
         Assert.IsTrue(current["CopyAfterCapture"].Value, "copy after capture is on by default");
         Assert.IsFalse(current["AutoSaveAfterCapture"].Value);
+        Assert.IsTrue(current["HistoryEnabled"].Value, "screenshot history is on by default (encrypted, capped, clearable)");
         Assert.AreEqual(150, current["CaptureDelayMs"].NumberValue);
     }
 
@@ -160,8 +224,9 @@ public class MainTests
         // (+1 CheckForUpdates #79, +1 VerboseScrollLogging #82 since the original 21,
         //  +OcrBackend, +TranslationCacheEnabled, +PrewarmOcrOnCapture,
         //  +PrewarmTranslatorOnTranslate, +LocalApiEnabled/Port/Token/Origins,
-        //  +5 FirefoxNmt options; HyMT/HTTP/Bilibili removed).
-        Assert.HasCount(28, main.AdditionalOptions.ToList());
+        //  +5 FirefoxNmt options; HyMT/HTTP/Bilibili removed; +HistoryEnabled;
+        //  +5 per-action global hotkeys beside the legacy GlobalHotkey).
+        Assert.HasCount(34, main.AdditionalOptions.ToList());
     }
 
     [TestMethod]

@@ -232,10 +232,22 @@ internal static class SnipSettingsPersister
             OptionPatch.Text("SaveDirectory", settings.SaveDirectory ?? string.Empty),
             OptionPatch.Bool("CopyAfterCapture", settings.CopyAfterCapture),
             OptionPatch.Bool("AutoSaveAfterCapture", settings.AutoSaveAfterCapture),
+            OptionPatch.Text("FileNameTemplate", settings.FileNameTemplate ?? string.Empty),
+            OptionPatch.Number("JpegQuality", Math.Clamp(settings.JpegQuality, 1, 100)),
+            OptionPatch.Bool("HistoryEnabled", settings.HistoryEnabled),
             OptionPatch.Number("CaptureDelayMs", settings.CaptureDelayMs),
             OptionPatch.Number("ScrollIntervalMs", settings.ScrollIntervalMs),
             OptionPatch.Number("ScrollMaxTiles", settings.ScrollMaxTiles),
             OptionPatch.Text("GlobalHotkey", settings.GlobalHotkey ?? string.Empty),
+            OptionPatch.Text("FullScreenHotkey", settings.FullScreenHotkey ?? string.Empty),
+            OptionPatch.Text("WindowHotkey", settings.WindowHotkey ?? string.Empty),
+            OptionPatch.Text("HistoryHotkey", settings.HistoryHotkey ?? string.Empty),
+            OptionPatch.Text("ClipboardHotkey", settings.ClipboardHotkey ?? string.Empty),
+            OptionPatch.Text("RepeatSelectionHotkey", settings.RepeatSelectionHotkey ?? string.Empty),
+
+            // LastSelection is deliberately absent: the capture flow owns that
+            // hidden option, and a settings-window draft must not overwrite a
+            // selection captured after the window opened.
             OptionPatch.ComboBox("OcrEngine", (int)settings.OcrEngine),
             OptionPatch.ComboBox("OcrBackend", (int)settings.OcrBackend),
             OptionPatch.Bool("PrewarmOcrOnCapture", settings.PrewarmOcrOnCapture),
@@ -254,6 +266,17 @@ internal static class SnipSettingsPersister
             OptionPatch.Number("FirefoxNmtIdleUnloadMinutes", settings.FirefoxNmtIdleUnloadMinutes),
             OptionPatch.Text("LastStrokeColorHex", string.IsNullOrWhiteSpace(settings.LastStrokeColorHex) ? "#EE204D" : settings.LastStrokeColorHex),
             OptionPatch.Number("LastStrokeWidth", settings.LastStrokeWidth > 0 ? settings.LastStrokeWidth : 3.0),
+
+            // RecentColors is deliberately absent for the same reason as
+            // LastSelection: the editor owns that hidden option.
+            OptionPatch.Bool("TextBackgroundEnabled", settings.TextBackgroundEnabled),
+            OptionPatch.Text("TextBackgroundColorHex", string.IsNullOrWhiteSpace(settings.TextBackgroundColorHex) ? "#000000" : settings.TextBackgroundColorHex),
+            OptionPatch.Number("TextBackgroundOpacityPercent", Math.Clamp(settings.TextBackgroundOpacityPercent, 0, 100)),
+            OptionPatch.Bool("BeautifyEnabled", settings.BeautifyEnabled),
+            OptionPatch.Number("BeautifyPadding", Math.Clamp(settings.BeautifyPadding, 0, 256)),
+            OptionPatch.Number("BeautifyCornerRadius", Math.Clamp(settings.BeautifyCornerRadius, 0, 64)),
+            OptionPatch.Bool("BeautifyShadow", settings.BeautifyShadow),
+            OptionPatch.Text("BeautifyBackgroundColorHex", settings.BeautifyBackgroundColorHex ?? string.Empty),
         ];
     }
 

@@ -3,74 +3,109 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 
 using Community.PowerToys.Run.Plugin.Snip.Core;
+using Community.PowerToys.Run.Plugin.Snip.Models;
 using Wox.Plugin.Logger;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
+/// <summary>One binding that could not be registered, with the reason.</summary>
+internal sealed record HotkeyRegistrationFailure(HotkeyAction Action, string Hotkey, string Error);
+
 /// <summary>
-/// Registers a process-wide Win32 hotkey via a message-only <see cref="HwndSource"/>.
-/// Must be created / used on an STA thread with a dispatcher (plugin UI thread).
+/// Registers process-wide Win32 hotkeys (one per <see cref="HotkeyAction"/>)
+/// via a message-only <see cref="HwndSource"/>. Must be created / used on an
+/// STA thread with a dispatcher (plugin UI thread).
 /// </summary>
 internal sealed class GlobalHotkeyService : IDisposable
 {
-    private const int HotkeyId = 0x534E49; // 'SNI'
+    private const int HotkeyIdBase = 0x534E49; // 'SNI'
     private const int WmHotkey = 0x0312;
     private static readonly IntPtr HwndMessage = new IntPtr(-3);
 
     private HwndSource? _source;
-    private Action? _onHotkey;
-    private bool _registered;
+    private readonly Dictionary<HotkeyAction, Action> _handlers = new();
+    private readonly Dictionary<HotkeyAction, string> _currentHotkeys = new();
     private bool _disposed;
-    private string _currentHotkey = string.Empty;
 
-    /// <summary>Last successfully registered hotkey display string (empty = none).</summary>
-    public string CurrentHotkey => _currentHotkey;
+    /// <summary>Successfully registered hotkeys by action (display strings).</summary>
+    public IReadOnlyDictionary<HotkeyAction, string> CurrentHotkeys => _currentHotkeys;
 
     /// <summary>
-    /// Unregisters any previous hotkey, then registers <paramref name="hotkey"/>.
-    /// Empty string disables the hotkey (success with no registration).
+    /// Unregisters every previous hotkey, then registers each non-empty
+    /// binding. Registration is per-action: one failure (invalid format,
+    /// duplicate within the set, or a combination another app already owns —
+    /// which cannot be detected before this call) does not block the others.
+    /// Returns the failures, empty when everything registered.
     /// </summary>
-    public bool TryRegister(string hotkey, Action onFired, out string? error)
+    public IReadOnlyList<HotkeyRegistrationFailure> TryRegisterAll(
+        IReadOnlyDictionary<HotkeyAction, string> bindings,
+        Func<HotkeyAction, Action> handlerFactory)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(onFired);
+        ArgumentNullException.ThrowIfNull(bindings);
+        ArgumentNullException.ThrowIfNull(handlerFactory);
 
         UnregisterCore();
-        _onHotkey = null;
-        _currentHotkey = string.Empty;
-        error = null;
+        var failures = new List<HotkeyRegistrationFailure>();
 
-        if (string.IsNullOrWhiteSpace(hotkey))
+        // Intra-plugin conflicts are normally caught by settings validation;
+        // guard again here so a hand-edited settings.json cannot make the
+        // second RegisterHotKey fail with a misleading "in use" error.
+        foreach (var error in HotkeyBindings.Validate(bindings))
         {
-            return true;
+            failures.Add(new HotkeyRegistrationFailure(
+                error.Action,
+                bindings.TryGetValue(error.Action, out string? text) ? text : string.Empty,
+                HotkeyBindings.Describe(error)));
         }
 
-        if (!HotkeyParser.TryParse(hotkey, out var modifiers, out var virtualKey, out error))
+        var invalid = new HashSet<HotkeyAction>();
+        foreach (var failure in failures)
         {
-            return false;
+            invalid.Add(failure.Action);
         }
 
-        EnsureSource();
-        _onHotkey = onFired;
-
-        // MOD_NOREPEAT avoids key-repeat spam while held.
-        var mods = modifiers | HotkeyParser.ModNoRepeat;
-        if (!Win32.RegisterHotKey(_source!.Handle, HotkeyId, mods, virtualKey))
+        foreach (var action in HotkeyBindings.All)
         {
-            var code = Marshal.GetLastWin32Error();
-            error = $"RegisterHotKey failed (Win32 {code}). The combination may be in use.";
-            Log.Warn($"Snip global hotkey register failed for '{hotkey}': {error}", typeof(GlobalHotkeyService));
-            return false;
+            if (invalid.Contains(action)
+                || !bindings.TryGetValue(action, out string? hotkey)
+                || string.IsNullOrWhiteSpace(hotkey))
+            {
+                continue;
+            }
+
+            if (!HotkeyParser.TryParse(hotkey, out var modifiers, out var virtualKey, out var parseError))
+            {
+                // Unreachable after Validate, kept as a belt-and-braces guard.
+                failures.Add(new HotkeyRegistrationFailure(
+                    action, hotkey, parseError ?? Properties.Resources.settings_hotkey_invalid));
+                continue;
+            }
+
+            EnsureSource();
+
+            // MOD_NOREPEAT avoids key-repeat spam while held.
+            var mods = modifiers | HotkeyParser.ModNoRepeat;
+            if (!Win32.RegisterHotKey(_source!.Handle, HotkeyId(action), mods, virtualKey))
+            {
+                var code = Marshal.GetLastWin32Error();
+                string error = $"RegisterHotKey failed (Win32 {code}). The combination may be in use by another app.";
+                Log.Warn($"Snip global hotkey register failed for {action} '{hotkey}': {error}", typeof(GlobalHotkeyService));
+                failures.Add(new HotkeyRegistrationFailure(action, HotkeyParser.Normalize(hotkey), error));
+                continue;
+            }
+
+            _handlers[action] = handlerFactory(action);
+            _currentHotkeys[action] = HotkeyParser.Normalize(hotkey);
+            Log.Info($"Snip global hotkey registered: {action} = {_currentHotkeys[action]}", typeof(GlobalHotkeyService));
         }
 
-        _registered = true;
-        _currentHotkey = HotkeyParser.Normalize(hotkey);
-        Log.Info($"Snip global hotkey registered: {_currentHotkey}", typeof(GlobalHotkeyService));
-        return true;
+        return failures;
     }
 
     public void Unregister()
@@ -81,8 +116,6 @@ internal sealed class GlobalHotkeyService : IDisposable
         }
 
         UnregisterCore();
-        _onHotkey = null;
-        _currentHotkey = string.Empty;
     }
 
     public void Dispose()
@@ -93,7 +126,6 @@ internal sealed class GlobalHotkeyService : IDisposable
         }
 
         UnregisterCore();
-        _onHotkey = null;
         if (_source != null)
         {
             _source.RemoveHook(WndProc);
@@ -103,6 +135,8 @@ internal sealed class GlobalHotkeyService : IDisposable
 
         _disposed = true;
     }
+
+    private static int HotkeyId(HotkeyAction action) => HotkeyIdBase + (int)action;
 
     private void EnsureSource()
     {
@@ -124,28 +158,35 @@ internal sealed class GlobalHotkeyService : IDisposable
 
     private void UnregisterCore()
     {
-        if (!_registered || _source == null)
+        if (_source != null)
         {
-            _registered = false;
-            return;
+            foreach (var action in _currentHotkeys.Keys)
+            {
+                Win32.UnregisterHotKey(_source.Handle, HotkeyId(action));
+            }
         }
 
-        Win32.UnregisterHotKey(_source.Handle, HotkeyId);
-        _registered = false;
+        _handlers.Clear();
+        _currentHotkeys.Clear();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WmHotkey && wParam.ToInt32() == HotkeyId)
+        if (msg == WmHotkey)
         {
-            handled = true;
-            try
+            int offset = wParam.ToInt32() - HotkeyIdBase;
+            if (Enum.IsDefined(typeof(HotkeyAction), offset)
+                && _handlers.TryGetValue((HotkeyAction)offset, out var handler))
             {
-                _onHotkey?.Invoke();
-            }
-            catch (Exception ex)
-            {
-                Log.Exception($"Snip global hotkey handler failed: {ex.Message}", ex, typeof(GlobalHotkeyService));
+                handled = true;
+                try
+                {
+                    handler.Invoke();
+                }
+                catch (Exception ex)
+                {
+                    Log.Exception($"Snip global hotkey handler failed: {ex.Message}", ex, typeof(GlobalHotkeyService));
+                }
             }
         }
 

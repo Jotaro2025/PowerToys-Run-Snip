@@ -67,12 +67,30 @@ public sealed partial class SnipWindow : Window
     private readonly MagnifierHud _magnifier;
     private readonly System.Windows.Shapes.Rectangle _snapPreviewRect;
     private readonly System.Collections.Generic.IReadOnlyList<WindowSnapService.SnapCandidate> _windowCandidates;
+    private readonly ScreenInfo _screen;
+    private readonly System.Collections.Generic.IReadOnlyList<ScreenInfo> _monitors;
+    private readonly Border _selectionSizeLabel;
+    private readonly TextBlock _selectionSizeText;
     private readonly SnipSettings _settings;
     private readonly ICaptureService _captureService = CaptureFactory.Create();
 
     private System.Windows.Media.Imaging.WriteableBitmap? _source;
     private Size _logicalSize;
+
+    // Source pixels per overlay DIP. For a capture this equals the window DPI
+    // scale; when editing an existing image scaled down to fit the monitor it
+    // is larger, so export still maps back to the original resolution.
     private double _dpiScale;
+
+    // Physical pixels per DIP of the overlay window itself (monitor DPI).
+    // Only window placement / logical size use this; source mapping uses
+    // _dpiScale. The two are identical for capture sessions.
+    private double _windowDpiScale;
+
+    // Editing an existing image (clipboard / file / history): the DIP rect the
+    // image occupies in the overlay, or Rect.Empty for a capture session.
+    // Selection is clamped to it and desktop window snapping is disabled.
+    private Rect _imageRect = Rect.Empty;
     private Rect _selection;
     private bool _hasSelection;
     private bool _dragCreating;
@@ -120,6 +138,8 @@ public sealed partial class SnipWindow : Window
         ArgumentNullException.ThrowIfNull(request);
 
         _settings = settings ?? new SnipSettings();
+        _screen = screen;
+        _monitors = monitors ?? [];
 
         _source = source;
         _physicalBounds = new Int32Rect(
@@ -127,8 +147,12 @@ public sealed partial class SnipWindow : Window
             (int)screen.Bounds.Y,
             (int)screen.Bounds.Width,
             (int)screen.Bounds.Height);
-        _dpiScale = screen.DpiScale > 0 ? screen.DpiScale : 1.0;
-        _logicalSize = new Size(_physicalBounds.Width / _dpiScale, _physicalBounds.Height / _dpiScale);
+        _windowDpiScale = screen.DpiScale > 0 ? screen.DpiScale : 1.0;
+        _imageRect = request.ImageRect is { Width: > 0, Height: > 0 } imageRect ? imageRect : Rect.Empty;
+        _dpiScale = !_imageRect.IsEmpty && request.SourcePixelsPerDip > 0
+            ? request.SourcePixelsPerDip
+            : _windowDpiScale;
+        _logicalSize = new Size(_physicalBounds.Width / _windowDpiScale, _physicalBounds.Height / _windowDpiScale);
         _spansMonitors = screen.DeviceName == Win32CaptureService.VirtualDesktopName && monitors is { Count: > 1 };
         _monitorBounds = _spansMonitors
             ? monitors!.Select(m => new Int32Rect((int)m.Bounds.X, (int)m.Bounds.Y, (int)m.Bounds.Width, (int)m.Bounds.Height)).ToArray()
@@ -140,8 +164,8 @@ public sealed partial class SnipWindow : Window
         ShowInTaskbar = false;
         Topmost = true;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        Left = _physicalBounds.X / _dpiScale;
-        Top = _physicalBounds.Y / _dpiScale;
+        Left = _physicalBounds.X / _windowDpiScale;
+        Top = _physicalBounds.Y / _windowDpiScale;
         Width = _logicalSize.Width;
         Height = _logicalSize.Height;
         Background = Brushes.Black;
@@ -152,11 +176,13 @@ public sealed partial class SnipWindow : Window
         // Overlay may show a downsampled preview for large (near-fullscreen)
         // captures so WPF paints less; _source stays full-res for mosaic /
         // BuildResultBitmap / OCR / translate / save / copy.
+        // Capture: the background covers the whole overlay. Image edit: it is
+        // the centered image rect, with the dim mask darkening everything else.
         _screenshotImage = new SnipBackground
         {
             Source = BitmapPreview.ForOverlay(source),
-            Width = _logicalSize.Width,
-            Height = _logicalSize.Height,
+            Width = _imageRect.IsEmpty ? _logicalSize.Width : _imageRect.Width,
+            Height = _imageRect.IsEmpty ? _logicalSize.Height : _imageRect.Height,
             IsHitTestVisible = false,
         };
 
@@ -181,11 +207,17 @@ public sealed partial class SnipWindow : Window
         _annoCanvas = new AnnotationCanvas
         {
             SourceBitmap = source,
-            SourceOffset = new Point(0, 0),
+
+            // Mosaic sampling maps (annotation DIP + SourceOffset) * scale to
+            // source pixels, so the offset is the negated image origin.
+            SourceOffset = _imageRect.IsEmpty ? new Point(0, 0) : new Point(-_imageRect.X, -_imageRect.Y),
             SourceDpiScale = _dpiScale,
             ActiveTool = request.InitialTool,
             CurrentStroke = initialStroke,
             CurrentStrokeWidth = initialWidth,
+            TextBackgroundEnabled = request.TextBackgroundEnabled,
+            TextBackgroundColor = request.TextBackgroundColor,
+            TextBackgroundOpacity = Math.Clamp(request.TextBackgroundOpacityPercent, 0, 100) / 100.0,
             Width = _logicalSize.Width,
             Height = _logicalSize.Height,
             ClipToBounds = true,
@@ -212,6 +244,24 @@ public sealed partial class SnipWindow : Window
         {
             _annoCanvas.CurrentStrokeWidth = w;
             PersistAnnotationBrush(_annoCanvas.CurrentStroke, w);
+        };
+        _toolbar.CustomColorPicked += (sender, c) =>
+        {
+            _settings.RecentColors = RecentColors.Add(_settings.RecentColors, c);
+            _toolbar.SetRecentColors(RecentColors.Parse(_settings.RecentColors));
+            SnipSettingsPersister.SchedulePersist(
+            [
+                SnipSettingsPersister.OptionPatch.Text("RecentColors", _settings.RecentColors),
+            ]);
+        };
+        _toolbar.TextBackgroundToggled += (sender, enabled) =>
+        {
+            _annoCanvas.TextBackgroundEnabled = enabled;
+            _settings.TextBackgroundEnabled = enabled;
+            SnipSettingsPersister.SchedulePersist(
+            [
+                SnipSettingsPersister.OptionPatch.Bool("TextBackgroundEnabled", enabled),
+            ]);
         };
         _toolbar.UndoClicked += (sender, e) => _annoCanvas.Undo();
         _toolbar.RedoClicked += (sender, e) => _annoCanvas.Redo();
@@ -246,11 +296,12 @@ public sealed partial class SnipWindow : Window
         _toolbar.ScrollCaptureClicked += OnScrollCaptureToggled;
         _toolbar.ScrollUpCaptureClicked += OnScrollUpCaptureToggled;
         _toolbar.RecordGifClicked += OnRecordGifToggled;
+        _toolbar.AspectRatioChanged += OnAspectRatioChanged;
 
         _root = new Canvas { ClipToBounds = true, Background = Brushes.Transparent };
         _root.Children.Add(_screenshotImage);
-        Canvas.SetLeft(_screenshotImage, 0);
-        Canvas.SetTop(_screenshotImage, 0);
+        Canvas.SetLeft(_screenshotImage, _imageRect.IsEmpty ? 0 : _imageRect.X);
+        Canvas.SetTop(_screenshotImage, _imageRect.IsEmpty ? 0 : _imageRect.Y);
 
         _root.Children.Add(_dimPath);
 
@@ -270,7 +321,10 @@ public sealed partial class SnipWindow : Window
         // Border + 8 resize handles are added directly to root so they sit
         // above AnnotationCanvas but do not block pointer events elsewhere.
         // Snapshot visible desktop windows before our fullscreen overlay covers them.
-        _windowCandidates = WindowSnapService.CaptureTopLevelWindows(IntPtr.Zero);
+        // Editing an existing image must not snap to desktop windows behind it.
+        _windowCandidates = _imageRect.IsEmpty
+            ? WindowSnapService.CaptureTopLevelWindows(IntPtr.Zero)
+            : [];
 
         _snapPreviewRect = new System.Windows.Shapes.Rectangle
         {
@@ -289,6 +343,26 @@ public sealed partial class SnipWindow : Window
         Panel.SetZIndex(_toolbar, 30);
 
         _magnifier = new MagnifierHud(_root);
+
+        // Floating "1920 × 1080 · 16:9" label above the selection (physical
+        // pixels); doubles as the locked-ratio hint before a selection exists.
+        _selectionSizeText = new TextBlock
+        {
+            Foreground = Brushes.White,
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+        };
+        _selectionSizeLabel = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(210, 22, 24, 28)),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 3, 8, 3),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Child = _selectionSizeText,
+        };
+        _root.Children.Add(_selectionSizeLabel);
+        Panel.SetZIndex(_selectionSizeLabel, 31);
 
         Content = _root;
 
@@ -312,10 +386,16 @@ public sealed partial class SnipWindow : Window
         Loaded += OnLoaded;
         Closed += OnClosed;
 
-        // Pre-fill selection for full-screen / active-window; otherwise idle dim until drag.
-        if (request.InitialSelection is { } sel && sel.Width >= 5 && sel.Height >= 5)
+        // Pre-fill selection for full-screen / active-window; otherwise idle dim
+        // until drag. The 5 DIP minimum guards against accidental
+        // click-selections in a capture; an existing tiny image (e.g. a 4x4
+        // icon) is a deliberate full-image selection and opens ready to edit.
+        bool hasInitialSelection = request.InitialSelection is { Width: > 0, Height: > 0 }
+            && (!_imageRect.IsEmpty
+                || (request.InitialSelection.Value.Width >= 5 && request.InitialSelection.Value.Height >= 5));
+        if (hasInitialSelection)
         {
-            _selection = sel;
+            _selection = request.InitialSelection!.Value;
             _hasSelection = true;
         }
 
@@ -323,6 +403,144 @@ public sealed partial class SnipWindow : Window
     }
 
     public EditResult? Result { get; private set; }
+
+    /// <summary>
+    /// Current selection as a repeatable physical-pixel rect plus its monitor
+    /// identity, for "repeat last selection". Null for image-edit sessions
+    /// (the rect would not map to the desktop) and tiny/absent selections.
+    /// Uses the live window DPI, so a DPI rescale mid-session stays exact.
+    /// </summary>
+    internal LastSelection? PhysicalSelectionInfo
+    {
+        get
+        {
+            if (!_imageRect.IsEmpty || !_hasSelection
+                || _selection.Width < LastSelectionResolver.MinSize
+                || _selection.Height < LastSelectionResolver.MinSize)
+            {
+                return null;
+            }
+
+            var physical = new Int32Rect(
+                _physicalBounds.X + (int)Math.Round(_selection.X * _windowDpiScale),
+                _physicalBounds.Y + (int)Math.Round(_selection.Y * _windowDpiScale),
+                Math.Max(1, (int)Math.Round(_selection.Width * _windowDpiScale)),
+                Math.Max(1, (int)Math.Round(_selection.Height * _windowDpiScale)));
+            var center = new Point(
+                physical.X + (physical.Width / 2.0),
+                physical.Y + (physical.Height / 2.0));
+            ScreenInfo? monitor = null;
+            foreach (var candidate in _monitors)
+            {
+                if (candidate.Bounds.Contains(center))
+                {
+                    monitor = candidate;
+                    break;
+                }
+            }
+
+            monitor ??= _screen.DeviceName == Win32CaptureService.VirtualDesktopName ? null : _screen;
+            return monitor == null
+                ? new LastSelection(physical, string.Empty, _physicalBounds, _windowDpiScale)
+                : new LastSelection(
+                    physical,
+                    monitor.DeviceName,
+                    new Int32Rect(
+                        (int)Math.Round(monitor.Bounds.X),
+                        (int)Math.Round(monitor.Bounds.Y),
+                        (int)Math.Round(monitor.Bounds.Width),
+                        (int)Math.Round(monitor.Bounds.Height)),
+                    monitor.DpiScale > 0 ? monitor.DpiScale : _windowDpiScale);
+        }
+    }
+
+    /// <summary>Area a ratio-locked selection must stay inside (overlay or image rect).</summary>
+    private Rect SelectionBounds
+        => _imageRect.IsEmpty ? new Rect(0, 0, _logicalSize.Width, _logicalSize.Height) : _imageRect;
+
+    /// <summary>
+    /// Toolbar lock wins; otherwise holding Shift during a drag temporarily
+    /// locks to 1:1 (the usual square-selection modifier).
+    /// </summary>
+    private AspectRatioMode EffectiveAspectRatio
+        => _toolbar.AspectRatio != AspectRatioMode.Free
+            ? _toolbar.AspectRatio
+            : (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift
+                ? AspectRatioMode.Square
+                : AspectRatioMode.Free;
+
+    private void OnAspectRatioChanged(object? sender, AspectRatioMode mode)
+    {
+        // Picking a ratio with a selection already up shrinks it to that
+        // ratio around its center; a result below the minimum selection size
+        // keeps the old rect (the lock still applies to the next drag/resize).
+        if (mode != AspectRatioMode.Free && _hasSelection)
+        {
+            var adjusted = SelectionGeometry.AdjustExisting(_selection, mode, SelectionBounds);
+            if (adjusted.Width >= LastSelectionResolver.MinSize
+                && adjusted.Height >= LastSelectionResolver.MinSize)
+            {
+                _selection = adjusted;
+            }
+        }
+
+        UpdateSelectionVisuals();
+    }
+
+    /// <summary>Refreshes the floating size / locked-ratio label.</summary>
+    private void UpdateSelectionSizeLabel()
+    {
+        bool showSelection = (_hasSelection || _dragCreating)
+            && _selection.Width >= 1 && _selection.Height >= 1;
+        if (showSelection)
+        {
+            int widthPx = Math.Max(1, (int)Math.Round(_selection.Width * _dpiScale));
+            int heightPx = Math.Max(1, (int)Math.Round(_selection.Height * _dpiScale));
+            var mode = EffectiveAspectRatio;
+            _selectionSizeText.Text = mode == AspectRatioMode.Free
+                ? string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"{widthPx} × {heightPx}")
+                : string.Create(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    $"{widthPx} × {heightPx} · {SnipToolbar.AspectRatioLabel(mode)}");
+        }
+        else if (_toolbar.AspectRatio != AspectRatioMode.Free)
+        {
+            _selectionSizeText.Text = Properties.Resources.aspect_locked_hint.Replace(
+                "{0}",
+                SnipToolbar.AspectRatioLabel(_toolbar.AspectRatio),
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            _selectionSizeLabel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _selectionSizeLabel.Visibility = Visibility.Visible;
+        _selectionSizeLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var size = _selectionSizeLabel.DesiredSize;
+        double x;
+        double y;
+        if (showSelection)
+        {
+            x = Math.Clamp(_selection.X, 0, Math.Max(0, _logicalSize.Width - size.Width));
+            y = _selection.Y - size.Height - 6;
+            if (y < 0)
+            {
+                y = Math.Min(_selection.Bottom + 6, Math.Max(0, _logicalSize.Height - size.Height));
+            }
+        }
+        else
+        {
+            x = Math.Max(0, (_logicalSize.Width - size.Width) / 2);
+            y = 12;
+        }
+
+        Canvas.SetLeft(_selectionSizeLabel, x);
+        Canvas.SetTop(_selectionSizeLabel, y);
+    }
 
     private bool ShouldShowSelectionVignette()
         => _hasSelection
@@ -346,7 +564,7 @@ public sealed partial class SnipWindow : Window
         // preview/selection/hole all land offset from the screen content. Trust
         // the window's actual DPI for every DIP <-> physical conversion.
         double windowDpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        if (Math.Abs(windowDpi - _dpiScale) > 0.0001)
+        if (Math.Abs(windowDpi - _windowDpiScale) > 0.0001)
         {
             ApplyWindowDpiScale(windowDpi);
             ApplyNativePhysicalBounds();
@@ -424,23 +642,41 @@ public sealed partial class SnipWindow : Window
     /// </summary>
     private void ApplyWindowDpiScale(double scale)
     {
-        if (scale <= 0 || Math.Abs(scale - _dpiScale) < 0.0001)
+        if (scale <= 0 || Math.Abs(scale - _windowDpiScale) < 0.0001)
         {
             return;
         }
 
-        double ratio = _dpiScale / scale;
-        _dpiScale = scale;
+        // The DIP space itself rescales by ratio; every DIP rect follows, and
+        // source-pixels-per-DIP scales inversely so DIP→source mapping is
+        // unchanged. For a capture _dpiScale == _windowDpiScale, so this
+        // reduces to _dpiScale = scale exactly as before.
+        double ratio = _windowDpiScale / scale;
+        _windowDpiScale = scale;
+        _dpiScale /= ratio;
         _logicalSize = new Size(_physicalBounds.Width / scale, _physicalBounds.Height / scale);
         Width = _logicalSize.Width;
         Height = _logicalSize.Height;
-        _screenshotImage.Width = _logicalSize.Width;
-        _screenshotImage.Height = _logicalSize.Height;
+        if (_imageRect.IsEmpty)
+        {
+            _screenshotImage.Width = _logicalSize.Width;
+            _screenshotImage.Height = _logicalSize.Height;
+        }
+        else
+        {
+            _imageRect = new Rect(_imageRect.X * ratio, _imageRect.Y * ratio, _imageRect.Width * ratio, _imageRect.Height * ratio);
+            _screenshotImage.Width = _imageRect.Width;
+            _screenshotImage.Height = _imageRect.Height;
+            Canvas.SetLeft(_screenshotImage, _imageRect.X);
+            Canvas.SetTop(_screenshotImage, _imageRect.Y);
+            _annoCanvas.SourceOffset = new Point(-_imageRect.X, -_imageRect.Y);
+        }
+
         _inputCatcher.Width = _logicalSize.Width;
         _inputCatcher.Height = _logicalSize.Height;
         _annoCanvas.Width = _logicalSize.Width;
         _annoCanvas.Height = _logicalSize.Height;
-        _annoCanvas.SourceDpiScale = scale;
+        _annoCanvas.SourceDpiScale = _dpiScale;
         if (_hasSelection || _dragCreating)
         {
             _selection = new Rect(_selection.X * ratio, _selection.Y * ratio, _selection.Width * ratio, _selection.Height * ratio);
@@ -467,10 +703,10 @@ public sealed partial class SnipWindow : Window
         foreach (var m in _monitorBounds)
         {
             var dip = new Rect(
-                (m.X - _physicalBounds.X) / _dpiScale,
-                (m.Y - _physicalBounds.Y) / _dpiScale,
-                m.Width / _dpiScale,
-                m.Height / _dpiScale);
+                (m.X - _physicalBounds.X) / _windowDpiScale,
+                (m.Y - _physicalBounds.Y) / _windowDpiScale,
+                m.Width / _windowDpiScale,
+                m.Height / _windowDpiScale);
             if (dip.Contains(center))
             {
                 return dip;
@@ -554,15 +790,6 @@ public sealed partial class SnipWindow : Window
     // -----------------------------------------------------------------------------------
     //  Util
     // -----------------------------------------------------------------------------------
-    private static Rect NormalizeRect(Point a, Point b)
-    {
-        var x = Math.Min(a.X, b.X);
-        var y = Math.Min(a.Y, b.Y);
-        var w = Math.Max(1, Math.Abs(a.X - b.X));
-        var h = Math.Max(1, Math.Abs(a.Y - b.Y));
-        return new Rect(x, y, w, h);
-    }
-
     private void PersistAnnotationBrush(Color stroke, double width)
     {
         string hex = SnipSettings.FormatColorHex(stroke);
@@ -596,7 +823,8 @@ public sealed partial class SnipWindow : Window
             showGrid,
             _selection,
             dragging: _dragCreating || _dragMovingHandle,
-            MonitorAreaFor(new Rect(dipPoint.X, dipPoint.Y, 1, 1)));
+            MonitorAreaFor(new Rect(dipPoint.X, dipPoint.Y, 1, 1)),
+            _imageRect.IsEmpty ? default : new Point(_imageRect.X, _imageRect.Y));
     }
 
     private void CopySampledColorToClipboard(bool copyRgb)

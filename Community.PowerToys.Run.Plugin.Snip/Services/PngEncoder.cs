@@ -66,11 +66,20 @@ public static class PngEncoder
         CancellationToken cancellationToken = default)
         => EncodeToFileAsync(bitmap, path, FormatFromPath(path), cancellationToken);
 
-    /// <summary>Encodes to a file; format from extension (.png default, .jpg/.jpeg, .bmp).</summary>
+    /// <summary>Encodes to a file; format from extension (.png default, .jpg/.jpeg, .webp, .bmp).</summary>
     public static Task EncodeToFileAsync(
         BitmapSource bitmap,
         string path,
         ImageFileFormat format,
+        CancellationToken cancellationToken = default)
+        => EncodeToFileAsync(bitmap, path, format, jpegQuality: 92, cancellationToken);
+
+    /// <summary>Encodes to a file with an explicit JPEG quality (1-100, clamped).</summary>
+    public static Task EncodeToFileAsync(
+        BitmapSource bitmap,
+        string path,
+        ImageFileFormat format,
+        int jpegQuality,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
@@ -81,6 +90,17 @@ public static class PngEncoder
             () =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (format == ImageFileFormat.WebP)
+                {
+                    // Encode fully in memory first: when no WebP encoder is
+                    // registered this throws before any file is created, so
+                    // a failed WebP save never leaves an empty .webp behind.
+                    using var buffer = new MemoryStream();
+                    EncodeToStream(frozen, buffer, format, jpegQuality);
+                    File.WriteAllBytes(path, buffer.ToArray());
+                    return;
+                }
+
                 using var fs = new FileStream(
                     path,
                     FileMode.Create,
@@ -88,7 +108,7 @@ public static class PngEncoder
                     FileShare.Read,
                     bufferSize: 64 * 1024,
                     FileOptions.Asynchronous);
-                EncodeToStream(frozen, fs, format);
+                EncodeToStream(frozen, fs, format, jpegQuality);
                 fs.Flush();
             },
             cancellationToken);
@@ -101,19 +121,41 @@ public static class PngEncoder
         return ext switch
         {
             ".jpg" or ".jpeg" => ImageFileFormat.Jpeg,
+            ".webp" => ImageFileFormat.WebP,
             ".bmp" => ImageFileFormat.Bmp,
             _ => ImageFileFormat.Png,
         };
     }
 
+    /// <summary>File extension (with dot) for a format.</summary>
+    public static string ExtensionFor(ImageFileFormat format) => format switch
+    {
+        ImageFileFormat.Jpeg => ".jpg",
+        ImageFileFormat.WebP => ".webp",
+        ImageFileFormat.Bmp => ".bmp",
+        _ => ".png",
+    };
+
+    /// <summary>Clamps a configured JPEG quality into the encoder's 1-100 range.</summary>
+    public static int ClampJpegQuality(int quality) => Math.Clamp(quality, 1, 100);
+
     public static void EncodeToStream(BitmapSource bitmap, Stream stream, ImageFileFormat format)
+        => EncodeToStream(bitmap, stream, format, jpegQuality: 92);
+
+    public static void EncodeToStream(BitmapSource bitmap, Stream stream, ImageFileFormat format, int jpegQuality)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
         ArgumentNullException.ThrowIfNull(stream);
 
+        if (format == ImageFileFormat.WebP)
+        {
+            WebPEncoding.Encoder.Encode(bitmap, stream);
+            return;
+        }
+
         BitmapEncoder encoder = format switch
         {
-            ImageFileFormat.Jpeg => new JpegBitmapEncoder { QualityLevel = 92 },
+            ImageFileFormat.Jpeg => new JpegBitmapEncoder { QualityLevel = ClampJpegQuality(jpegQuality) },
             ImageFileFormat.Bmp => new BmpBitmapEncoder(),
             _ => new PngBitmapEncoder(),
         };
@@ -171,4 +213,7 @@ public enum ImageFileFormat
     Png,
     Jpeg,
     Bmp,
+
+    /// <summary>Encoded via the system WIC registry when an encoder is registered; see <see cref="WicWebPEncoder"/>.</summary>
+    WebP,
 }

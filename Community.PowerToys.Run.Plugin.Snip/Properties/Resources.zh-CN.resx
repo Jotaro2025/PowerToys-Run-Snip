@@ -174,7 +174,7 @@
     <value>保存截屏</value>
   </data>
   <data name="save_dialog_filter" xml:space="preserve">
-    <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|BMP (*.bmp)|*.bmp</value>
+    <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp</value>
   </data>
   <data name="tip_ocr" xml:space="preserve">
     <value>文字提取</value>
@@ -582,10 +582,10 @@
     <value>打开 Snip 设置窗口（快捷键、翻译引擎、关于）</value>
   </data>
   <data name="opt_hotkey_label" xml:space="preserve">
-    <value>全局快捷键</value>
+    <value>区域截屏快捷键</value>
   </data>
   <data name="opt_hotkey_desc" xml:space="preserve">
-    <value>无需在 Run 中输入即可开始区域截屏。留空表示禁用（默认）。例如：Ctrl+Shift+S。插件加载期间生效；不会占用 PowerToys Run 自身的启动快捷键。</value>
+    <value>此动作的全局快捷键，插件加载期间生效。留空表示禁用（默认）。例如：Ctrl+Shift+S。同一组合不能分配给两个 Snip 动作；已被其他应用或 PowerToys 占用的组合无法提前检测，注册失败时会通知。</value>
   </data>
   <data name="opt_hotkey_placeholder" xml:space="preserve">
     <value>留空=禁用（如 Ctrl+Shift+S）</value>
@@ -633,13 +633,13 @@
     <value>浏览…</value>
   </data>
   <data name="settings_hotkey_hint" xml:space="preserve">
-    <value>点击输入框后按下修饰键组合（Ctrl / Alt / Shift / Win + 主键）。留空表示禁用，避免意外占用按键。</value>
+    <value>点击输入框后按下修饰键组合（Ctrl / Alt / Shift / Win + 主键）；按 Backspace/Delete 或「清除」禁用该动作。各动作相互独立，留空表示禁用，避免意外占用按键。</value>
   </data>
   <data name="settings_hotkey_clear" xml:space="preserve">
     <value>清除</value>
   </data>
   <data name="settings_hotkey_disabled" xml:space="preserve">
-    <value>快捷键已禁用（默认）。设置后可无需输入 snip 直接截屏。</value>
+    <value>全部快捷键已禁用（默认）。设置后可无需在 Run 中输入直接触发。</value>
   </data>
   <data name="settings_hotkey_current" xml:space="preserve">
     <value>当前：{0}</value>
@@ -1082,5 +1082,215 @@
   </data>
   <data name="settings_local_api_copied_url" xml:space="preserve">
     <value>已复制接口地址。</value>
+  </data>
+  <data name="cmd_clipboard_title" xml:space="preserve">
+    <value>编辑剪贴板图片</value>
+  </data>
+  <data name="cmd_clipboard_subtitle" xml:space="preserve">
+    <value>对剪贴板中的图片标注、OCR、翻译、贴图、复制或保存（也可输入 "snip paste"）</value>
+  </data>
+  <data name="cmd_open_file_title" xml:space="preserve">
+    <value>打开图片文件…</value>
+  </data>
+  <data name="cmd_open_file_subtitle" xml:space="preserve">
+    <value>编辑 PNG、JPEG、WebP 或 BMP 图片文件（也可输入 "snip open &lt;路径&gt;"）</value>
+  </data>
+  <data name="open_image_dialog_title" xml:space="preserve">
+    <value>打开图片</value>
+  </data>
+  <data name="open_image_dialog_filter" xml:space="preserve">
+    <value>图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|所有文件 (*.*)|*.*</value>
+  </data>
+  <data name="msg_no_clipboard_image" xml:space="preserve">
+    <value>剪贴板中没有图片</value>
+  </data>
+  <data name="msg_image_unsupported" xml:space="preserve">
+    <value>不支持的图片格式（仅 PNG、JPEG、WebP、BMP）</value>
+  </data>
+  <data name="msg_image_too_large" xml:space="preserve">
+    <value>图片过大，无法编辑</value>
+  </data>
+  <data name="msg_image_unreadable" xml:space="preserve">
+    <value>无法读取图片文件</value>
+  </data>
+  <data name="cmd_history_title" xml:space="preserve">
+    <value>截图历史</value>
+  </data>
+  <data name="cmd_history_subtitle" xml:space="preserve">
+    <value>重新打开最近的截图进行编辑、复制、保存、贴图或删除（也可输入 "snip history"）</value>
+  </data>
+  <data name="opt_history_label" xml:space="preserve">
+    <value>保留截图历史</value>
+  </data>
+  <data name="opt_history_desc" xml:space="preserve">
+    <value>确认、保存或复制的图片会保留在本机（最近 50 张、最多 200 MB），可重新打开再编辑。仅以 DPAPI 加密存放在 LocalAppData，不同步。关闭后不再记录新截图，已有历史保留到手动清空为止。</value>
+  </data>
+  <data name="settings_history_clear" xml:space="preserve">
+    <value>清空截图历史</value>
+  </data>
+  <data name="settings_history_cleared" xml:space="preserve">
+    <value>截图历史已清空。</value>
+  </data>
+  <data name="settings_history_count" xml:space="preserve">
+    <value>历史中共有 {0} 张截图。</value>
+  </data>
+  <data name="history_window_title" xml:space="preserve">
+    <value>截图历史</value>
+  </data>
+  <data name="history_empty" xml:space="preserve">
+    <value>暂无截图。确认、保存或复制的图片会出现在这里。</value>
+  </data>
+  <data name="history_disabled_hint" xml:space="preserve">
+    <value>设置中已关闭截图历史；已有记录保留到手动清空为止。</value>
+  </data>
+  <data name="history_clear_all" xml:space="preserve">
+    <value>清空全部</value>
+  </data>
+  <data name="history_drop_hint" xml:space="preserve">
+    <value>将图片文件拖到此处进行编辑</value>
+  </data>
+  <data name="history_action_edit" xml:space="preserve">
+    <value>编辑</value>
+  </data>
+  <data name="history_action_copy" xml:space="preserve">
+    <value>复制</value>
+  </data>
+  <data name="history_action_save" xml:space="preserve">
+    <value>另存为…</value>
+  </data>
+  <data name="history_action_pin" xml:space="preserve">
+    <value>贴图</value>
+  </data>
+  <data name="history_action_delete" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="history_source_capture" xml:space="preserve">
+    <value>截屏</value>
+  </data>
+  <data name="history_source_clipboard" xml:space="preserve">
+    <value>剪贴板</value>
+  </data>
+  <data name="history_source_file" xml:space="preserve">
+    <value>文件</value>
+  </data>
+  <data name="history_source_history" xml:space="preserve">
+    <value>历史</value>
+  </data>
+  <data name="msg_history_entry_unavailable" xml:space="preserve">
+    <value>该历史记录已不可用</value>
+  </data>
+  <data name="cmd_repeat_title" xml:space="preserve">
+    <value>重复上次选区</value>
+  </data>
+  <data name="cmd_repeat_subtitle" xml:space="preserve">
+    <value>按上次的区域再次截屏并预选（或输入 snip repeat）</value>
+  </data>
+  <data name="msg_no_last_selection" xml:space="preserve">
+    <value>还没有可重复的上次选区，已改为区域截屏</value>
+  </data>
+  <data name="aspect_free" xml:space="preserve">
+    <value>自由</value>
+  </data>
+  <data name="tip_aspect_ratio" xml:space="preserve">
+    <value>宽高比：{0}（点击或按 R 循环 自由 / 16:9 / 4:3 / 1:1；拖拽时按住 Shift 临时锁定 1:1）</value>
+  </data>
+  <data name="aspect_locked_hint" xml:space="preserve">
+    <value>已锁定 {0} — 拖拽选区，按 R 切换</value>
+  </data>
+  <data name="opt_hotkey_fullscreen_label" xml:space="preserve">
+    <value>全屏截屏快捷键</value>
+  </data>
+  <data name="opt_hotkey_window_label" xml:space="preserve">
+    <value>活动窗口截屏快捷键</value>
+  </data>
+  <data name="opt_hotkey_history_label" xml:space="preserve">
+    <value>截图历史快捷键</value>
+  </data>
+  <data name="opt_hotkey_clipboard_label" xml:space="preserve">
+    <value>编辑剪贴板图片快捷键</value>
+  </data>
+  <data name="opt_hotkey_repeat_label" xml:space="preserve">
+    <value>重复上次选区快捷键</value>
+  </data>
+  <data name="settings_hotkey_conflict" xml:space="preserve">
+    <value>{0} 与 {1} 使用了相同的快捷键（{2}）。</value>
+  </data>
+  <data name="settings_hotkey_invalid_action" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
+  <data name="settings_hotkey_external_note" xml:space="preserve">
+    <value>已被其他应用或 PowerToys 自身占用的组合无法在此提前检测；若注册失败，保存后会收到通知。</value>
+  </data>
+  <data name="opt_filename_template_label" xml:space="preserve">
+    <value>保存文件名模板</value>
+  </data>
+  <data name="opt_filename_template_desc" xml:space="preserve">
+    <value>占位符：{date} {time} {datetime} {ms} {width} {height} {seq}（或 {seq:000}）。留空保持 snapshot_yyyyMMdd_HHmmss_fff。非法字符替换为 _；重名自动取下一序号/后缀，永不覆盖。</value>
+  </data>
+  <data name="opt_jpeg_quality_label" xml:space="preserve">
+    <value>JPEG 质量（1-100）</value>
+  </data>
+  <data name="opt_jpeg_quality_desc" xml:space="preserve">
+    <value>另存为 JPEG 时使用的质量，越高文件越大、画质越好。</value>
+  </data>
+  <data name="settings_section_export" xml:space="preserve">
+    <value>保存与导出</value>
+  </data>
+  <data name="settings_filename_preview" xml:space="preserve">
+    <value>预览：{0}</value>
+  </data>
+  <data name="msg_webp_unavailable" xml:space="preserve">
+    <value>无法保存为 WebP：本机未注册 WebP 编码器（Windows 只自带 WebP 解码器）。请改存 PNG 或 JPEG。</value>
+  </data>
+  <data name="color_picker_title" xml:space="preserve">
+    <value>自定义颜色</value>
+  </data>
+  <data name="color_picker_ok" xml:space="preserve">
+    <value>确定</value>
+  </data>
+  <data name="color_picker_palette" xml:space="preserve">
+    <value>调色板</value>
+  </data>
+  <data name="color_picker_recent" xml:space="preserve">
+    <value>最近使用</value>
+  </data>
+  <data name="tip_custom_color" xml:space="preserve">
+    <value>自定义颜色…</value>
+  </data>
+  <data name="tip_text_background" xml:space="preserve">
+    <value>文字背景</value>
+  </data>
+  <data name="opt_text_bg_label" xml:space="preserve">
+    <value>文字标注背景</value>
+  </data>
+  <data name="opt_text_bg_desc" xml:space="preserve">
+    <value>在文字标注后绘制圆角背景，也可在工具栏开关。</value>
+  </data>
+  <data name="opt_text_bg_color_label" xml:space="preserve">
+    <value>文字背景颜色（#RRGGBB）</value>
+  </data>
+  <data name="opt_text_bg_opacity_label" xml:space="preserve">
+    <value>文字背景不透明度（%）</value>
+  </data>
+  <data name="settings_section_annotation" xml:space="preserve">
+    <value>标注</value>
+  </data>
+  <data name="opt_beautify_label" xml:space="preserve">
+    <value>导出图片美化</value>
+  </data>
+  <data name="opt_beautify_desc" xml:space="preserve">
+    <value>添加留白、圆角与阴影。作用于确认/复制/保存（含自动保存与历史记录）；OCR、图片翻译与贴图保持原始像素。</value>
+  </data>
+  <data name="opt_beautify_padding_label" xml:space="preserve">
+    <value>美化留白（px）</value>
+  </data>
+  <data name="opt_beautify_radius_label" xml:space="preserve">
+    <value>美化圆角半径（px）</value>
+  </data>
+  <data name="opt_beautify_shadow_label" xml:space="preserve">
+    <value>美化阴影</value>
+  </data>
+  <data name="opt_beautify_bg_label" xml:space="preserve">
+    <value>美化背景（#RRGGBB，留空=透明）</value>
   </data>
 </root>

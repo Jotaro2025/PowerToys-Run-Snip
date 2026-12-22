@@ -387,7 +387,13 @@ public sealed partial class AnnotationCanvas
             MinWidth = 60,
             MaxWidth = Math.Min(400, Math.Max(60, ActualWidth - origin.X - 8)),
             FontSize = fontSize,
-            Background = Brushes.Transparent,
+            Background = TextBackgroundEnabled
+                ? GetFrozenBrush(Color.FromArgb(
+                    (byte)Math.Round(Math.Clamp(TextBackgroundOpacity, 0, 1) * 255),
+                    TextBackgroundColor.R,
+                    TextBackgroundColor.G,
+                    TextBackgroundColor.B))
+                : Brushes.Transparent,
             BorderBrush = GetFrozenBrush(Color.FromArgb(120, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(4, 2, 4, 2),
@@ -486,7 +492,13 @@ public sealed partial class AnnotationCanvas
             }
             else if (Items[editIndex] is TextAnnotation existing)
             {
-                ModifyAt(editIndex, existing with { Text = text, Stroke = CurrentStroke });
+                ModifyAt(editIndex, existing with
+                {
+                    Text = text,
+                    Stroke = CurrentStroke,
+                    BackgroundColor = TextBackgroundEnabled ? TextBackgroundColor : null,
+                    BackgroundOpacity = TextBackgroundOpacity,
+                });
             }
 
             InvalidateVisual();
@@ -504,6 +516,8 @@ public sealed partial class AnnotationCanvas
                 Text = text,
                 Origin = origin,
                 FontSize = tb.FontSize,
+                BackgroundColor = TextBackgroundEnabled ? TextBackgroundColor : null,
+                BackgroundOpacity = TextBackgroundOpacity,
             });
         }
     }

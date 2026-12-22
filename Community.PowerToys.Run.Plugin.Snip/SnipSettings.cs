@@ -29,6 +29,29 @@ public sealed class SnipSettings
     /// <summary>Save the screenshot to <see cref="SaveDirectory"/> after confirming.</summary>
     public bool AutoSaveAfterCapture { get; set; }
 
+    /// <summary>
+    /// File-name template for auto-save and the Save-As default name
+    /// (placeholders: <c>{date}</c>, <c>{time}</c>, <c>{datetime}</c>,
+    /// <c>{ms}</c>, <c>{width}</c>, <c>{height}</c>, <c>{seq}</c>; see
+    /// <c>Services.FileNameTemplate</c>). Empty = the historical
+    /// <c>snapshot_yyyyMMdd_HHmmss_fff</c> name.
+    /// </summary>
+    public string FileNameTemplate { get; set; } = string.Empty;
+
+    /// <summary>JPEG encode quality (1-100) for Save-As JPEG. Default 92, the previous hard-coded value.</summary>
+    public int JpegQuality { get; set; } = 92;
+
+    /// <summary>
+    /// Keep confirmed/saved/copied images in the local screenshot history
+    /// (most recent 50, DPAPI-encrypted under LocalAppData; see
+    /// <see cref="Services.ScreenshotHistoryStore"/>). Default on, like the
+    /// translation memory: storage is local-only and encrypted, capped, and
+    /// clearable/disableable in settings — but it does persist screenshots to
+    /// disk, so the settings description says so plainly. Turning it off stops
+    /// new recording; existing entries stay until cleared.
+    /// </summary>
+    public bool HistoryEnabled { get; set; } = true;
+
     /// <summary>Delay before the capture starts, giving PowerToys Run time to hide.</summary>
     public int CaptureDelayMs { get; set; } = 150;
 
@@ -43,6 +66,21 @@ public sealed class SnipSettings
     /// (e.g. <c>Ctrl+Shift+S</c>). Empty = disabled (default).
     /// </summary>
     public string GlobalHotkey { get; set; } = string.Empty;
+
+    /// <summary>Global hotkey for full-screen capture. Empty = disabled (default).</summary>
+    public string FullScreenHotkey { get; set; } = string.Empty;
+
+    /// <summary>Global hotkey for active-window capture. Empty = disabled (default).</summary>
+    public string WindowHotkey { get; set; } = string.Empty;
+
+    /// <summary>Global hotkey to open the screenshot history. Empty = disabled (default).</summary>
+    public string HistoryHotkey { get; set; } = string.Empty;
+
+    /// <summary>Global hotkey to edit the clipboard image. Empty = disabled (default).</summary>
+    public string ClipboardHotkey { get; set; } = string.Empty;
+
+    /// <summary>Global hotkey to repeat the last selection. Empty = disabled (default).</summary>
+    public string RepeatSelectionHotkey { get; set; } = string.Empty;
 
     /// <summary>
     /// OCR engine for text extraction and image translate. PaddleOCR is the
@@ -142,6 +180,54 @@ public sealed class SnipSettings
     /// <summary>Last used annotation stroke width in DIPs.</summary>
     public double LastStrokeWidth { get; set; } = 3.0;
 
+    /// <summary>
+    /// Recently picked custom annotation colors, comma-separated
+    /// <c>#RRGGBB</c>, most recent first (see <c>Services.RecentColors</c>).
+    /// Hidden option like <see cref="LastSelection"/>: written by the editor,
+    /// excluded from the settings-window save patches so a stale draft
+    /// cannot overwrite newer picks.
+    /// </summary>
+    public string RecentColors { get; set; } = string.Empty;
+
+    /// <summary>Draw a rounded background behind text annotations. Default off.</summary>
+    public bool TextBackgroundEnabled { get; set; }
+
+    /// <summary>Text background color in <c>#RRGGBB</c> format.</summary>
+    public string TextBackgroundColorHex { get; set; } = "#000000";
+
+    /// <summary>Text background opacity, 0-100 percent.</summary>
+    public int TextBackgroundOpacityPercent { get; set; } = 55;
+
+    /// <summary>
+    /// Beautify final exports (padding / rounded corners / shadow).
+    /// Applies to confirm / copy / save — and therefore auto-save and
+    /// screenshot history — but not OCR, image translate or pinning.
+    /// Default off: exports stay pixel-exact until opted in.
+    /// </summary>
+    public bool BeautifyEnabled { get; set; }
+
+    /// <summary>Beautify padding around the image, in output pixels (0-256).</summary>
+    public int BeautifyPadding { get; set; } = 32;
+
+    /// <summary>Beautify corner radius, in output pixels (0-64).</summary>
+    public int BeautifyCornerRadius { get; set; } = 12;
+
+    /// <summary>Beautify drop shadow under the image.</summary>
+    public bool BeautifyShadow { get; set; } = true;
+
+    /// <summary>Beautify background color <c>#RRGGBB</c>; empty = transparent.</summary>
+    public string BeautifyBackgroundColorHex { get; set; } = "#FFFFFF";
+
+    /// <summary>
+    /// Encoded last confirmed capture selection (physical pixels + monitor
+    /// identity/bounds/DPI; see <c>Services.LastSelectionResolver</c>) for
+    /// "repeat last selection". Hidden option: written by the capture flow
+    /// itself, never shown in AdditionalOptions or the settings window, and
+    /// excluded from the settings-window save patches so a stale draft cannot
+    /// overwrite a newer capture. Empty = nothing to repeat yet.
+    /// </summary>
+    public string LastSelection { get; set; } = string.Empty;
+
     /// <summary>Formats a <see cref="Color"/> as <c>#RRGGBB</c>.</summary>
     public static string FormatColorHex(Color color)
         => string.Create(CultureInfo.InvariantCulture, $"#{color.R:X2}{color.G:X2}{color.B:X2}");
@@ -184,10 +270,18 @@ public sealed class SnipSettings
             CopyAfterCapture = CopyAfterCapture,
             NotifyOnCopy = NotifyOnCopy,
             AutoSaveAfterCapture = AutoSaveAfterCapture,
+            FileNameTemplate = FileNameTemplate,
+            JpegQuality = JpegQuality,
+            HistoryEnabled = HistoryEnabled,
             CaptureDelayMs = CaptureDelayMs,
             ScrollIntervalMs = ScrollIntervalMs,
             ScrollMaxTiles = ScrollMaxTiles,
             GlobalHotkey = GlobalHotkey,
+            FullScreenHotkey = FullScreenHotkey,
+            WindowHotkey = WindowHotkey,
+            HistoryHotkey = HistoryHotkey,
+            ClipboardHotkey = ClipboardHotkey,
+            RepeatSelectionHotkey = RepeatSelectionHotkey,
             OcrEngine = OcrEngine,
             OcrBackend = OcrBackend,
             PrewarmOcrOnCapture = PrewarmOcrOnCapture,
@@ -208,6 +302,16 @@ public sealed class SnipSettings
             VerboseScrollLogging = VerboseScrollLogging,
             LastStrokeColorHex = LastStrokeColorHex,
             LastStrokeWidth = LastStrokeWidth,
+            RecentColors = RecentColors,
+            TextBackgroundEnabled = TextBackgroundEnabled,
+            TextBackgroundColorHex = TextBackgroundColorHex,
+            TextBackgroundOpacityPercent = TextBackgroundOpacityPercent,
+            BeautifyEnabled = BeautifyEnabled,
+            BeautifyPadding = BeautifyPadding,
+            BeautifyCornerRadius = BeautifyCornerRadius,
+            BeautifyShadow = BeautifyShadow,
+            BeautifyBackgroundColorHex = BeautifyBackgroundColorHex,
+            LastSelection = LastSelection,
         };
     }
 
@@ -219,10 +323,18 @@ public sealed class SnipSettings
         CopyAfterCapture = other.CopyAfterCapture;
         NotifyOnCopy = other.NotifyOnCopy;
         AutoSaveAfterCapture = other.AutoSaveAfterCapture;
+        FileNameTemplate = other.FileNameTemplate;
+        JpegQuality = other.JpegQuality;
+        HistoryEnabled = other.HistoryEnabled;
         CaptureDelayMs = other.CaptureDelayMs;
         ScrollIntervalMs = other.ScrollIntervalMs;
         ScrollMaxTiles = other.ScrollMaxTiles;
         GlobalHotkey = other.GlobalHotkey;
+        FullScreenHotkey = other.FullScreenHotkey;
+        WindowHotkey = other.WindowHotkey;
+        HistoryHotkey = other.HistoryHotkey;
+        ClipboardHotkey = other.ClipboardHotkey;
+        RepeatSelectionHotkey = other.RepeatSelectionHotkey;
         OcrEngine = other.OcrEngine;
         OcrBackend = other.OcrBackend;
         PrewarmOcrOnCapture = other.PrewarmOcrOnCapture;
@@ -243,5 +355,14 @@ public sealed class SnipSettings
         VerboseScrollLogging = other.VerboseScrollLogging;
         LastStrokeColorHex = other.LastStrokeColorHex;
         LastStrokeWidth = other.LastStrokeWidth;
+        TextBackgroundEnabled = other.TextBackgroundEnabled;
+        TextBackgroundColorHex = other.TextBackgroundColorHex;
+        TextBackgroundOpacityPercent = other.TextBackgroundOpacityPercent;
+        BeautifyEnabled = other.BeautifyEnabled;
+        BeautifyPadding = other.BeautifyPadding;
+        BeautifyCornerRadius = other.BeautifyCornerRadius;
+        BeautifyShadow = other.BeautifyShadow;
+        BeautifyBackgroundColorHex = other.BeautifyBackgroundColorHex;
+        LastSelection = other.LastSelection;
     }
 }

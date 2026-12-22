@@ -55,14 +55,19 @@ public sealed partial class SnipWindow
     /// <see cref="RenderTargetBitmap"/> round-trip).
     /// </summary>
     private BitmapSource BuildResultBitmap(Rect selection)
-        => SnipExportComposer.BuildResultBitmap(_source!, _annoCanvas, selection, _dpiScale);
+        => SnipExportComposer.BuildResultBitmap(
+            _source!,
+            _annoCanvas,
+            selection,
+            _dpiScale,
+            _imageRect.IsEmpty ? default : new Point(_imageRect.X, _imageRect.Y));
 
     private async Task DoConfirmAsync()
     {
         try
         {
             DismissSessionChild(restoreOverlay: false);
-            var built = await BuildAndEncodeAsync().ConfigureAwait(true);
+            var built = await BuildAndEncodeAsync(beautify: true).ConfigureAwait(true);
             if (built == null)
             {
                 return;
@@ -91,7 +96,7 @@ public sealed partial class SnipWindow
         try
         {
             DismissSessionChild(restoreOverlay: false);
-            var built = await BuildAndEncodeAsync().ConfigureAwait(true);
+            var built = await BuildAndEncodeAsync(beautify: true).ConfigureAwait(true);
             if (built == null)
             {
                 return;
@@ -237,7 +242,7 @@ public sealed partial class SnipWindow
             // Drop overlay topmost briefly so the new pin is not covered, then
             // re-assert both; pin stays alive independently of the snip session.
             Topmost = false;
-            var pin = new PinImageWindow(built.Value.Bitmap);
+            var pin = new PinImageWindow(built.Value.Bitmap, _settings);
             pin.Show();
             pin.Activate();
             Topmost = true;

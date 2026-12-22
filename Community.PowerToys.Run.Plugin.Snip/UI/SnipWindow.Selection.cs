@@ -74,6 +74,13 @@ public sealed partial class SnipWindow
             return;
         }
 
+        // Editing an existing image: clicks in the dimmed area around the image
+        // must not discard the selection (there is nothing to select out there).
+        if (!_imageRect.IsEmpty && !_imageRect.Contains(p))
+        {
+            return;
+        }
+
         _dragCreating = true;
         _dragStartPoint = p;
         _dragStartSelection = default;
@@ -109,7 +116,16 @@ public sealed partial class SnipWindow
 
         _lastHoverDipPoint = p;
         _hoveredSnapDipRect = null;
-        _selection = NormalizeRect(_dragStartPoint, p);
+        var mode = EffectiveAspectRatio;
+        _selection = SelectionGeometry.ConstrainDrag(_dragStartPoint, p, mode, SelectionBounds);
+        if (!_imageRect.IsEmpty && mode == AspectRatioMode.Free)
+        {
+            // A crop of an existing image can never extend past the image.
+            // (Locked modes are already bounded by the image rect, and
+            // clamping here would break the ratio.)
+            var clamped = ImageEditLayout.ClampToBounds(_selection, _imageRect);
+            _selection = clamped.IsEmpty ? new Rect(p.X, p.Y, 0, 0) : clamped;
+        }
 
         // After the selection update so the HUD shows the current selection size.
         UpdateMagnifierAt(p);
@@ -139,8 +155,19 @@ public sealed partial class SnipWindow
                 return;
             }
 
-            _selection = default;
-            _hasSelection = false;
+            if (!_imageRect.IsEmpty)
+            {
+                // A click (not a drag) inside the image restores the full-image
+                // selection instead of leaving the editor with no selection.
+                _selection = _imageRect;
+                _hasSelection = true;
+            }
+            else
+            {
+                _selection = default;
+                _hasSelection = false;
+            }
+
             UpdateSelectionVisuals();
             return;
         }
@@ -164,12 +191,11 @@ public sealed partial class SnipWindow
         }
         else if (e.State == SelectionAdorner.HandleDragState.Move)
         {
-            var p = e.Position;
-            double dx = p.X - _dragStartPoint.X;
-            double dy = p.Y - _dragStartPoint.Y;
-            _selection = ApplyHandle(_dragStartSelection, e.Kind, dx, dy);
+            _lastHandleKind = e.Kind;
+            _lastHandlePosition = e.Position;
+            RefreshHandleSelection();
             UpdateSelectionVisuals();
-            UpdateMagnifierAt(p);
+            UpdateMagnifierAt(e.Position);
         }
         else
         {
@@ -177,33 +203,86 @@ public sealed partial class SnipWindow
             _magnifier.Hide();
             if (_selection.Width < 5 || _selection.Height < 5)
             {
-                _hasSelection = false;
-                _selection = default;
-                _toolbar.Visibility = Visibility.Collapsed;
+                if (!_imageRect.IsEmpty)
+                {
+                    _selection = _imageRect;
+                    _hasSelection = true;
+                }
+                else
+                {
+                    _hasSelection = false;
+                    _selection = default;
+                    _toolbar.Visibility = Visibility.Collapsed;
+                }
+
                 UpdateSelectionVisuals();
             }
         }
     }
 
-    private static Rect ApplyHandle(Rect start, SelectionAdorner.HandleKind k, double dx, double dy)
-    {
-        double l = start.X, t = start.Y, r = start.Right, b = start.Bottom;
-        switch (k)
-        {
-            case SelectionAdorner.HandleKind.TopLeft: l += dx; t += dy; break;
-            case SelectionAdorner.HandleKind.Top: t += dy; break;
-            case SelectionAdorner.HandleKind.TopRight: r += dx; t += dy; break;
-            case SelectionAdorner.HandleKind.Left: l += dx; break;
-            case SelectionAdorner.HandleKind.Right: r += dx; break;
-            case SelectionAdorner.HandleKind.BottomLeft: l += dx; b += dy; break;
-            case SelectionAdorner.HandleKind.Bottom: b += dy; break;
-            case SelectionAdorner.HandleKind.BottomRight: r += dx; b += dy; break;
-        }
+    private SelectionAdorner.HandleKind _lastHandleKind;
 
-        double x = Math.Min(l, r), y = Math.Min(t, b);
-        double w = Math.Max(1, Math.Abs(r - l));
-        double h = Math.Max(1, Math.Abs(b - t));
-        return new Rect(x, y, w, h);
+    private Point _lastHandlePosition;
+
+    /// <summary>Recomputes the selection for the in-flight handle drag (also on Shift toggle).</summary>
+    private void RefreshHandleSelection()
+    {
+        double dx = _lastHandlePosition.X - _dragStartPoint.X;
+        double dy = _lastHandlePosition.Y - _dragStartPoint.Y;
+        var mode = EffectiveAspectRatio;
+        _selection = SelectionGeometry.Resize(
+            _dragStartSelection,
+            _lastHandleKind switch
+            {
+                SelectionAdorner.HandleKind.TopLeft => SelectionResizeHandle.TopLeft,
+                SelectionAdorner.HandleKind.Top => SelectionResizeHandle.Top,
+                SelectionAdorner.HandleKind.TopRight => SelectionResizeHandle.TopRight,
+                SelectionAdorner.HandleKind.Left => SelectionResizeHandle.Left,
+                SelectionAdorner.HandleKind.Right => SelectionResizeHandle.Right,
+                SelectionAdorner.HandleKind.BottomLeft => SelectionResizeHandle.BottomLeft,
+                SelectionAdorner.HandleKind.Bottom => SelectionResizeHandle.Bottom,
+                _ => SelectionResizeHandle.BottomRight,
+            },
+            dx,
+            dy,
+            mode,
+            SelectionBounds);
+        if (!_imageRect.IsEmpty && mode == AspectRatioMode.Free)
+        {
+            var clamped = ImageEditLayout.ClampToBounds(_selection, _imageRect);
+            if (!clamped.IsEmpty)
+            {
+                _selection = clamped;
+            }
+        }
+    }
+
+    /// <summary>Recomputes an in-flight drag after Shift (temporary 1:1) toggles.</summary>
+    private void RefreshDragSelection()
+    {
+        if (_dragCreating)
+        {
+            var mode = EffectiveAspectRatio;
+            _selection = SelectionGeometry.ConstrainDrag(
+                _dragStartPoint,
+                _lastHoverDipPoint,
+                mode,
+                SelectionBounds);
+            if (!_imageRect.IsEmpty && mode == AspectRatioMode.Free)
+            {
+                var clamped = ImageEditLayout.ClampToBounds(_selection, _imageRect);
+                _selection = clamped.IsEmpty
+                    ? new Rect(_lastHoverDipPoint.X, _lastHoverDipPoint.Y, 0, 0)
+                    : clamped;
+            }
+
+            UpdateSelectionVisuals();
+        }
+        else if (_dragMovingHandle)
+        {
+            RefreshHandleSelection();
+            UpdateSelectionVisuals();
+        }
     }
 
     // -----------------------------------------------------------------------------------
@@ -251,7 +330,9 @@ public sealed partial class SnipWindow
             _annoCanvas.Height = _logicalSize.Height;
             Canvas.SetLeft(_annoCanvas, 0);
             Canvas.SetTop(_annoCanvas, 0);
-            _annoCanvas.SourceOffset = new Point(0, 0);
+            _annoCanvas.SourceOffset = _imageRect.IsEmpty
+                ? new Point(0, 0)
+                : new Point(-_imageRect.X, -_imageRect.Y);
             if (_annoCanvasClipGeometry == null)
             {
                 _annoCanvasClipGeometry = new RectangleGeometry(_selection);
@@ -325,6 +406,7 @@ public sealed partial class SnipWindow
         _adorner.Selection = _selection;
         _adorner.IsVisible = _hasSelection || _dragCreating;
         _adorner.UpdateLayout();
+        UpdateSelectionSizeLabel();
     }
 
     private void PositionToolbar()
@@ -419,6 +501,50 @@ public sealed partial class SnipWindow
             return;
         }
 
+        // Arrow keys nudge the selection by 1 physical pixel; Ctrl moves
+        // 10 px, Shift resizes instead of moving (Ctrl+Shift resizes 10 px).
+        // The toolbar ratio lock is kept while resizing; Shift here means
+        // resize, so the drag-time temporary 1:1 (EffectiveAspectRatio)
+        // deliberately does not apply. Not while typing text, dragging, or
+        // scroll-capturing (handled above).
+        if (_hasSelection && !_dragCreating && !_dragMovingHandle
+            && e.Key is Key.Left or Key.Right or Key.Up or Key.Down
+            && (Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) == 0
+            && Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
+        {
+            bool resize = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+            double stepPx = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control ? 10 : 1;
+            double step = stepPx / Math.Max(0.01, _dpiScale);
+            double dx = e.Key switch { Key.Left => -step, Key.Right => step, _ => 0 };
+            double dy = e.Key switch { Key.Up => -step, Key.Down => step, _ => 0 };
+            _selection = SelectionGeometry.Nudge(
+                _selection,
+                dx,
+                dy,
+                resize,
+                _toolbar.AspectRatio,
+                SelectionBounds);
+            UpdateSelectionVisuals();
+            e.Handled = true;
+            return;
+        }
+
+        // R cycles the aspect-ratio lock (also before a selection exists, so
+        // the ratio can be chosen before dragging). Not while typing text.
+        if (e.Key == Key.R
+            && Keyboard.Modifiers == ModifierKeys.None
+            && Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
+        {
+            _toolbar.SetAspectRatio(SelectionGeometry.Next(_toolbar.AspectRatio));
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key is Key.LeftShift or Key.RightShift)
+        {
+            RefreshDragSelection();
+        }
+
         if (e.Key == Key.C
             && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) == 0
             && Keyboard.FocusedElement is not System.Windows.Controls.TextBox
@@ -473,6 +599,11 @@ public sealed partial class SnipWindow
 
     private void OnKeyUp(object sender, KeyEventArgs e)
     {
+        if (e.Key is Key.LeftShift or Key.RightShift)
+        {
+            RefreshDragSelection();
+        }
+
         if (!_hasSelection && !_dragCreating
             && (e.Key == Key.Tab || e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl))
         {
@@ -489,6 +620,13 @@ public sealed partial class SnipWindow
 
     private void UpdateHoverWindowSnap(Point dipPoint)
     {
+        if (!_imageRect.IsEmpty)
+        {
+            // Editing an existing image: never snap to desktop windows.
+            _hoveredSnapDipRect = null;
+            return;
+        }
+
         int screenX = _physicalBounds.X + (int)Math.Round(dipPoint.X * _dpiScale);
         int screenY = _physicalBounds.Y + (int)Math.Round(dipPoint.Y * _dpiScale);
 

@@ -159,6 +159,25 @@ public static class BitmapPreview
         return wb;
     }
 
+    /// <summary>
+    /// PNG-encodes a thumbnail of <paramref name="source"/> scaled so its
+    /// longest edge is at most <paramref name="maxEdge"/> pixels (never
+    /// upscaled). Used for screenshot-history entries; the caller owns
+    /// threading (pass a frozen bitmap to encode off the UI thread).
+    /// </summary>
+    public static byte[] EncodeThumbnailPng(BitmapSource source, int maxEdge = 320)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        int longest = Math.Max(source.PixelWidth, source.PixelHeight);
+        if (longest <= maxEdge || maxEdge <= 0)
+        {
+            return PngEncoder.Encode(source);
+        }
+
+        double scale = (double)maxEdge / longest;
+        return PngEncoder.Encode(MaterializeScaled(source, scale));
+    }
+
     private static WriteableBitmap MaterializeScaled(BitmapSource fullRes, double scale)
     {
         // Render the scale transform into a fresh BGRA32 buffer via CopyPixels —
