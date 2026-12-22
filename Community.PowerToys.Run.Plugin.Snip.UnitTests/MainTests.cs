@@ -209,8 +209,32 @@ public class MainTests
         var current = main.AdditionalOptions.ToDictionary(x => x.Key);
         Assert.IsTrue(current["CopyAfterCapture"].Value, "copy after capture is on by default");
         Assert.IsFalse(current["AutoSaveAfterCapture"].Value);
-        Assert.IsTrue(current["HistoryEnabled"].Value, "screenshot history is on by default (encrypted, capped, clearable)");
+        Assert.IsFalse(current["HistoryEnabled"].Value, "screenshot history is opt-in: off by default, never silently persisted to disk");
         Assert.AreEqual(150, current["CaptureDelayMs"].NumberValue);
+    }
+
+    [TestMethod]
+    public void UpdateSettingsKeepsExplicitHistoryChoice()
+    {
+        var main = CreateMain();
+
+        main.UpdateSettings(new PowerLauncherPluginSettings
+        {
+            AdditionalOptions = new List<PluginAdditionalOption>
+            {
+                new PluginAdditionalOption { Key = "HistoryEnabled", Value = true },
+            },
+        });
+        Assert.IsTrue(main.AdditionalOptions.ToDictionary(x => x.Key)["HistoryEnabled"].Value);
+
+        main.UpdateSettings(new PowerLauncherPluginSettings
+        {
+            AdditionalOptions = new List<PluginAdditionalOption>
+            {
+                new PluginAdditionalOption { Key = "HistoryEnabled", Value = false },
+            },
+        });
+        Assert.IsFalse(main.AdditionalOptions.ToDictionary(x => x.Key)["HistoryEnabled"].Value);
     }
 
     [TestMethod]

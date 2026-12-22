@@ -62,6 +62,18 @@ public sealed partial class AnnotationCanvas
         {
             _penPoints.Clear();
             _penPoints.Add(p);
+            _penMinDistance = InitialPenMinDistance(CurrentStrokeWidth);
+            _livePenPreview = new PenAnnotation
+            {
+                Kind = AnnotationKind.Pen,
+                Stroke = CurrentStroke,
+                StrokeWidth = CurrentStrokeWidth,
+
+                // The preview shares the mutable list: appending a point
+                // is O(1) instead of an O(n) ToArray() per mouse move.
+                // The committed annotation snapshots its own array.
+                Points = _penPoints,
+            };
             _livePreview = null;
         }
         else
@@ -131,16 +143,18 @@ public sealed partial class AnnotationCanvas
 
         var p = e.GetPosition(this);
 
-        if (ActiveTool == ToolIds.Select && SelectedIndex is int idx && _editSnapshot != null)
+        if (_editSnapshot != null
+            && _editIndex >= 0
+            && _editIndex < Items.Count)
         {
             if (_editHandle == AnnotationEditor.HandleKind.Body)
             {
                 var delta = p - _editStartPoint;
-                Items[idx] = AnnotationEditor.Move(_editSnapshot, delta);
+                Items[_editIndex] = AnnotationEditor.Move(_editSnapshot, delta);
             }
             else if (_editHandle is AnnotationEditor.HandleKind handle)
             {
-                Items[idx] = AnnotationEditor.ApplyHandle(_editSnapshot, handle, p, _editStartBounds);
+                Items[_editIndex] = AnnotationEditor.ApplyHandle(_editSnapshot, handle, p, _editStartBounds);
             }
 
             if (IsMosaicDragInteraction())
@@ -155,19 +169,26 @@ public sealed partial class AnnotationCanvas
             return;
         }
 
-        if (ActiveTool == ToolIds.Pen)
+        if (_livePenPreview != null)
         {
-            _penPoints.Add(p);
-            if (_penPoints.Count >= 2)
+            if (_penPoints.Count == 0
+                || ShouldAcceptPenPoint(_penPoints[_penPoints.Count - 1], p, _penMinDistance))
             {
-                _livePreview = new PenAnnotation
+                if (_penPoints.Count >= MaxPenPoints)
                 {
-                    Kind = AnnotationKind.Pen,
-                    Stroke = CurrentStroke,
-                    StrokeWidth = CurrentStrokeWidth,
-                    Points = _penPoints.ToArray(),
-                };
-                InvalidateVisual();
+                    // Bound the stroke: halve the resolution and thin
+                    // harder from here, instead of growing without limit
+                    // (and instead of truncating the stroke at the cap).
+                    DecimatePenPoints(_penPoints);
+                    _penMinDistance *= 1.5;
+                }
+
+                _penPoints.Add(p);
+                if (_penPoints.Count >= 2)
+                {
+                    _livePreview = _livePenPreview;
+                    InvalidateVisual();
+                }
             }
 
             return;
@@ -193,37 +214,121 @@ public sealed partial class AnnotationCanvas
     {
         if (!_dragging)
         {
-            return;
-        }
-
-        if (ActiveTool == ToolIds.Select)
-        {
-            _dragging = false;
-            _editHandle = null;
-            ReleaseMouseCapture();
-
-            // The drag mutated Items[_editIndex] live from _editSnapshot;
-            // commit the whole move/resize as a single undoable modify.
-            // ModifyAt no-ops when the drag ended where it started.
-            if (_editSnapshot != null && _editIndex >= 0 && _editIndex < Items.Count)
+            // A select-tool click on empty space captured the mouse
+            // without starting a drag; release it here or the capture
+            // sticks and the toolbar stops receiving clicks.
+            if (IsMouseCaptured)
             {
-                var final = Items[_editIndex];
-                Items[_editIndex] = _editSnapshot;
-                ModifyAt(_editIndex, final);
+                ReleaseMouseCapture();
             }
 
-            _editSnapshot = null;
-            _editIndex = -1;
-            NotifyHistory();
-            _lastMosaicInvalidateUtc = DateTime.MinValue;
-            InvalidateVisual();
-            e.Handled = true;
             return;
         }
 
-        var committed = _livePreview;
-        _livePreview = null;
+        FinishDrag(commit: true, e.GetPosition(this));
+        e.Handled = true;
+        base.OnMouseLeftButtonUp(e);
+    }
+
+    /// <summary>
+    /// Capture lost mid-drag (Alt+Tab, a system dialog, another element
+    /// taking capture): roll the drag back instead of leaving it
+    /// half-applied. A select edit restores its pre-drag snapshot (the
+    /// live mutation never entered history, so undo stays consistent);
+    /// a draw discards its preview. Without this, _dragging stayed true
+    /// forever — later moves were ignored (no capture) yet Undo/Redo
+    /// and the next drag's bookkeeping were corrupted by the stale state.
+    /// </summary>
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        if (_dragging)
+        {
+            FinishDrag(commit: false, finalPoint: null);
+        }
+
+        base.OnLostMouseCapture(e);
+    }
+
+    /// <summary>
+    /// Ends the in-flight drag exactly once. Drag state is cleared
+    /// BEFORE ReleaseMouseCapture: releasing raises LostMouseCapture
+    /// synchronously, and the rollback path must not fire for a normal
+    /// mouse-up commit (it no-ops once _dragging is false).
+    /// </summary>
+    private void FinishDrag(bool commit, Point? finalPoint)
+    {
+        // Key off the drag state itself, not ActiveTool: the tool can be
+        // switched from the keyboard while the mouse is still down.
+        bool wasSelectEdit = _editSnapshot != null;
         _dragging = false;
+        _lastMosaicInvalidateUtc = DateTime.MinValue;
+
+        if (wasSelectEdit)
+        {
+            var snapshot = _editSnapshot;
+            int editIndex = _editIndex;
+            _editHandle = null;
+            _editSnapshot = null;
+            _editIndex = -1;
+            ReleaseMouseCapture();
+
+            if (snapshot != null && editIndex >= 0 && editIndex < Items.Count)
+            {
+                if (commit)
+                {
+                    // The drag mutated Items[editIndex] live from the
+                    // snapshot; commit the whole move/resize as a single
+                    // undoable modify (no-op when it ended where it
+                    // started).
+                    var final = Items[editIndex];
+                    Items[editIndex] = snapshot;
+                    ModifyAt(editIndex, final);
+                }
+                else
+                {
+                    // Rollback: restore the pre-drag annotation; history
+                    // was never touched by the live mutation.
+                    Items[editIndex] = snapshot;
+                }
+            }
+
+            NotifyHistory();
+            InvalidateVisual();
+            return;
+        }
+
+        Annotation? committed = null;
+        if (_livePenPreview != null)
+        {
+            // End the stroke at the release point even when it falls
+            // inside the thinning threshold of the last kept point.
+            if (commit
+                && finalPoint is Point end
+                && _penPoints.Count > 0
+                && ShouldAcceptPenPoint(_penPoints[_penPoints.Count - 1], end, 0.01))
+            {
+                if (_penPoints.Count >= MaxPenPoints)
+                {
+                    DecimatePenPoints(_penPoints);
+                }
+
+                _penPoints.Add(end);
+            }
+
+            if (commit && _penPoints.Count >= 2 && _livePenPreview != null)
+            {
+                // Snapshot: the preview shared the mutable list, the
+                // committed annotation must own its points.
+                committed = _livePenPreview with { Points = _penPoints.ToArray() };
+            }
+        }
+        else if (commit)
+        {
+            committed = _livePreview;
+        }
+
+        _livePreview = null;
+        _livePenPreview = null;
         _start = null;
         _penPoints.Clear();
         ReleaseMouseCapture();
@@ -232,10 +337,7 @@ public sealed partial class AnnotationCanvas
             Add(committed);
         }
 
-        _lastMosaicInvalidateUtc = DateTime.MinValue;
         InvalidateVisual();
-        e.Handled = true;
-        base.OnMouseLeftButtonUp(e);
     }
 
     /// <summary>

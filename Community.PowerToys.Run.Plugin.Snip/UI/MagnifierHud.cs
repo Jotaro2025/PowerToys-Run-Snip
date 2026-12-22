@@ -10,6 +10,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
 using Community.PowerToys.Run.Plugin.Snip.Core;
+using Community.PowerToys.Run.Plugin.Snip.Services;
 using Wox.Plugin.Logger;
 
 namespace Community.PowerToys.Run.Plugin.Snip.UI;
@@ -246,7 +247,7 @@ internal sealed class MagnifierHud
             : PixelMagnifier.FormatHex(_sampledR, _sampledG, _sampledB);
         try
         {
-            Clipboard.SetText(value);
+            ClipboardService.CopyText(value);
             _hintText.Foreground = new SolidColorBrush(Color.FromRgb(72, 210, 110));
             _hintText.Text = $"{Properties.Resources.ocr_copied}: {value}";
         }

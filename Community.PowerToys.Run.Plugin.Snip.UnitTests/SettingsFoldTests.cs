@@ -15,20 +15,12 @@ namespace Community.PowerToys.Run.Plugin.Snip.UnitTests;
 public class SettingsFoldTests
 {
     [TestMethod]
-    public void HttpOptionLabels_UseHttpPrefix()
+    public void FirefoxNmtOptionLabels_UseFirefoxNmtPrefix()
     {
-        Assert.IsTrue(Resources.opt_tr_http_url_label.StartsWith("HTTP ·", System.StringComparison.Ordinal));
-        Assert.IsTrue(Resources.opt_tr_http_key_label.StartsWith("HTTP ·", System.StringComparison.Ordinal));
-        Assert.IsTrue(Resources.opt_tr_http_model_label.StartsWith("HTTP ·", System.StringComparison.Ordinal));
-    }
-
-    [TestMethod]
-    public void HyMtOptionLabels_UseHyMtPrefix()
-    {
-        Assert.IsTrue(Resources.opt_tr_hymt_path_label.StartsWith("HyMT ·", System.StringComparison.Ordinal));
-        Assert.IsTrue(Resources.opt_tr_hymt_backend_label.StartsWith("HyMT ·", System.StringComparison.Ordinal));
-        Assert.IsTrue(Resources.opt_tr_hymt_download_label.StartsWith("HyMT ·", System.StringComparison.Ordinal));
-        Assert.IsTrue(Resources.opt_tr_hymt_custom_url_label.StartsWith("HyMT ·", System.StringComparison.Ordinal));
+        Assert.IsTrue(Resources.opt_tr_fnmt_dir_label.StartsWith("Firefox NMT ·", System.StringComparison.Ordinal));
+        Assert.IsTrue(Resources.opt_tr_fnmt_src_label.StartsWith("Firefox NMT ·", System.StringComparison.Ordinal));
+        Assert.IsTrue(Resources.opt_tr_fnmt_offline_label.StartsWith("Firefox NMT ·", System.StringComparison.Ordinal));
+        Assert.IsTrue(Resources.opt_tr_fnmt_idle_label.StartsWith("Firefox NMT ·", System.StringComparison.Ordinal));
     }
 
     [TestMethod]

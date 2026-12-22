@@ -411,9 +411,13 @@ public sealed partial class SnipWindow
 
     private void PositionToolbar()
     {
-        _toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        // Fit first (wrap groups / scale down on small or high-DPI
+        // monitors), then place the measured size inside the monitor
+        // holding the selection.
+        var area = MonitorAreaFor(_selection);
+        _toolbar.ConstrainToViewport(area.Size);
         var sz = _toolbar.DesiredSize;
-        var pos = ToolbarPlacement.Compute(_selection, sz, MonitorAreaFor(_selection));
+        var pos = ToolbarPlacement.Compute(_selection, sz, area);
         Canvas.SetLeft(_toolbar, pos.X);
         Canvas.SetTop(_toolbar, pos.Y);
     }
@@ -510,7 +514,7 @@ public sealed partial class SnipWindow
         if (_hasSelection && !_dragCreating && !_dragMovingHandle
             && e.Key is Key.Left or Key.Right or Key.Up or Key.Down
             && (Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) == 0
-            && Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
+            && !IsInteractiveControlFocus(Keyboard.FocusedElement))
         {
             bool resize = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
             double stepPx = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control ? 10 : 1;
@@ -560,12 +564,22 @@ public sealed partial class SnipWindow
         {
             if (e.Key == Key.Z)
             {
-                _annoCanvas.Undo();
+                // Refused while an annotation drag is in flight (the
+                // canvas enforces this too, covering the toolbar buttons).
+                if (!_annoCanvas.IsDragInProgress)
+                {
+                    _annoCanvas.Undo();
+                }
+
                 e.Handled = true;
             }
             else if (e.Key == Key.Y)
             {
-                _annoCanvas.Redo();
+                if (!_annoCanvas.IsDragInProgress)
+                {
+                    _annoCanvas.Redo();
+                }
+
                 e.Handled = true;
             }
             else if (e.Key == Key.C)
@@ -596,6 +610,25 @@ public sealed partial class SnipWindow
             }
         }
     }
+
+    /// <summary>
+    /// True when keyboard focus sits on a control that consumes arrow
+    /// keys itself — a toolbar button (focus navigation / activation),
+    /// slider or scrollbar (value change), combo/list/tab selector
+    /// (selection change), or a text editor (caret move). Arrow-key
+    /// selection nudging must not steal those keystrokes; it only
+    /// applies when focus is on the canvas / overlay surface.
+    /// </summary>
+    internal static bool IsInteractiveControlFocus(object? focused)
+        => focused is ToolbarButton
+            or System.Windows.Controls.Primitives.ButtonBase
+            or System.Windows.Controls.Primitives.RangeBase
+            or System.Windows.Controls.Primitives.Selector
+            or System.Windows.Controls.Primitives.TextBoxBase
+            or System.Windows.Controls.PasswordBox
+            or System.Windows.Controls.DatePicker
+            or System.Windows.Controls.TreeView
+            or System.Windows.Controls.DataGrid;
 
     private void OnKeyUp(object sender, KeyEventArgs e)
     {

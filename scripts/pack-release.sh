@@ -50,13 +50,39 @@ rm -rf "$STAGE_ROOT"
 mkdir -p "$STAGE_PLUGIN"
 
 echo "==> Staging plugin files from $BUILD_OUT"
-# Copy tree, skip pdb
-if command -v rsync >/dev/null 2>&1; then
-  rsync -a --exclude='*.pdb' "$BUILD_OUT"/ "$STAGE_PLUGIN"/
-else
-  cp -a "$BUILD_OUT"/. "$STAGE_PLUGIN"/
-  find "$STAGE_PLUGIN" -name '*.pdb' -type f -delete
-fi
+# Fail-loud whitelist (mirrors scripts/pack-release.ps1 / Copy-Stage in
+# build/build-installer.ps1): anything unexpected in the build output stops
+# the pack for review instead of silently shipping (or silently dropping) it.
+shopt -s nullglob dotglob
+for entry in "$BUILD_OUT"/*; do
+  name="$(basename "$entry")"
+  case "$name" in
+    *.pdb) continue ;;
+  esac
+  allowed=0
+  if [[ -d "$entry" ]]; then
+    case "$name" in
+      Images|runtimes) allowed=1 ;;
+    esac
+    # Satellite-assembly culture folders. Keep this pattern identical in
+    # scripts/pack-release.ps1 and build/build-installer.ps1 (there with
+    # -cmatch, since PowerShell -match is case-insensitive): zh-CN,
+    # zh-Hans, zh-Hans-CN, es-419, sr-Latn-RS.
+    if [[ "$name" =~ ^[a-z]{2,3}-([A-Z][a-z]{3}|[A-Z]{2}|[0-9]{3})(-([A-Z]{2}|[0-9]{3}))?$ ]]; then
+      allowed=1
+    fi
+  else
+    case "$name" in
+      *.dll|*.json) allowed=1 ;;
+    esac
+  fi
+  if [[ "$allowed" -ne 1 ]]; then
+    echo "Unexpected file in build output: $entry - not on the staging whitelist in scripts/pack-release.sh. Review it and extend the whitelist deliberately if it must ship." >&2
+    exit 1
+  fi
+  cp -a "$entry" "$STAGE_PLUGIN"/
+done
+find "$STAGE_PLUGIN" -name '*.pdb' -type f -delete
 
 assert_exists() {
   local rel="$1"
@@ -70,18 +96,61 @@ assert_exists() {
 echo "==> Self-check"
 assert_exists "plugin.json"
 assert_exists "Community.PowerToys.Run.Plugin.Snip.dll"
+# DynamicLoading deps manifest: without it PowerToys cannot resolve the
+# plugin's NuGet dependencies from the plugin folder.
+assert_exists "Community.PowerToys.Run.Plugin.Snip.deps.json"
+# Required NuGet libraries: deps.json must list each one and every managed
+# runtime asset it names must actually be staged (this is what catches a
+# missing Sdcb.SimdPaddleOCR.dll / ChineseV6Tiny model assembly, whose exact
+# file names come from deps.json rather than being guessed here). Keep the
+# library list identical in pack-release.ps1 / build-installer.ps1.
+python3 - "$STAGE_PLUGIN" <<'PYEOF'
+import json, sys
+from pathlib import Path
+stage = Path(sys.argv[1])
+deps = json.load(open(stage / "Community.PowerToys.Run.Plugin.Snip.deps.json", encoding="utf-8"))
+libs = deps.get("libraries") or {}
+required = [
+    "Microsoft.ML.OnnxRuntime",
+    "Sdcb.SimdPaddleOCR",
+    "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny",
+    "ZstdSharp.Port",
+]
+targets = deps.get("targets") or {}
+for name in required:
+    keys = [k for k in libs if k.startswith(name + "/")]
+    if not keys:
+        raise SystemExit(f"Self-check failed: deps.json does not list {name}")
+    assets = []
+    for target in targets.values():
+        for key in keys:
+            assets += list(((target.get(key) or {}).get("runtime") or {}).keys())
+    if not assets:
+        raise SystemExit(f"Self-check failed: deps.json lists no runtime asset for {name}")
+    for asset in assets:
+        if not (stage / Path(asset).name).exists():
+            raise SystemExit(f"Self-check failed: {name} runtime asset {asset} not staged")
+    print(f"  OK  deps.json {name} -> {', '.join(sorted({Path(a).name for a in assets}))}")
+PYEOF
+# Native ONNX Runtime: the zip is architecture-agnostic, so a no-RID build
+# must stage BOTH Windows natives under runtimes/<rid>/native/ — a single
+# (host-arch) copy would silently break the other architecture.
+for rid in win-x64 win-arm64; do
+  assert_exists "runtimes/$rid/native/onnxruntime.dll"
+done
 assert_exists "Images/Snip.dark.png"
 assert_exists "Images/Snip.light.png"
 assert_exists "Microsoft.ML.OnnxRuntime.dll"
+assert_exists "Sdcb.SimdPaddleOCR.dll"
 assert_exists "ZstdSharp.dll"
 assert_exists "zh-CN/Community.PowerToys.Run.Plugin.Snip.resources.dll"
 
 # Removed engines must not sneak back in via a stale build directory
-# (WeChat OCR). This script copies the whole build output (no whitelist),
-# so check for both the managed wrapper and its native payload folder.
-for stale in "WeChatOcr.dll" "wco_data"; do
+# (HyMT translator, WeChat OCR). A stale wco_data folder already fails
+# the staging whitelist above; check it anyway for a clearer message.
+for stale in "Sdcb.HyMT2Sharp.dll" "WeChatOcr.dll" "wco_data"; do
   if [[ -e "$STAGE_PLUGIN/$stale" ]]; then
-    echo "Self-check failed: $stale staged but the WeChat OCR engine was removed - stale build output?" >&2
+    echo "Self-check failed: $stale staged but its engine was removed - stale build output?" >&2
     exit 1
   fi
 done

@@ -809,7 +809,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
             }
         }
         /// <summary>
-        ///   Looks up a localized string similar to Image translate is off. Open PowerToys settings → PowerToys Run → Snip and choose a translator (HTTP or HyMT2Sharp)..
+        ///   Looks up a localized string similar to Image translate is off. Open PowerToys settings → PowerToys Run → Snip and enable the Firefox NMT translator..
         /// </summary>
         public static string tr_err_provider_off {
             get {
@@ -824,76 +824,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
                 return ResourceManager.GetString("tr_err_no_language", resourceCulture);
             }
         }
-        /// <summary>
-        ///   Looks up a localized string similar to Please set a valid HTTP Base URL (e.g. http://127.0.0.1:8080/v1) in the Snip plugin settings..
-        /// </summary>
-        public static string tr_err_http_url {
-            get {
-                return ResourceManager.GetString("tr_err_http_url", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Please set the HTTP model name in the Snip plugin settings..
-        /// </summary>
-        public static string tr_err_http_model {
-            get {
-                return ResourceManager.GetString("tr_err_http_model", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HTTP translator error:.
-        /// </summary>
-        public static string tr_err_http {
-            get {
-                return ResourceManager.GetString("tr_err_http", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to The HTTP translator returned an empty response..
-        /// </summary>
-        public static string tr_err_http_too_large {
-            get {
-                return ResourceManager.GetString("tr_err_http_too_large", resourceCulture);
-            }
-        }
 
-        public static string tr_err_http_empty {
-            get {
-                return ResourceManager.GetString("tr_err_http_empty", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Please set the HyMT2Sharp GGUF file path in the Snip plugin settings..
-        /// </summary>
-        public static string tr_err_gguf_path {
-            get {
-                return ResourceManager.GetString("tr_err_gguf_path", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HyMT2Sharp GGUF file not found:.
-        /// </summary>
-        public static string tr_err_gguf_missing {
-            get {
-                return ResourceManager.GetString("tr_err_gguf_missing", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Failed to load HyMT2Sharp model:.
-        /// </summary>
-        public static string tr_err_hymt_load {
-            get {
-                return ResourceManager.GetString("tr_err_hymt_load", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HyMT2Sharp translation failed:.
-        /// </summary>
-        public static string tr_err_hymt_failed {
-            get {
-                return ResourceManager.GetString("tr_err_hymt_failed", resourceCulture);
-            }
-        }
         /// <summary>
         ///   Looks up a localized string similar to Image translator.
         /// </summary>
@@ -903,7 +834,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
             }
         }
         /// <summary>
-        ///   Looks up a localized string similar to Off until configured. HTTP talks to any OpenAI-compatible /v1/chat/completions (e.g. HyMT2Sharp.Server). HyMT2Sharp loads a local GGUF (weights not bundled)..
+        ///   Looks up a localized string similar to Uses Firefox NMT (local offline ONNX translation; language models download automatically on first use) or Off to disable image translation..
         /// </summary>
         public static string opt_tr_provider_desc {
             get {
@@ -916,22 +847,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         public static string opt_tr_provider_off {
             get {
                 return ResourceManager.GetString("opt_tr_provider_off", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HTTP (OpenAI-compatible).
-        /// </summary>
-        public static string opt_tr_provider_http {
-            get {
-                return ResourceManager.GetString("opt_tr_provider_http", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HyMT2Sharp (local GGUF).
-        /// </summary>
-        public static string opt_tr_provider_hymt {
-            get {
-                return ResourceManager.GetString("opt_tr_provider_hymt", resourceCulture);
             }
         }
 
@@ -1069,7 +984,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Starts loading the HyMT model while OCR runs.
+        ///   Looks up a localized string similar to Starts loading the in-process Firefox NMT model while OCR runs.
         /// </summary>
         public static string opt_prewarm_translator_desc {
             get {
@@ -1087,7 +1002,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Expose the in-process HyMT2Sharp model on 127.0.0.1.
+        ///   Looks up a localized string similar to Expose the in-process Firefox NMT model on 127.0.0.1.
         /// </summary>
         public static string opt_local_api_enabled_desc {
             get {
@@ -1159,7 +1074,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to The local API requires the HyMT2Sharp translator provider..
+        ///   Looks up a localized string similar to The local API requires the Firefox NMT translator..
         /// </summary>
         public static string local_api_err_provider {
             get {
@@ -1167,14 +1082,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
             }
         }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Hy-MT2 GGUF not found..
-        /// </summary>
-        public static string local_api_err_model {
-            get {
-                return ResourceManager.GetString("local_api_err_model", resourceCulture);
-            }
-        }
 
         /// <summary>
         ///   Looks up a localized string similar to Local translation API.
@@ -1229,294 +1136,14 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
                 return ResourceManager.GetString("settings_local_api_status_disabled", resourceCulture);
             }
         }
-        /// <summary>
-        ///   Looks up a localized string similar to HTTP Base URL.
-        /// </summary>
-        public static string opt_tr_http_url_label {
-            get {
-                return ResourceManager.GetString("opt_tr_http_url_label", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to OpenAI-compatible API root, e.g. http://127.0.0.1:8080/v1.
-        /// </summary>
-        public static string opt_tr_http_url_desc {
-            get {
-                return ResourceManager.GetString("opt_tr_http_url_desc", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HTTP API key (optional).
-        /// </summary>
-        public static string opt_tr_http_key_label {
-            get {
-                return ResourceManager.GetString("opt_tr_http_key_label", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Show.
-        /// </summary>
-        public static string settings_http_key_show {
-            get {
-                return ResourceManager.GetString("settings_http_key_show", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Hide.
-        /// </summary>
-        public static string settings_http_key_hide {
-            get {
-                return ResourceManager.GetString("settings_http_key_hide", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Sent as Bearer token when non-empty..
-        /// </summary>
-        public static string opt_tr_http_key_desc {
-            get {
-                return ResourceManager.GetString("opt_tr_http_key_desc", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Leave empty to keep the saved key.
-        /// </summary>
-        public static string opt_tr_http_key_placeholder {
-            get {
-                return ResourceManager.GetString("opt_tr_http_key_placeholder", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HTTP model name.
-        /// </summary>
-        public static string opt_tr_http_model_label {
-            get {
-                return ResourceManager.GetString("opt_tr_http_model_label", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Model field in the chat completions request..
-        /// </summary>
-        public static string opt_tr_http_model_desc {
-            get {
-                return ResourceManager.GetString("opt_tr_http_model_desc", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HyMT2Sharp GGUF path.
-        /// </summary>
-        public static string opt_tr_hymt_path_label {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_path_label", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Path to Hy-MT2 GGUF (2Bit recommended). Leave empty to use the LocalAppData cache after download. Weights are not shipped with the plugin..
-        /// </summary>
-        public static string opt_tr_hymt_path_desc {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_path_desc", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HyMT2Sharp backend.
-        /// </summary>
-        public static string opt_tr_hymt_backend_label {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_backend_label", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Auto picks Metal → Vulkan → CPU. Vulkan needs ~4 GB VRAM..
-        /// </summary>
-        public static string opt_tr_hymt_backend_desc {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_backend_desc", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Auto.
-        /// </summary>
-        public static string opt_tr_hymt_backend_auto {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_backend_auto", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to CPU.
-        /// </summary>
-        public static string opt_tr_hymt_backend_cpu {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_backend_cpu", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Vulkan.
-        /// </summary>
-        public static string opt_tr_hymt_backend_vulkan {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_backend_vulkan", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Download recommended 2Bit model now.
-        /// </summary>
-        public static string opt_tr_hymt_download_label {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_download_label", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to One-shot action: check this box and click Save to start downloading….
-        /// </summary>
-        public static string opt_tr_hymt_download_desc {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_download_desc", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Custom GGUF download URL (optional).
-        /// </summary>
-        public static string opt_tr_hymt_custom_url_label {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_custom_url_label", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to HTTPS URL tried before ModelScope….
-        /// </summary>
-        public static string opt_tr_hymt_custom_url_desc {
-            get {
-                return ResourceManager.GetString("opt_tr_hymt_custom_url_desc", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Download Hy-MT2 model.
-        /// </summary>
-        public static string tr_download_title {
-            get {
-                return ResourceManager.GetString("tr_download_title", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Downloading the recommended Hy-MT2 2Bit GGUF (ModelScope first).
-        /// </summary>
-        public static string tr_download_body {
-            get {
-                return ResourceManager.GetString("tr_download_body", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Starting download….
-        /// </summary>
-        public static string tr_download_starting {
-            get {
-                return ResourceManager.GetString("tr_download_starting", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to [{2}] Downloaded {0} MB / {1} MB.
-        /// </summary>
-        public static string tr_download_progress {
-            get {
-                return ResourceManager.GetString("tr_download_progress", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to [{1}] Downloaded {0} MB….
-        /// </summary>
-        public static string tr_download_progress_unknown {
-            get {
-                return ResourceManager.GetString("tr_download_progress_unknown", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Download complete. GGUF path has been set..
-        /// </summary>
-        public static string tr_download_done {
-            get {
-                return ResourceManager.GetString("tr_download_done", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Cancel.
-        /// </summary>
-        public static string tr_download_cancel {
-            get {
-                return ResourceManager.GetString("tr_download_cancel", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to HyMT2Sharp needs a local GGUF file.
-        /// </summary>
-        public static string tr_download_prompt {
-            get {
-                return ResourceManager.GetString("tr_download_prompt", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Hy-MT2 2Bit GGUF is ready:.
-        /// </summary>
-        public static string tr_download_settings_ok {
-            get {
-                return ResourceManager.GetString("tr_download_settings_ok", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Download failed (network error):.
-        /// </summary>
-        public static string tr_err_download_network {
-            get {
-                return ResourceManager.GetString("tr_err_download_network", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Download failed: disk is full..
-        /// </summary>
-        public static string tr_err_download_disk_full {
-            get {
-                return ResourceManager.GetString("tr_err_download_disk_full", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Download failed: incomplete file. Please try again..
-        /// </summary>
-        public static string tr_err_download_incomplete {
-            get {
-                return ResourceManager.GetString("tr_err_download_incomplete", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Download rejected: SHA-256 mismatch….
-        /// </summary>
-        public static string tr_err_download_sha_mismatch {
-            get {
-                return ResourceManager.GetString("tr_err_download_sha_mismatch", resourceCulture);
-            }
-        }
-        /// <summary>
-        ///   Looks up a localized string similar to Download cancelled..
-        /// </summary>
-        public static string tr_err_download_cancelled {
-            get {
-                return ResourceManager.GetString("tr_err_download_cancelled", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Download failed from all sources.
-        /// </summary>
-        public static string tr_err_download_all_sources {
-            get {
-                return ResourceManager.GetString("tr_err_download_all_sources", resourceCulture);
-            }
-        }
 
         /// <summary>
         ///   Looks up a localized string similar to Settings.
@@ -1716,14 +1343,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
             }
         }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Current: {0}.
-        /// </summary>
-        public static string settings_hotkey_current {
-            get {
-                return ResourceManager.GetString("settings_hotkey_current", resourceCulture);
-            }
-        }
 
         /// <summary>
         ///   Looks up a localized string similar to Include at least one modifier (Ctrl / Alt / Shift / Win)..
@@ -2000,59 +1619,11 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
             }
         }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Unload HyMT model from memory.
-        /// </summary>
-        public static string opt_unload_hymt_label {
-            get {
-                return ResourceManager.GetString("opt_unload_hymt_label", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Check and save to free process-wide GGUF weights until next translate..
-        /// </summary>
-        public static string opt_unload_hymt_desc {
-            get {
-                return ResourceManager.GetString("opt_unload_hymt_desc", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to HyMT idle auto-unload (minutes).
-        /// </summary>
-        public static string opt_hymt_idle_unload_label {
-            get {
-                return ResourceManager.GetString("opt_hymt_idle_unload_label", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Free the cached GGUF after this many idle minutes; 0 = never (max 240)..
-        /// </summary>
-        public static string opt_hymt_idle_unload_desc {
-            get {
-                return ResourceManager.GetString("opt_hymt_idle_unload_desc", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to HyMT model unloaded..
-        /// </summary>
-        public static string opt_unload_hymt_done {
-            get {
-                return ResourceManager.GetString("opt_unload_hymt_done", resourceCulture);
-            }
-        }
 
-        /// <summary>
-        ///   Looks up a localized string similar to Unload model now.
-        /// </summary>
-        public static string settings_unload_hymt {
-            get {
-                return ResourceManager.GetString("settings_unload_hymt", resourceCulture);
-            }
-        }
 
         public static string tr_cancel_busy {
             get {
@@ -2175,27 +1746,16 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
 
         internal static string pin_saved => ResourceManager.GetString("pin_saved", resourceCulture);
 
-        internal static string opt_tr_provider_tencent => ResourceManager.GetString("opt_tr_provider_tencent", resourceCulture);
 
-        internal static string opt_tr_tencent_id_label => ResourceManager.GetString("opt_tr_tencent_id_label", resourceCulture);
 
-        internal static string opt_tr_tencent_id_desc => ResourceManager.GetString("opt_tr_tencent_id_desc", resourceCulture);
 
-        internal static string opt_tr_tencent_key_label => ResourceManager.GetString("opt_tr_tencent_key_label", resourceCulture);
 
-        internal static string opt_tr_tencent_key_desc => ResourceManager.GetString("opt_tr_tencent_key_desc", resourceCulture);
 
-        internal static string opt_tr_tencent_key_placeholder => ResourceManager.GetString("opt_tr_tencent_key_placeholder", resourceCulture);
 
-        internal static string opt_tr_tencent_region_label => ResourceManager.GetString("opt_tr_tencent_region_label", resourceCulture);
 
-        internal static string opt_tr_tencent_region_desc => ResourceManager.GetString("opt_tr_tencent_region_desc", resourceCulture);
 
-        internal static string tr_err_tencent => ResourceManager.GetString("tr_err_tencent", resourceCulture);
 
-        internal static string tr_err_tencent_key => ResourceManager.GetString("tr_err_tencent_key", resourceCulture);
 
-        internal static string tr_err_tencent_lang => ResourceManager.GetString("tr_err_tencent_lang", resourceCulture);
 
         internal static string settings_section_interface => ResourceManager.GetString("settings_section_interface", resourceCulture);
 
@@ -2221,19 +1781,12 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
 
         internal static string settings_save_failed => ResourceManager.GetString("settings_save_failed", resourceCulture);
 
-        internal static string opt_tr_provider_bilibili => ResourceManager.GetString("opt_tr_provider_bilibili", resourceCulture);
 
-        internal static string opt_tr_bilibili_model_label => ResourceManager.GetString("opt_tr_bilibili_model_label", resourceCulture);
 
-        internal static string opt_tr_bilibili_model_desc => ResourceManager.GetString("opt_tr_bilibili_model_desc", resourceCulture);
 
-        internal static string opt_tr_direct_image_label => ResourceManager.GetString("opt_tr_direct_image_label", resourceCulture);
 
-        internal static string opt_tr_direct_image_desc => ResourceManager.GetString("opt_tr_direct_image_desc", resourceCulture);
 
-        internal static string tr_busy_vision => ResourceManager.GetString("tr_busy_vision", resourceCulture);
 
-        internal static string tr_status_vision_done => ResourceManager.GetString("tr_status_vision_done", resourceCulture);
 
         internal static string opt_tr_provider_firefox_nmt => ResourceManager.GetString("opt_tr_provider_firefox_nmt", resourceCulture);
 
@@ -2324,6 +1877,10 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         internal static string settings_local_api_copy_imme => ResourceManager.GetString("settings_local_api_copy_imme", resourceCulture);
 
         internal static string settings_local_api_copy_deeplx => ResourceManager.GetString("settings_local_api_copy_deeplx", resourceCulture);
+
+        internal static string settings_local_api_auth_hint => ResourceManager.GetString("settings_local_api_auth_hint", resourceCulture);
+
+        internal static string msg_beautify_failed_fallback => ResourceManager.GetString("msg_beautify_failed_fallback", resourceCulture);
 
         internal static string settings_local_api_pending_save => ResourceManager.GetString("settings_local_api_pending_save", resourceCulture);
 
@@ -2479,6 +2036,15 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         public static string settings_history_cleared {
             get {
                 return ResourceManager.GetString("settings_history_cleared", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Could not clear screenshot history (another process may be using it). Nothing was deleted; please try again..
+        /// </summary>
+        public static string settings_history_clear_failed {
+            get {
+                return ResourceManager.GetString("settings_history_clear_failed", resourceCulture);
             }
         }
 

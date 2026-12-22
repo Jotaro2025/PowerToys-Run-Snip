@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 
 using Community.PowerToys.Run.Plugin.Snip.Models;
 using Community.PowerToys.Run.Plugin.Snip.Services;
@@ -130,9 +131,14 @@ public class ScreenshotHistoryStoreTests
         Assert.HasCount(1, _store.List());
         Assert.IsNull(_store.GetImagePng(first.Id));
 
-        Assert.AreEqual(1, _store.Clear());
+        Assert.IsTrue(_store.Clear());
         Assert.HasCount(0, _store.List());
-        Assert.HasCount(0, Directory.EnumerateFiles(_directory).ToList());
+
+        // Only the (now empty) index remains: it carries the bumped
+        // generation that stops queued recordings writing history back.
+        var remaining = Directory.EnumerateFiles(_directory).ToList();
+        Assert.HasCount(1, remaining);
+        Assert.AreEqual("index.json", Path.GetFileName(remaining[0]));
     }
 
     [TestMethod]
@@ -151,10 +157,11 @@ public class ScreenshotHistoryStoreTests
         AddEntry(4, DateTimeOffset.UtcNow);
         File.WriteAllText(Path.Combine(_directory, "index.json"), "{ not json");
 
+        // Listing alone sweeps the now-orphaned ciphertext instead of
+        // leaving undecryptable screenshot blobs behind until a recording.
         Assert.HasCount(0, _store.List());
+        Assert.HasCount(0, Directory.EnumerateFiles(_directory, "*.img").ToList());
 
-        // Next record sweeps the now-orphaned ciphertext instead of leaving
-        // undecryptable screenshot blobs behind forever.
         AddEntry(5, DateTimeOffset.UtcNow);
         Assert.HasCount(1, Directory.EnumerateFiles(_directory, "*.img").ToList());
     }
@@ -234,6 +241,522 @@ public class ScreenshotHistoryStoreTests
             ScreenshotHistoryStore.SelectEvictions(entries, maxEntries: 50, maxTotalBytes: 1000).ToList());
     }
 
+    [TestMethod]
+    public void OnlyFreshCapturesAreRecorded()
+    {
+        Assert.IsTrue(ScreenshotHistoryStore.IsRecordableOrigin(ImageEditOrigin.Capture));
+        Assert.IsFalse(ScreenshotHistoryStore.IsRecordableOrigin(ImageEditOrigin.Clipboard));
+        Assert.IsFalse(ScreenshotHistoryStore.IsRecordableOrigin(ImageEditOrigin.File));
+        Assert.IsFalse(ScreenshotHistoryStore.IsRecordableOrigin(ImageEditOrigin.History));
+
+        foreach (var origin in new[] { ImageEditOrigin.Clipboard, ImageEditOrigin.File, ImageEditOrigin.History })
+        {
+            Assert.IsNull(_store.Add([1, 2, 3], [4], 10, 10, origin), $"{origin} must not be recorded");
+        }
+
+        Assert.HasCount(0, _store.List());
+    }
+
+    [TestMethod]
+    public void EmptyThumbnailIsNotRecorded()
+    {
+        Assert.IsNull(_store.Add([1, 2, 3], [], 10, 10, ImageEditOrigin.Capture));
+        Assert.HasCount(0, _store.List());
+    }
+
+    [TestMethod]
+    public void OverLimitImagesAreNotRecorded()
+    {
+        // Same caps as the reopen path (ImageFileLoader): 100 MP total,
+        // 32767 px per edge; the boundary itself is still reopenable.
+        Assert.IsTrue(ScreenshotHistoryStore.IsWithinPixelLimits(10_000, 10_000));
+        Assert.IsTrue(ScreenshotHistoryStore.IsWithinPixelLimits(ImageFileLoader.MaxImageEdge, 1));
+        Assert.IsFalse(ScreenshotHistoryStore.IsWithinPixelLimits(10_001, 10_000));
+        Assert.IsFalse(ScreenshotHistoryStore.IsWithinPixelLimits(ImageFileLoader.MaxImageEdge + 1, 1));
+        Assert.IsFalse(ScreenshotHistoryStore.IsWithinPixelLimits(0, 10));
+
+        // A >100 MP scrolling stitch must not become an unopenable entry.
+        Assert.IsNull(_store.Add([1], [2], 2_000, 60_000, ImageEditOrigin.Capture));
+        Assert.IsNull(_store.Add([1], [2], ImageFileLoader.MaxImageEdge + 1, 10, ImageEditOrigin.Capture));
+        Assert.HasCount(0, _store.List());
+        Assert.IsFalse(Directory.Exists(_directory) && Directory.EnumerateFiles(_directory, "*.img").Any());
+
+        // Exactly at the cap still records.
+        Assert.IsNotNull(_store.Add([1], [2], 10_000, 10_000, ImageEditOrigin.Capture));
+        Assert.HasCount(1, _store.List());
+    }
+
+    [TestMethod]
+    public void LegacyOverLimitEntryIsDroppedFromList()
+    {
+        Directory.CreateDirectory(_directory);
+        string id = Guid.NewGuid().ToString("N");
+        File.WriteAllBytes(Path.Combine(_directory, id + ".img"), [1]);
+        File.WriteAllText(
+            Path.Combine(_directory, "index.json"),
+            $$"""
+            {"Version":1,"Entries":[{"Id":"{{id}}","CreatedUtc":"2026-01-01T00:00:00+00:00","PixelWidth":2000,"PixelHeight":60000,"ByteSize":1,"ThumbnailByteSize":0,"Sha256":"deadbeef","Origin":0}]}
+            """);
+
+        Assert.HasCount(0, _store.List(), "unopenable legacy entries are not listed");
+        Assert.IsFalse(
+            File.Exists(Path.Combine(_directory, id + ".img")),
+            "listing sweeps the dropped entry's orphan ciphertext");
+        Assert.IsFalse(
+            File.ReadAllText(Path.Combine(_directory, "index.json")).Contains("Sha256", StringComparison.Ordinal),
+            "listing also erases the legacy fingerprint");
+    }
+
+    [TestMethod]
+    public void IndexStoresNoImageHashAndLegacyIndexStillLoads()
+    {
+        var entry = AddEntry(9, DateTimeOffset.UtcNow);
+        string indexPath = Path.Combine(_directory, "index.json");
+        string index = File.ReadAllText(indexPath);
+        Assert.IsFalse(index.Contains("Sha256", StringComparison.Ordinal), "index must not carry an image fingerprint");
+
+        // Rewrite as a legacy index (hash field present, no generation):
+        // it must still load, and the next save drops the fingerprint.
+        string legacy = index.Replace(
+            "\"Origin\":0",
+            "\"Sha256\":\"0123456789abcdef\",\"Origin\":0",
+            StringComparison.Ordinal);
+        Assert.AreNotEqual(index, legacy, "test setup: legacy field injected");
+        File.WriteAllText(indexPath, legacy);
+
+        var reopened = new ScreenshotHistoryStore(_directory);
+        Assert.HasCount(1, reopened.List());
+        Assert.AreEqual(entry.Id, reopened.List()[0].Id);
+
+        // The fingerprint is erased proactively by the first locked load
+        // (List above), not left on disk until some later save.
+        Assert.IsFalse(
+            File.ReadAllText(indexPath).Contains("Sha256", StringComparison.Ordinal),
+            "loading a legacy index rewrites it without the fingerprint");
+
+        AddEntry(10, DateTimeOffset.UtcNow.AddMinutes(1));
+        Assert.IsFalse(
+            File.ReadAllText(indexPath).Contains("Sha256", StringComparison.Ordinal),
+            "saving keeps the index fingerprint-free");
+    }
+
+    [TestMethod]
+    public void QueuedRecordingIsDiscardedAfterClear()
+    {
+        AddEntry(1, DateTimeOffset.UtcNow);
+        long queuedGeneration = _store.SnapshotGeneration();
+
+        Assert.IsTrue(_store.Clear());
+
+        // The recording queued before the clear must not write history back.
+        Assert.IsNull(_store.Add(
+            [7, 7, 7], [1], 10, 10, ImageEditOrigin.Capture, expectedGeneration: queuedGeneration));
+        Assert.HasCount(0, _store.List());
+
+        // A recording queued after the clear records normally.
+        Assert.IsNotNull(_store.Add(
+            [7, 7, 7], [1], 10, 10, ImageEditOrigin.Capture, expectedGeneration: _store.SnapshotGeneration()));
+        Assert.HasCount(1, _store.List());
+    }
+
+    [TestMethod]
+    public void QueuedRecordingIsDiscardedAfterInvalidate()
+    {
+        long queuedGeneration = _store.SnapshotGeneration();
+        Assert.IsTrue(_store.InvalidatePendingAdds());
+
+        Assert.IsNull(_store.Add(
+            [7, 7, 7], [1], 10, 10, ImageEditOrigin.Capture, expectedGeneration: queuedGeneration));
+        Assert.HasCount(0, _store.List());
+        Assert.IsNotNull(_store.Add(
+            [7, 7, 7], [1], 10, 10, ImageEditOrigin.Capture, expectedGeneration: _store.SnapshotGeneration()));
+    }
+
+    [TestMethod]
+    public void GenerationSurvivesNewStoreInstance()
+    {
+        // Cross-process: another instance (process) clearing must invalidate
+        // this instance's queued recording via the persisted generation.
+        AddEntry(1, DateTimeOffset.UtcNow);
+        long queuedGeneration = _store.SnapshotGeneration();
+
+        var other = new ScreenshotHistoryStore(_directory);
+        Assert.IsTrue(other.Clear());
+
+        Assert.IsNull(_store.Add(
+            [7, 7, 7], [1], 10, 10, ImageEditOrigin.Capture, expectedGeneration: queuedGeneration));
+        Assert.HasCount(0, _store.List());
+    }
+
+    [TestMethod]
+    public void DeleteUpdatesIndexEvenWhenFileIsLocked()
+    {
+        var entry = AddEntry(3, DateTimeOffset.UtcNow);
+        string imagePath = Path.Combine(_directory, entry.Id + ".img");
+
+        using (new FileStream(imagePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            // Index first, files second: the entry is gone even though the
+            // locked ciphertext cannot be deleted yet.
+            Assert.IsTrue(_store.Delete(entry.Id));
+            Assert.HasCount(0, _store.List());
+            Assert.IsTrue(File.Exists(imagePath), "locked file remains as a sweepable orphan");
+        }
+
+        // The next listing sweeps the orphan (no recording needed).
+        Assert.HasCount(0, _store.List());
+        Assert.IsFalse(File.Exists(imagePath));
+
+        AddEntry(4, DateTimeOffset.UtcNow.AddMinutes(1));
+        Assert.HasCount(1, Directory.EnumerateFiles(_directory, "*.img").ToList());
+    }
+
+    [TestMethod]
+    public void ClearUpdatesIndexEvenWhenFileIsLocked()
+    {
+        var entry = AddEntry(3, DateTimeOffset.UtcNow);
+        long queuedGeneration = _store.SnapshotGeneration();
+        string imagePath = Path.Combine(_directory, entry.Id + ".img");
+
+        using (new FileStream(imagePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.IsTrue(_store.Clear());
+            Assert.HasCount(0, _store.List());
+        }
+
+        Assert.IsNull(_store.Add(
+            [7, 7, 7], [1], 10, 10, ImageEditOrigin.Capture, expectedGeneration: queuedGeneration));
+    }
+
+    [TestMethod]
+    public void CrossProcessLockTimeoutFailsSoft()
+    {
+        var entry = AddEntry(5, DateTimeOffset.UtcNow);
+        var impatient = new ScreenshotHistoryStore(_directory, TimeSpan.FromMilliseconds(200));
+
+        using var acquired = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var holder = new Thread(() =>
+        {
+            using var mutex = new Mutex(false, _store.MutexName);
+            mutex.WaitOne();
+            acquired.Set();
+            release.Wait();
+            mutex.ReleaseMutex();
+        });
+        holder.Start();
+        try
+        {
+            Assert.IsTrue(acquired.Wait(TimeSpan.FromSeconds(10)));
+            Assert.IsFalse(impatient.Delete(entry.Id), "delete times out instead of blocking");
+            Assert.HasCount(0, impatient.List(), "list times out instead of blocking");
+            Assert.IsFalse(impatient.Clear(), "clear reports failure on timeout, not a cleared history");
+            Assert.IsFalse(
+                impatient.InvalidatePendingAdds(),
+                "invalidate reports failure when the bump cannot be persisted");
+        }
+        finally
+        {
+            release.Set();
+            holder.Join();
+        }
+
+        Assert.HasCount(1, _store.List(), "the timed-out clear deleted nothing");
+        Assert.IsTrue(_store.Delete(entry.Id), "works again once the peer releases the lock");
+    }
+
+    [TestMethod]
+    public void AbandonedCrossProcessLockIsRecovered()
+    {
+        var abandoner = new Thread(() =>
+        {
+            var mutex = new Mutex(false, _store.MutexName);
+            mutex.WaitOne();
+            // Exit without releasing: the mutex is abandoned, as when a
+            // peer process dies mid-operation.
+        });
+        abandoner.Start();
+        abandoner.Join();
+
+        Assert.IsNotNull(AddEntry(6, DateTimeOffset.UtcNow));
+        Assert.HasCount(1, _store.List());
+    }
+
+    [TestMethod]
+    public void IndexContainsLegacyFingerprintDetectsShaField()
+    {
+        Assert.IsTrue(ScreenshotHistoryStore.IndexContainsLegacyFingerprint(
+            """{"Entries":[{"Sha256":"abc"}]}"""));
+        Assert.IsTrue(ScreenshotHistoryStore.IndexContainsLegacyFingerprint(
+            """{"Entries":[{"sha256":"abc"}]}"""));
+        Assert.IsFalse(ScreenshotHistoryStore.IndexContainsLegacyFingerprint(
+            """{"Version":1,"Generation":2,"Entries":[]}"""));
+    }
+
+    [TestMethod]
+    public void ListSweepsOrphansButKeepsUnrelatedFiles()
+    {
+        var entry = AddEntry(1, DateTimeOffset.UtcNow);
+        string orphanImg = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".img");
+        string orphanThumb = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".thumb");
+        string orphanTmp = Path.Combine(_directory, "index.json.deadbeef.tmp");
+        string unrelated = Path.Combine(_directory, "keep.txt");
+        File.WriteAllBytes(orphanImg, [1]);
+        File.WriteAllBytes(orphanThumb, [1]);
+        File.WriteAllBytes(orphanTmp, [1]);
+        File.WriteAllText(unrelated, "not history data");
+
+        Assert.HasCount(1, _store.List());
+        Assert.IsFalse(File.Exists(orphanImg), "orphan image swept on List");
+        Assert.IsFalse(File.Exists(orphanThumb), "orphan thumbnail swept on List");
+        Assert.IsFalse(File.Exists(orphanTmp), "orphan temp swept on List");
+        Assert.IsTrue(File.Exists(unrelated), "unrelated files are never touched");
+        Assert.IsTrue(File.Exists(Path.Combine(_directory, entry.Id + ".img")));
+    }
+
+    [TestMethod]
+    public void ClearSweepsOrphansEvenWhenIndexIsEmpty()
+    {
+        Directory.CreateDirectory(_directory);
+        string orphan = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".img");
+        File.WriteAllBytes(orphan, [1]);
+
+        Assert.IsTrue(_store.Clear());
+        Assert.IsFalse(File.Exists(orphan), "clear removes orphan ciphertext too");
+        Assert.HasCount(0, _store.List());
+    }
+
+    [TestMethod]
+    public void SingleEntryOverByteCapIsNotRecorded()
+    {
+        var capped = new ScreenshotHistoryStore(_directory, TimeSpan.FromSeconds(5), maxTotalBytes: 10_000);
+
+        // Original + thumbnail alone over the cap: not recorded at all,
+        // consistent with the total cap (no single-entry exemption).
+        Assert.IsNull(capped.Add(new byte[9_000], new byte[2_000], 100, 80, ImageEditOrigin.Capture));
+        Assert.HasCount(0, capped.List());
+        Assert.IsFalse(
+            Directory.Exists(_directory) && Directory.EnumerateFiles(_directory, "*.img").Any(),
+            "an over-cap entry leaves no files behind");
+
+        // Within the cap records normally.
+        Assert.IsNotNull(capped.Add(new byte[6_000], new byte[3_000], 100, 80, ImageEditOrigin.Capture));
+        Assert.HasCount(1, capped.List());
+    }
+
+    [TestMethod]
+    public void ListPrunesLegacyEntriesByActualFileSize()
+    {
+        // Index claims 1 byte per entry; the files are really 6000 bytes
+        // each. The 10000-byte cap must be enforced against reality.
+        var capped = new ScreenshotHistoryStore(_directory, TimeSpan.FromSeconds(5), maxTotalBytes: 10_000);
+        var ids = WriteLegacyEntries(count: 3, claimedByteSize: 1, actualFileBytes: 6_000);
+
+        var entries = capped.List();
+        Assert.HasCount(1, entries, "18000 actual bytes over a 10000 cap prunes oldest first");
+        Assert.AreEqual(ids[^1], entries[0].Id, "the newest entry survives");
+        Assert.IsFalse(File.Exists(Path.Combine(_directory, ids[0] + ".img")));
+        Assert.IsFalse(File.Exists(Path.Combine(_directory, ids[1] + ".img")));
+        Assert.IsTrue(File.Exists(Path.Combine(_directory, ids[2] + ".img")));
+        string index = File.ReadAllText(Path.Combine(_directory, "index.json"));
+        Assert.IsFalse(index.Contains(ids[0], StringComparison.Ordinal), "prune is persisted");
+        Assert.IsFalse(index.Contains(ids[1], StringComparison.Ordinal), "prune is persisted");
+    }
+
+    [TestMethod]
+    public void ListPrunesSingleLegacyEntryOverByteCap()
+    {
+        var capped = new ScreenshotHistoryStore(_directory, TimeSpan.FromSeconds(5), maxTotalBytes: 10_000);
+        var ids = WriteLegacyEntries(count: 1, claimedByteSize: 1, actualFileBytes: 15_000);
+
+        Assert.HasCount(0, capped.List(), "a single legacy entry over the cap is pruned, not kept");
+        Assert.IsFalse(File.Exists(Path.Combine(_directory, ids[0] + ".img")));
+    }
+
+    [TestMethod]
+    public void ListPrunesLegacyEntriesOverCountCap()
+    {
+        var ids = WriteLegacyEntries(
+            count: ScreenshotHistoryStore.MaxEntries + 5,
+            claimedByteSize: 1,
+            actualFileBytes: 1);
+
+        var entries = _store.List();
+        Assert.HasCount(ScreenshotHistoryStore.MaxEntries, entries);
+        Assert.AreEqual(ids[^1], entries[0].Id, "newest first");
+        Assert.AreEqual(ids[5], entries[^1].Id, "the five oldest were pruned");
+        Assert.HasCount(
+            ScreenshotHistoryStore.MaxEntries,
+            Directory.EnumerateFiles(_directory, "*.img").ToList());
+    }
+
+    [TestMethod]
+    public void SelectEvictionsUsesEffectiveSizesAndSaturates()
+    {
+        var entries = new List<ScreenshotHistoryEntry>
+        {
+            MakeEntry("a", byteSize: 1),
+            MakeEntry("b", byteSize: 1),
+            MakeEntry("c", byteSize: 1),
+        };
+
+        // Claimed sizes fit, effective (actual) sizes do not.
+        CollectionAssert.AreEqual(
+            new[] { "a", "b" },
+            ScreenshotHistoryStore.SelectEvictions(
+                entries, maxEntries: 50, maxTotalBytes: 100, protectedId: null, _ => 60).ToArray());
+
+        // Near-long.MaxValue sizes saturate instead of wrapping negative
+        // and reading as within cap.
+        CollectionAssert.AreEqual(
+            new[] { "a", "b" },
+            ScreenshotHistoryStore.SelectEvictions(
+                entries,
+                maxEntries: 50,
+                maxTotalBytes: 100,
+                protectedId: null,
+                _ => long.MaxValue / 2).ToArray());
+    }
+
+    /// <summary>
+    /// Writes a legacy-style index (no generation) plus image files of the
+    /// given actual size, oldest first; returns the entry ids.
+    /// </summary>
+    private List<string> WriteLegacyEntries(int count, long claimedByteSize, int actualFileBytes)
+    {
+        Directory.CreateDirectory(_directory);
+        var ids = new List<string>();
+        var rows = new List<string>();
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        for (int i = 0; i < count; i++)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            ids.Add(id);
+            File.WriteAllBytes(Path.Combine(_directory, id + ".img"), new byte[actualFileBytes]);
+            string created = start.AddMinutes(i).ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+            rows.Add(
+                $$"""{"Id":"{{id}}","CreatedUtc":"{{created}}","PixelWidth":100,"PixelHeight":80,"ByteSize":{{claimedByteSize}},"ThumbnailByteSize":0,"Origin":0}""");
+        }
+
+        File.WriteAllText(
+            Path.Combine(_directory, "index.json"),
+            $$"""{"Version":1,"Entries":[{{string.Join(",", rows)}}]}""");
+        return ids;
+    }
+
+    [TestMethod]
+    public void ResolveHistoryEnabledDecisionMatrix()
+    {
+        // Never set / explicitly off: off.
+        Assert.IsFalse(SnipSettingsPersister.ResolveHistoryEnabled(null, migrationDone: false, hasExistingEntries: true));
+        Assert.IsFalse(SnipSettingsPersister.ResolveHistoryEnabled(false, migrationDone: false, hasExistingEntries: true));
+        Assert.IsFalse(SnipSettingsPersister.ResolveHistoryEnabled(false, migrationDone: true, hasExistingEntries: true));
+
+        // Legacy true (possibly the auto-written old default): kept only
+        // when the user actually has history entries.
+        Assert.IsFalse(SnipSettingsPersister.ResolveHistoryEnabled(true, migrationDone: false, hasExistingEntries: false));
+        Assert.IsTrue(SnipSettingsPersister.ResolveHistoryEnabled(true, migrationDone: false, hasExistingEntries: true));
+
+        // After migration a persisted true is an explicit opt-in.
+        Assert.IsTrue(SnipSettingsPersister.ResolveHistoryEnabled(true, migrationDone: true, hasExistingEntries: false));
+    }
+
+    [TestMethod]
+    public void HistoryDefaultMigrationResolvesAndPersistsMarker()
+    {
+        // Legacy true, no entries: resolves off and persists decision+marker.
+        string path = WriteSettingsFile("""{ "Key": "HistoryEnabled", "Value": true }""");
+        try
+        {
+            var settings = new SnipSettings { HistoryEnabled = true };
+            Assert.IsFalse(SnipSettingsPersister.MigrateLegacyHistoryDefault(settings, () => false, path));
+            Assert.IsFalse(settings.HistoryEnabled);
+
+            var state = SnipSettingsPersister.ReadPersistedHistoryState(path);
+            Assert.IsTrue(state.PluginEntryFound);
+            Assert.AreEqual<bool?>(false, state.Enabled);
+            Assert.IsTrue(state.MigrationDone);
+
+            // Explicit opt-in after migration sticks even with no entries.
+            Assert.IsTrue(SnipSettingsPersister.TryPatchPowerToysRunSettings(
+                [SnipSettingsPersister.OptionPatch.Bool("HistoryEnabled", true)], path));
+            settings.HistoryEnabled = false;
+            Assert.IsTrue(SnipSettingsPersister.MigrateLegacyHistoryDefault(settings, () => false, path));
+            Assert.IsTrue(settings.HistoryEnabled);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
+    public void HistoryDefaultMigrationKeepsLegacyUserWithEntries()
+    {
+        string path = WriteSettingsFile("""{ "Key": "HistoryEnabled", "Value": true }""");
+        try
+        {
+            var settings = new SnipSettings { HistoryEnabled = true };
+            Assert.IsTrue(SnipSettingsPersister.MigrateLegacyHistoryDefault(settings, () => true, path));
+            Assert.IsTrue(settings.HistoryEnabled);
+            Assert.IsTrue(SnipSettingsPersister.ReadPersistedHistoryState(path).MigrationDone);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
+    public void HistoryDefaultMigrationMissingKeyStaysOff()
+    {
+        string path = WriteSettingsFile("""{ "Key": "CopyAfterCapture", "Value": true }""");
+        try
+        {
+            // Stale in-memory legacy default must not survive migration.
+            var settings = new SnipSettings { HistoryEnabled = true };
+            Assert.IsFalse(SnipSettingsPersister.MigrateLegacyHistoryDefault(settings, () => true, path));
+            Assert.IsFalse(settings.HistoryEnabled);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
+    public void HistoryDefaultMigrationWithoutPluginEntryTrustsMemory()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "snip-history-migration-" + Guid.NewGuid().ToString("N") + ".json");
+        var settings = new SnipSettings { HistoryEnabled = true };
+        Assert.IsTrue(
+            SnipSettingsPersister.MigrateLegacyHistoryDefault(settings, () => false, path),
+            "no settings file yet: explicit in-memory opt-in is not undone");
+        Assert.IsFalse(new SnipSettings().HistoryEnabled, "history is opt-in by default");
+    }
+
+    [TestMethod]
+    public void SettingsWindowSaveWritesHistoryMarker()
+    {
+        var patches = SnipSettingsPersister.BuildPatchesFromSettings(new SnipSettings());
+        Assert.IsTrue(patches.Any(p => p.Key == "HistoryEnabled" && p.BoolValue == false));
+        Assert.IsTrue(patches.Any(p =>
+            p.Key == SnipSettingsPersister.HistoryOptInVersionKey
+            && p.NumberValue == SnipSettingsPersister.CurrentHistoryOptInVersion));
+    }
+
+    private static string WriteSettingsFile(string optionsJson)
+    {
+        string path = Path.Combine(
+            Path.GetTempPath(), "snip-history-migration-" + Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllText(
+            path,
+            $$"""
+            {"plugins":[{"Id":"{{SnipSettingsPersister.PluginId}}","AdditionalOptions":[{{optionsJson}}]}]}
+            """);
+        return path;
+    }
+
     private static ScreenshotHistoryEntry MakeEntry(string id, long byteSize) => new ScreenshotHistoryEntry
     {
         Id = id,
@@ -242,7 +765,6 @@ public class ScreenshotHistoryStoreTests
         PixelHeight = 10,
         ByteSize = byteSize,
         ThumbnailByteSize = 0,
-        Sha256 = id,
         Origin = ImageEditOrigin.Capture,
     };
 }

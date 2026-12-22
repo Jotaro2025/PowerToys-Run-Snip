@@ -42,15 +42,26 @@ public sealed class SnipSettings
     public int JpegQuality { get; set; } = 92;
 
     /// <summary>
-    /// Keep confirmed/saved/copied images in the local screenshot history
-    /// (most recent 50, DPAPI-encrypted under LocalAppData; see
-    /// <see cref="Services.ScreenshotHistoryStore"/>). Default on, like the
-    /// translation memory: storage is local-only and encrypted, capped, and
-    /// clearable/disableable in settings — but it does persist screenshots to
-    /// disk, so the settings description says so plainly. Turning it off stops
-    /// new recording; existing entries stay until cleared.
+    /// Keep newly captured images in the local screenshot history (most
+    /// recent 50, DPAPI-encrypted under LocalAppData; see
+    /// <see cref="Services.ScreenshotHistoryStore"/>). Default OFF: history
+    /// persists screenshots to disk, so it is opt-in — a fresh install and
+    /// an upgrade whose settings never explicitly enabled it record
+    /// nothing. Only fresh captures are recorded; clipboard images, opened
+    /// files and reopened history entries are not. DPAPI CurrentUser keeps
+    /// the files from other Windows users / offline disk reads, but any
+    /// process running as the same user can decrypt them, so this is not
+    /// protection against same-user code. Turning it off stops new
+    /// recording (including captures already queued for recording);
+    /// existing entries stay until cleared. Legacy persisted values are
+    /// migrated by
+    /// <see cref="Services.SnipSettingsPersister.MigrateLegacyHistoryDefault"/>:
+    /// older versions wrote the then-default <c>true</c> into settings on
+    /// any settings save, which is indistinguishable from an explicit
+    /// opt-in, so a legacy <c>true</c> is only kept when history entries
+    /// already exist.
     /// </summary>
-    public bool HistoryEnabled { get; set; } = true;
+    public bool HistoryEnabled { get; set; }
 
     /// <summary>Delay before the capture starts, giving PowerToys Run time to hide.</summary>
     public int CaptureDelayMs { get; set; } = 150;

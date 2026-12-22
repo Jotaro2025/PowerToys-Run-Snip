@@ -54,6 +54,7 @@ public sealed class SnipToolbar : Border
     private readonly ToolbarButton? _saveButton;
     private readonly Border _aspectChip;
     private readonly TextBlock _aspectChipText;
+    private readonly WrapPanel _root;
     private string _tipCancelDefault = string.Empty;
     private string _tipDoneDefault = string.Empty;
     private string _tipSaveDefault = string.Empty;
@@ -75,7 +76,12 @@ public sealed class SnipToolbar : Border
         BorderBrush = new SolidColorBrush(Color.FromArgb(40, 200, 200, 210));
         BorderThickness = new Thickness(0.5);
 
-        var root = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        // WrapPanel (not a single-row StackPanel): the full toolbar is
+        // ~1100 DIP wide, wider than a small / high-DPI-scaled monitor.
+        // ConstrainToViewport caps the width so groups wrap to extra rows
+        // instead of running off-screen with Confirm/Cancel unreachable.
+        var root = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _root = root;
         Child = root;
 
         var toolGroup = CreateGroup(out var tools);
@@ -338,6 +344,61 @@ public sealed class SnipToolbar : Border
     public double CurrentStrokeWidth { get; private set; }
 
     public MosaicEffectKind CurrentMosaicEffect { get; private set; } = MosaicEffectKind.Pixelate;
+
+    /// <summary>
+    /// Fits the toolbar into <paramref name="viewport"/> (the monitor area
+    /// in DIP): groups wrap to additional rows at the viewport width, and
+    /// if even the wrapped toolbar is taller than the viewport (or a
+    /// single group is wider than it), the whole toolbar scales down.
+    /// Call before measuring/positioning. An invalid viewport resets to
+    /// the natural single-row size.
+    /// </summary>
+    internal void ConstrainToViewport(Size viewport)
+    {
+        LayoutTransform = null;
+        if (!double.IsFinite(viewport.Width) || !double.IsFinite(viewport.Height)
+            || viewport.Width <= 0 || viewport.Height <= 0)
+        {
+            _root.MaxWidth = double.PositiveInfinity;
+            InvalidateMeasure();
+            Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            return;
+        }
+
+        double availableWidth = Math.Max(160, viewport.Width - 16);
+        double availableHeight = Math.Max(80, viewport.Height - 16);
+        // Minus this Border's horizontal padding/border, so the wrapped
+        // toolbar's total width stays inside the available width.
+        _root.MaxWidth = Math.Max(144, availableWidth - 17);
+        InvalidateMeasure();
+        Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double scale = ComputeFitScale(DesiredSize, new Size(availableWidth, availableHeight));
+        if (scale < 0.999)
+        {
+            LayoutTransform = new ScaleTransform(scale, scale);
+            InvalidateMeasure();
+            Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        }
+    }
+
+    /// <summary>
+    /// Uniform scale that fits <paramref name="desired"/> inside
+    /// <paramref name="available"/>, never above 1 and never below 0.35
+    /// (below that the buttons stop being usable targets; a slight
+    /// overflow on a postage-stamp viewport beats an unreadable toolbar).
+    /// </summary>
+    internal static double ComputeFitScale(Size desired, Size available)
+    {
+        if (!double.IsFinite(desired.Width) || !double.IsFinite(desired.Height)
+            || desired.Width <= 0 || desired.Height <= 0
+            || available.Width <= 0 || available.Height <= 0)
+        {
+            return 1.0;
+        }
+
+        double scale = Math.Min(available.Width / desired.Width, available.Height / desired.Height);
+        return Math.Clamp(scale, 0.35, 1.0);
+    }
 
     public void NotifyHistory(int undoCount, int redoCount)
     {

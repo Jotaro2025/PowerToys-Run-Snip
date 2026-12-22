@@ -424,6 +424,14 @@ public partial class Main
 
     public void UpdateSettings(PowerLauncherPluginSettings settings)
     {
+        // The host can deliver a queued settings change after Dispose;
+        // applying it would resurrect the hotkey service, the snip STA and
+        // the local API past shutdown. Init clears _disposed again.
+        if (_disposed)
+        {
+            return;
+        }
+
         var options = settings?.AdditionalOptions;
         if (options == null)
         {
@@ -448,12 +456,29 @@ public partial class Main
             _settings.JpegQuality = (int)Math.Clamp(jpegQuality.Value, 1, 100);
         }
 
-        // Missing option (settings written by an older version) keeps the
-        // current value, which defaults to on for a fresh install.
+        // Screenshot history is opt-in (default off). A persisted true from
+        // a version where it defaulted on is not proof of consent, so the
+        // first UpdateSettings runs the one-shot migration: legacy true is
+        // kept only when history entries already exist, otherwise it is
+        // turned off and marked as decided. Later toggles (including via
+        // the PowerToys Settings page, which bypasses the persister) are
+        // explicit choices; turning it off invalidates queued recordings.
+        bool wasHistoryEnabled = _settings.HistoryEnabled;
         var historyOpt = options.FirstOrDefault(x => x.Key == OptionHistoryEnabled);
         if (historyOpt != null)
         {
             _settings.HistoryEnabled = historyOpt.Value;
+        }
+
+        if (System.Threading.Interlocked.Exchange(ref _historyMigrationDone, 1) == 0)
+        {
+            SnipSettingsPersister.MigrateLegacyHistoryDefault(
+                _settings,
+                () => ScreenshotHistoryStore.Default.Count > 0);
+        }
+        else if (wasHistoryEnabled && !_settings.HistoryEnabled)
+        {
+            ScreenshotHistoryStore.Default.InvalidatePendingAdds();
         }
 
         var delay = options.FirstOrDefault(x => x.Key == OptionCaptureDelayMs)?.NumberValue;
@@ -673,13 +698,28 @@ public partial class Main
         if (unloadFnmt is { Value: true })
         {
             unloadFnmt.Value = false;
-            _ = UnloadFirefoxNmtAsync();
+            SafeFireAndForget.Run(() => UnloadFirefoxNmtAsync(), "Main.UnloadFirefoxNmtAsync", typeof(Main));
+        }
+
+        // Second disposed check at the tail: Dispose may have run while
+        // the options above were being applied (this method can be queued
+        // behind a long settings write). Resurrecting the hotkey service,
+        // update checker or local API past shutdown is exactly what the
+        // entry guard cannot prevent on its own.
+        if (_disposed)
+        {
+            return;
         }
 
         UiLanguageHelper.Apply(_settings.UiLanguage);
         ApplyHotkeyRegistration();
         UpdateChecker.MaybeStart(_settings.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
-        LocalTranslationApi.Apply(_settings);
+
+        // Unless-stopped variant closes the remaining race: if Dispose's
+        // LocalTranslationApi.Stop() lands between the check above and
+        // this call, the apply is refused instead of restarting the
+        // server. Init's authoritative Apply re-enables it.
+        LocalTranslationApi.TryApplyUnlessStopped(_settings);
     }
 
     private async Task UnloadFirefoxNmtAsync()

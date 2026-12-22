@@ -79,6 +79,255 @@ public class ImageFileLoaderTests
     }
 
     [TestMethod]
+    public void ValidateByteCountEnforcesCap()
+    {
+        Assert.AreEqual(ImageLoadError.None, ImageFileLoader.ValidateByteCount(0));
+        Assert.AreEqual(ImageLoadError.None, ImageFileLoader.ValidateByteCount(ImageFileLoader.MaxImageFileBytes));
+        Assert.AreEqual(
+            ImageLoadError.TooLarge,
+            ImageFileLoader.ValidateByteCount(ImageFileLoader.MaxImageFileBytes + 1));
+    }
+
+    [TestMethod]
+    public void TryParseHeaderDimensionsReadsEachSupportedFormat()
+    {
+        AssertHeaderDimensions(MakePngHeader(1920, 1080), 1920, 1080);
+        AssertHeaderDimensions(MakeJpegHeader(1920, 1080), 1920, 1080);
+        AssertHeaderDimensions(MakeWebPVp8xHeader(1920, 1080), 1920, 1080);
+        AssertHeaderDimensions(MakeWebPVp8lHeader(1920, 1080), 1920, 1080);
+        AssertHeaderDimensions(MakeWebPVp8Header(1920, 1080), 1920, 1080);
+        AssertHeaderDimensions(MakeBmpHeader(1920, 1080), 1920, 1080);
+
+        // BITMAPCOREHEADER stores 16-bit dimensions; a negative
+        // BITMAPINFOHEADER height means top-down rows, not a negative size.
+        AssertHeaderDimensions(MakeBmpCoreHeader(640, 480), 640, 480);
+        AssertHeaderDimensions(MakeBmpHeader(1920, -1080), 1920, 1080);
+
+        // VP8 scale bits above the 14-bit dimensions are not part of the size.
+        byte[] scaledVp8 = MakeWebPVp8Header(1920, 1080);
+        scaledVp8[27] |= 0xC0;
+        scaledVp8[29] |= 0xC0;
+        AssertHeaderDimensions(scaledVp8, 1920, 1080);
+
+        // Header values beyond int range still parse (and are then rejected
+        // by the dimension caps, not by an overflow).
+        AssertHeaderDimensions(MakePngHeader(0xFFFFFFFFL, 10), 0xFFFFFFFFL, 10);
+    }
+
+    [TestMethod]
+    public void TryParseJpegDimensionsSkipsSegmentPayloads()
+    {
+        // An APP1 payload containing a fake SOF with huge dimensions (as an
+        // EXIF thumbnail might) must be skipped by segment length; the real
+        // progressive SOF2 after a DHT segment wins.
+        byte[] jpeg =
+        [
+            0xFF, 0xD8, // SOI
+            0xFF, 0xE1, 0x00, 0x0A, // APP1, length 10
+            0xFF, 0xC0, 0x00, 0x11, 0x08, 0xFF, 0xFF, 0xFF, // fake SOF payload
+            0xFF, 0xC4, 0x00, 0x04, 0x00, 0x00, // DHT segment
+            0xFF, 0xFF, 0xFF, 0xC2, 0x00, 0x0B, 0x08, // fill bytes + SOF2
+            0x01, 0xE0, 0x02, 0x80, // height 480, width 640
+            0x01, 0x01, 0x11, 0x00,
+        ];
+        AssertHeaderDimensions(jpeg, 640, 480);
+    }
+
+    [TestMethod]
+    public void TryParseHeaderDimensionsRejectsTruncatedAndMalformedHeaders()
+    {
+        byte[][] malformed =
+        [
+            [],
+            "GIF89a not a supported container"u8.ToArray(),
+            MakePngHeader(1920, 1080).AsSpan(0, 20).ToArray(), // cut inside IHDR height
+            MakePngHeader(0, 1080),
+            MakeJpegHeader(1920, 1080).AsSpan(0, 15).ToArray(), // cut inside SOF width
+            [0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x08], // SOS before any SOF
+            MakeJpegHeader(1920, 0), // height deferred to DNL: no preflight
+            MakeWebPVp8xHeader(1920, 1080).AsSpan(0, 27).ToArray(),
+            MakeWebPVp8lHeader(1920, 1080).AsSpan(0, 24).ToArray(),
+            MakeWebPVp8Header(1920, 1080).AsSpan(0, 29).ToArray(),
+            MakeBmpHeader(1920, 1080).AsSpan(0, 24).ToArray(), // cut inside height
+            MakeBmpHeader(-1920, 1080),
+            MakeBmpHeader(1920, 0),
+        ];
+        foreach (byte[] header in malformed)
+        {
+            Assert.IsFalse(
+                ImageFileLoader.TryParseHeaderDimensions(header, out long width, out long height),
+                "header should not parse: " + Convert.ToHexString(header));
+            Assert.AreEqual(0, width);
+            Assert.AreEqual(0, height);
+        }
+
+        // Corrupted signatures inside an otherwise well-formed header.
+        byte[] png = MakePngHeader(1920, 1080);
+        png[12] = (byte)'X'; // not IHDR
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(png, out _, out _));
+
+        byte[] vp8l = MakeWebPVp8lHeader(1920, 1080);
+        vp8l[20] = 0x00; // not the VP8L signature byte
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(vp8l, out _, out _));
+
+        byte[] vp8 = MakeWebPVp8Header(1920, 1080);
+        vp8[23] = 0x00; // not the VP8 start code
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(vp8, out _, out _));
+
+        byte[] bmp = MakeBmpHeader(1920, 1080);
+        bmp[14] = 13; // no such DIB header size
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(bmp, out _, out _));
+    }
+
+    [TestMethod]
+    public void DecodeBytesRejectsOversizedHeadersBeforeDecoding()
+    {
+        RunOnStaThread(() =>
+        {
+            // Header-only payloads: the decoder could only call these
+            // Unsupported (truncated), so TooLarge proves the header
+            // preflight rejected them before any decoding happened.
+            byte[][] oversized =
+            [
+                MakePngHeader(ImageFileLoader.MaxImageEdge + 1, 10),
+                MakePngHeader(20000, 20000), // within edge cap, over pixel cap
+                MakePngHeader(0xFFFFFFFFL, 0xFFFFFFFFL),
+                MakeJpegHeader(65535, 65535),
+                MakeWebPVp8xHeader(20000, 20000),
+                MakeWebPVp8lHeader(16384, 16384),
+                MakeWebPVp8Header(16383, 16383),
+                MakeBmpHeader(20000, 20000),
+                MakeBmpHeader(int.MaxValue, 10),
+            ];
+            foreach (byte[] header in oversized)
+            {
+                var (bitmap, error) = ImageFileLoader.DecodeBytes(header);
+                Assert.IsNull(bitmap);
+                Assert.AreEqual(
+                    ImageLoadError.TooLarge,
+                    error,
+                    "header should be rejected as too large: " + Convert.ToHexString(header));
+            }
+
+            // A within-cap header with no image data falls through to the
+            // decoder and is rejected there: preflight does not widen or
+            // narrow what a truncated file gets.
+            var (truncatedBitmap, truncatedError) = ImageFileLoader.DecodeBytes(MakePngHeader(1920, 1080));
+            Assert.IsNull(truncatedBitmap);
+            Assert.AreEqual(ImageLoadError.Unsupported, truncatedError);
+        });
+    }
+
+    [TestMethod]
+    public void DecodeBytesRejectsUnparseableHeadersFailClosed()
+    {
+        RunOnStaThread(() =>
+        {
+            // Recognized containers whose header dimensions cannot be
+            // parsed are refused outright; the decoder is never invoked
+            // as a fallback (its allocation would be unbounded until
+            // after the fact).
+            byte[] pngNotIhdr = MakePngHeader(1920, 1080);
+            pngNotIhdr[12] = (byte)'X';
+            byte[] webpBadSignature = MakeWebPVp8lHeader(1920, 1080);
+            webpBadSignature[20] = 0x00;
+            byte[] bmpBadDibSize = MakeBmpHeader(1920, 1080);
+            bmpBadDibSize[14] = 13;
+            byte[][] unparseable =
+            [
+                pngNotIhdr,
+                MakePngHeader(0, 1080),
+                [0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x08], // JPEG SOS before any SOF
+                MakeJpegHeader(1920, 0), // JPEG height deferred to DNL
+                webpBadSignature,
+                bmpBadDibSize,
+                MakeBmpHeader(-1920, 1080),
+            ];
+            foreach (byte[] header in unparseable)
+            {
+                Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(header, out _, out _));
+                var (bitmap, error) = ImageFileLoader.DecodeBytes(header);
+                Assert.IsNull(bitmap);
+                Assert.AreEqual(
+                    ImageLoadError.Unsupported,
+                    error,
+                    "unparseable header must be rejected: " + Convert.ToHexString(header));
+            }
+        });
+    }
+
+    [TestMethod]
+    public void ValidateDibHeaderPreflightsClipboardBitmap()
+    {
+        // 1920x1080x32 uncompressed = ~8 MB payload: fine.
+        Assert.AreEqual(
+            ImageLoadError.None,
+            ImageFileLoader.ValidateDibHeader(MakeDibHeader(1920, 1080, bitCount: 32), totalBytes: 1920L * 1080 * 4));
+
+        // Top-down rows (negative height) and BITMAPCOREHEADER parse too.
+        Assert.AreEqual(
+            ImageLoadError.None,
+            ImageFileLoader.ValidateDibHeader(MakeDibHeader(1920, -1080, bitCount: 24), totalBytes: -1));
+        Assert.AreEqual(
+            ImageLoadError.None,
+            ImageFileLoader.ValidateDibHeader(MakeDibCoreHeader(640, 480, bitCount: 24), totalBytes: -1));
+
+        // Declared dimensions over the pixel caps.
+        Assert.AreEqual(
+            ImageLoadError.TooLarge,
+            ImageFileLoader.ValidateDibHeader(MakeDibHeader(20000, 20000, bitCount: 32), totalBytes: -1));
+
+        // Payload byte count over the cap, whatever the header claims.
+        Assert.AreEqual(
+            ImageLoadError.TooLarge,
+            ImageFileLoader.ValidateDibHeader(
+                MakeDibHeader(100, 100, bitCount: 32),
+                totalBytes: ImageFileLoader.MaxImageFileBytes + 1));
+
+        // Within pixel caps (60 MP) but the uncompressed payload the
+        // header implies (10000x6000x4 = 240 MB) exceeds the byte cap,
+        // provable from the header alone with unknown stream length.
+        Assert.AreEqual(
+            ImageLoadError.TooLarge,
+            ImageFileLoader.ValidateDibHeader(MakeDibHeader(10000, 6000, bitCount: 32), totalBytes: -1));
+
+        // Unparseable headers fail closed.
+        Assert.AreEqual(
+            ImageLoadError.Unsupported,
+            ImageFileLoader.ValidateDibHeader([1, 2, 3], totalBytes: -1));
+        Assert.AreEqual(
+            ImageLoadError.Unsupported,
+            ImageFileLoader.ValidateDibHeader(MakeDibHeader(0, 1080, bitCount: 32), totalBytes: -1));
+        byte[] badSize = MakeDibHeader(1920, 1080, bitCount: 32);
+        badSize[0] = 13;
+        Assert.AreEqual(
+            ImageLoadError.Unsupported,
+            ImageFileLoader.ValidateDibHeader(badSize, totalBytes: -1));
+    }
+
+    [TestMethod]
+    public void ReadStreamCappedBoundsClipboardPngRead()
+    {
+        byte[] data = new byte[1000];
+        Array.Fill(data, (byte)7);
+
+        // Within cap: full content, rewound even if positioned at the end.
+        using var within = new MemoryStream(data);
+        within.Position = within.Length;
+        CollectionAssert.AreEqual(data, ImageFileLoader.ReadStreamCapped(within, maxBytes: 1000));
+
+        // Seekable over-cap: refused from the length alone.
+        using var seekableOver = new MemoryStream(data);
+        Assert.IsNull(ImageFileLoader.ReadStreamCapped(seekableOver, maxBytes: 999));
+
+        // Non-seekable over-cap: refused as soon as the cap is exceeded,
+        // without consuming (or materializing) the whole stream.
+        var nonSeekable = new NonSeekableStream(new byte[200_000]);
+        Assert.IsNull(ImageFileLoader.ReadStreamCapped(nonSeekable, maxBytes: 100));
+        Assert.IsTrue(nonSeekable.BytesRead < 200_000, "over-cap stream must not be read to the end");
+    }
+
+    [TestMethod]
     public void ExifOrientationTransformMapsAllValues()
     {
         Assert.AreEqual((0.0, false), ImageFileLoader.ExifOrientationTransform(1));
@@ -175,6 +424,150 @@ public class ImageFileLoaderTests
                 File.Delete(path);
             }
         });
+    }
+
+    private static void AssertHeaderDimensions(byte[] header, long expectedWidth, long expectedHeight)
+    {
+        Assert.IsTrue(
+            ImageFileLoader.TryParseHeaderDimensions(header, out long width, out long height),
+            "header should parse: " + Convert.ToHexString(header));
+        Assert.AreEqual(expectedWidth, width);
+        Assert.AreEqual(expectedHeight, height);
+    }
+
+    // Minimal headers: only the bytes the preflight parser reads, no image data.
+    private static byte[] MakePngHeader(long width, long height) =>
+    [
+        0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A,
+        0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R',
+        (byte)(width >> 24), (byte)(width >> 16), (byte)(width >> 8), (byte)width,
+        (byte)(height >> 24), (byte)(height >> 16), (byte)(height >> 8), (byte)height,
+    ];
+
+    private static byte[] MakeJpegHeader(int width, int height) =>
+    [
+        0xFF, 0xD8, // SOI
+        0xFF, 0xE0, 0x00, 0x04, (byte)'J', (byte)'F', // APP0
+        0xFF, 0xC0, 0x00, 0x0B, 0x08, // SOF0, length 11, precision 8
+        (byte)(height >> 8), (byte)height,
+        (byte)(width >> 8), (byte)width,
+        0x01, 0x01, 0x11, 0x00, // one component
+    ];
+
+    private static byte[] MakeWebPVp8xHeader(int width, int height)
+    {
+        int widthMinusOne = width - 1;
+        int heightMinusOne = height - 1;
+        return
+        [
+            (byte)'R', (byte)'I', (byte)'F', (byte)'F', 22, 0, 0, 0,
+            (byte)'W', (byte)'E', (byte)'B', (byte)'P',
+            (byte)'V', (byte)'P', (byte)'8', (byte)'X', 10, 0, 0, 0,
+            0, 0, 0, 0, // flags + reserved
+            (byte)widthMinusOne, (byte)(widthMinusOne >> 8), (byte)(widthMinusOne >> 16),
+            (byte)heightMinusOne, (byte)(heightMinusOne >> 8), (byte)(heightMinusOne >> 16),
+        ];
+    }
+
+    private static byte[] MakeWebPVp8lHeader(int width, int height)
+    {
+        uint bits = (uint)(width - 1) | ((uint)(height - 1) << 14);
+        return
+        [
+            (byte)'R', (byte)'I', (byte)'F', (byte)'F', 17, 0, 0, 0,
+            (byte)'W', (byte)'E', (byte)'B', (byte)'P',
+            (byte)'V', (byte)'P', (byte)'8', (byte)'L', 5, 0, 0, 0,
+            0x2F,
+            (byte)bits, (byte)(bits >> 8), (byte)(bits >> 16), (byte)(bits >> 24),
+        ];
+    }
+
+    private static byte[] MakeWebPVp8Header(int width, int height) =>
+    [
+        (byte)'R', (byte)'I', (byte)'F', (byte)'F', 22, 0, 0, 0,
+        (byte)'W', (byte)'E', (byte)'B', (byte)'P',
+        (byte)'V', (byte)'P', (byte)'8', (byte)' ', 10, 0, 0, 0,
+        0, 0, 0, // frame tag (keyframe)
+        0x9D, 0x01, 0x2A, // start code
+        (byte)width, (byte)(width >> 8),
+        (byte)height, (byte)(height >> 8),
+    ];
+
+    private static byte[] MakeBmpHeader(int width, int height) =>
+    [
+        (byte)'B', (byte)'M', 54, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,
+        40, 0, 0, 0, // BITMAPINFOHEADER size
+        (byte)width, (byte)(width >> 8), (byte)(width >> 16), (byte)(width >> 24),
+        (byte)height, (byte)(height >> 8), (byte)(height >> 16), (byte)(height >> 24),
+    ];
+
+    private static byte[] MakeBmpCoreHeader(int width, int height) =>
+    [
+        (byte)'B', (byte)'M', 26, 0, 0, 0, 0, 0, 0, 0, 26, 0, 0, 0,
+        12, 0, 0, 0, // BITMAPCOREHEADER size
+        (byte)width, (byte)(width >> 8),
+        (byte)height, (byte)(height >> 8),
+    ];
+
+    // CF_DIB headers: BITMAPINFOHEADER (40) / BITMAPCOREHEADER (12),
+    // without the 14-byte BMP file header.
+    private static byte[] MakeDibHeader(int width, int height, int bitCount) =>
+    [
+        40, 0, 0, 0,
+        (byte)width, (byte)(width >> 8), (byte)(width >> 16), (byte)(width >> 24),
+        (byte)height, (byte)(height >> 8), (byte)(height >> 16), (byte)(height >> 24),
+        1, 0, // planes
+        (byte)bitCount, (byte)(bitCount >> 8),
+        0, 0, 0, 0, // BI_RGB
+    ];
+
+    private static byte[] MakeDibCoreHeader(int width, int height, int bitCount) =>
+    [
+        12, 0, 0, 0,
+        (byte)width, (byte)(width >> 8),
+        (byte)height, (byte)(height >> 8),
+        1, 0,
+        (byte)bitCount, (byte)(bitCount >> 8),
+    ];
+
+    private sealed class NonSeekableStream : Stream
+    {
+        private readonly MemoryStream _inner;
+
+        public NonSeekableStream(byte[] data) => _inner = new MemoryStream(data);
+
+        public long BytesRead { get; private set; }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = _inner.Read(buffer, offset, count);
+            BytesRead += read;
+            return read;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private static byte[] EncodeSolidPng(int width, int height)

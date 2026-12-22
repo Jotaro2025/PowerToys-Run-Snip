@@ -82,7 +82,10 @@ Get-ChildItem -Path $BuildOut -Force | ForEach-Object {
     }
     $allowed = $false
     if ($_.PSIsContainer) {
-        $allowed = ($allowedDirs -contains $name) -or ($name -match '^[a-z]{2,3}-[A-Za-z]{2,4}$')
+        # Culture pattern identical to pack-release.sh / build-installer.ps1;
+        # -cmatch because -match is case-insensitive and would also accept
+        # non-culture folders like "ab-cd".
+        $allowed = ($allowedDirs -contains $name) -or ($name -cmatch '^[a-z]{2,3}-([A-Z][a-z]{3}|[A-Z]{2}|[0-9]{3})(-([A-Z]{2}|[0-9]{3}))?$')
     }
     else {
         foreach ($pattern in $allowedFilePatterns) {
@@ -101,7 +104,7 @@ Get-ChildItem -Path $StagePlugin -Recurse -Filter "*.pdb" -File | Remove-Item -F
 # Removed engines must not sneak back in via a stale build directory
 # (HyMT translator, WeChat OCR). A stale wco_data folder already fails
 # the staging whitelist above.
-foreach ($stale in @("Sdcb.HyMT2Sharp.dll", "WeChatOcr.dll")) {
+foreach ($stale in @("Sdcb.HyMT2Sharp.dll", "WeChatOcr.dll", "wco_data")) {
     if (Test-Path (Join-Path $StagePlugin $stale)) {
         throw "Self-check failed: $stale staged but its engine was removed - stale build output?"
     }
@@ -121,22 +124,46 @@ Assert-Exists "Community.PowerToys.Run.Plugin.Snip.dll"
 # DynamicLoading deps manifest: without it PowerToys cannot resolve the
 # plugin's NuGet dependencies from the plugin folder.
 Assert-Exists "Community.PowerToys.Run.Plugin.Snip.deps.json"
+# Required NuGet libraries: deps.json must list each one and every managed
+# runtime asset it names must actually be staged (catches a missing
+# Sdcb.SimdPaddleOCR.dll / ChineseV6Tiny model assembly without guessing
+# file names). Keep the list identical in pack-release.sh / build-installer.ps1.
 $deps = Get-Content -Raw -Path (Join-Path $StagePlugin "Community.PowerToys.Run.Plugin.Snip.deps.json") | ConvertFrom-Json
-if (-not $deps.libraries -or -not ($deps.libraries.PSObject.Properties.Name -match '^Microsoft\.ML\.OnnxRuntime/')) {
-    throw "Self-check failed: deps.json does not list Microsoft.ML.OnnxRuntime"
+foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "ZstdSharp.Port")) {
+    $libKeys = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$libName/*" })
+    if ($libKeys.Count -eq 0) {
+        throw "Self-check failed: deps.json does not list $libName"
+    }
+    $assets = @()
+    foreach ($target in $deps.targets.PSObject.Properties.Value) {
+        foreach ($libKey in $libKeys) {
+            $entry = $target.PSObject.Properties[$libKey].Value
+            if ($entry -and $entry.runtime) {
+                $assets += $entry.runtime.PSObject.Properties.Name
+            }
+        }
+    }
+    if ($assets.Count -eq 0) {
+        throw "Self-check failed: deps.json lists no runtime asset for $libName"
+    }
+    foreach ($asset in $assets) {
+        $assetName = Split-Path $asset -Leaf
+        if (-not (Test-Path (Join-Path $StagePlugin $assetName))) {
+            throw "Self-check failed: $libName runtime asset $asset not staged"
+        }
+    }
+    Write-Host "  OK  deps.json $libName"
 }
-# Native ONNX Runtime (no-RID build: under runtimes/<rid>/native/).
-$nativeCandidates = @(
-    "onnxruntime.dll",
-    "runtimes\win-x64\native\onnxruntime.dll",
-    "runtimes\win-arm64\native\onnxruntime.dll")
-if (-not ($nativeCandidates | Where-Object { Test-Path (Join-Path $StagePlugin $_) })) {
-    throw "Self-check failed: missing native onnxruntime.dll (looked for: $($nativeCandidates -join ', '))"
+# Native ONNX Runtime: the zip is architecture-agnostic, so a no-RID build
+# must stage BOTH Windows natives under runtimes/<rid>/native/ - a single
+# (host-arch) copy would silently break the other architecture.
+foreach ($rid in @("win-x64", "win-arm64")) {
+    Assert-Exists "runtimes\$rid\native\onnxruntime.dll"
 }
-Write-Host "  OK  deps.json + native onnxruntime.dll"
 Assert-Exists "Images\Snip.dark.png"
 Assert-Exists "Images\Snip.light.png"
 Assert-Exists "Microsoft.ML.OnnxRuntime.dll"
+Assert-Exists "Sdcb.SimdPaddleOCR.dll"
 Assert-Exists "ZstdSharp.dll"
 Assert-Exists "zh-CN\Community.PowerToys.Run.Plugin.Snip.resources.dll"
 

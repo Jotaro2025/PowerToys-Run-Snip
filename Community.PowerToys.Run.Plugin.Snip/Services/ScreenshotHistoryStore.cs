@@ -10,6 +10,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 using Community.PowerToys.Run.Plugin.Snip.Models;
 using Wox.Plugin.Logger;
@@ -21,7 +22,7 @@ public sealed record ScreenshotHistoryEntry
 {
     public required string Id { get; init; }
 
-    /// <summary>When the image was confirmed/saved/copied (UTC).</summary>
+    /// <summary>When the capture was confirmed/saved/copied (UTC).</summary>
     public required DateTimeOffset CreatedUtc { get; init; }
 
     public required int PixelWidth { get; init; }
@@ -34,9 +35,12 @@ public sealed record ScreenshotHistoryEntry
     /// <summary>Plaintext PNG size of the thumbnail, in bytes.</summary>
     public required long ThumbnailByteSize { get; init; }
 
-    /// <summary>SHA-256 of the original PNG, lowercase hex; used for de-duplication.</summary>
-    public required string Sha256 { get; init; }
-
+    /// <summary>
+    /// Where the image came from. New entries are always
+    /// <see cref="ImageEditOrigin.Capture"/> (only fresh captures are
+    /// recorded); entries written by older versions may carry the other
+    /// values and are still listed/reopenable.
+    /// </summary>
     public required ImageEditOrigin Origin { get; init; }
 
     /// <summary>Total bytes this entry counts against the history size cap.</summary>
@@ -45,35 +49,79 @@ public sealed record ScreenshotHistoryEntry
 }
 
 /// <summary>
-/// Local screenshot history: the most recent confirmed/saved/copied images,
+/// Local screenshot history: the most recent captures made by this plugin,
 /// kept so a capture can be reopened, re-edited, copied, saved or pinned
-/// after the editor closed.
+/// after the editor closed. Recording is opt-in
+/// (<see cref="SnipSettings.HistoryEnabled"/> defaults to off) and only
+/// fresh captures are recorded — clipboard images, opened files and
+/// reopened history entries never enter (or re-enter) the history.
 /// </summary>
 /// <remarks>
-/// Privacy: a screenshot may contain anything on screen, so history follows
-/// the same rules as the translation memory — original and thumbnail PNGs are
-/// DPAPI-encrypted (<see cref="DataProtectionScope.CurrentUser"/>) before
-/// they touch disk, live only under LocalAppData (never roaming/cloud-synced
-/// by the plugin), and are capped at <see cref="MaxEntries"/> entries and
+/// Privacy: a screenshot may contain anything on screen, so original and
+/// thumbnail PNGs are DPAPI-encrypted
+/// (<see cref="DataProtectionScope.CurrentUser"/>) before they touch disk,
+/// live only under LocalAppData (never roaming/cloud-synced by the plugin),
+/// and are capped at <see cref="MaxEntries"/> entries and
 /// <see cref="MaxTotalBytes"/> total, oldest evicted first. If DPAPI
 /// encryption fails the entry is dropped rather than written in plaintext.
-/// The feature can be disabled and cleared from settings; disabling stops new
-/// recording but keeps existing entries until explicitly cleared.
-/// Storage layout: <c>index.json</c> (metadata) plus one
-/// <c>&lt;id&gt;.img</c> / <c>&lt;id&gt;.thumb</c> ciphertext file per entry.
-/// The index is re-read under a lock on every operation (at most 50 entries),
-/// so the recorder, history window and settings window always agree.
+/// DPAPI CurrentUser is a boundary against other Windows users and offline
+/// disk reads, NOT against code already running as the same user: any
+/// same-user process can decrypt these files. The plaintext
+/// <c>index.json</c> therefore carries no image fingerprint (older versions
+/// stored a SHA-256 of the original PNG there, which would let anyone with
+/// the index confirm a guessed image; the field is no longer written, and
+/// the first locked load of a legacy index rewrites it without the
+/// fingerprint instead of leaving it on disk until some later save —
+/// de-duplication now compares decrypted bytes in memory only). Remaining
+/// index metadata is limited to
+/// timestamps, dimensions and sizes. The feature can be disabled and
+/// cleared from settings; disabling stops new recording and invalidates
+/// not-yet-recorded captures, but keeps existing entries until explicitly
+/// cleared.
+/// Storage layout: <c>index.json</c> (metadata plus a generation counter)
+/// plus one <c>&lt;id&gt;.img</c> / <c>&lt;id&gt;.thumb</c> ciphertext file
+/// per entry. The index is re-read under a lock on every operation (at most
+/// 50 entries), so the recorder, history window and settings window always
+/// agree. Mutations update the index before deleting files, so a failed
+/// delete leaves at worst an orphan ciphertext file (swept on the next
+/// <see cref="Add"/>, <see cref="List"/> or <see cref="Clear"/>), never an
+/// index entry pointing at a deleted image. The byte cap is checked
+/// against the actual ciphertext file lengths as well as the sizes recorded
+/// in the index, so a legacy or tampered index cannot understate how much
+/// disk the history occupies; <see cref="List"/> proactively prunes legacy
+/// entries over the count/byte caps, and a single entry over the byte cap
+/// is never recorded in the first place.
+/// A named mutex serializes operations across processes (e.g. two
+/// PowerToys Run instances); a generation counter persisted in the index
+/// makes captures that were queued before a clear/disable discard
+/// themselves instead of writing the image back afterwards.
+/// Images the editor could not reopen (over
+/// <see cref="ImageFileLoader.MaxImagePixels"/> /
+/// <see cref="ImageFileLoader.MaxImageEdge"/>, the same caps the reopen
+/// path enforces) and images without a thumbnail are not recorded at all,
+/// rather than stored as unopenable entries.
 /// </remarks>
 public sealed class ScreenshotHistoryStore
 {
     /// <summary>Maximum number of history entries kept.</summary>
     public const int MaxEntries = 50;
 
-    /// <summary>Maximum total plaintext bytes (originals + thumbnails) kept.</summary>
+    /// <summary>
+    /// Maximum total bytes kept. Enforced against the larger of the sizes
+    /// recorded in the index and the actual ciphertext file lengths, so the
+    /// on-disk footprint stays within the cap even for legacy entries whose
+    /// index understates their size.
+    /// </summary>
     public const long MaxTotalBytes = 200L * 1024 * 1024;
 
     private const string IndexFileName = "index.json";
     private const int IndexVersion = 1;
+
+    // Bounded wait for the cross-process mutex: a wedged or slow peer must
+    // not hang the caller (Delete/Clear can run on a UI thread). On timeout
+    // the operation fails soft (Add/Delete/Clear report failure, List is
+    // empty) and the user can retry.
+    private static readonly TimeSpan DefaultCrossProcessLockTimeout = TimeSpan.FromSeconds(5);
 
     // Optional DPAPI entropy: scopes ciphertexts to this purpose (distinct
     // from the API-key and translation-memory entropies).
@@ -86,11 +134,33 @@ public sealed class ScreenshotHistoryStore
 
     private readonly object _sync = new();
     private readonly string _directory;
+    private readonly string _mutexName;
+    private readonly TimeSpan _crossProcessLockTimeout;
+    private readonly long _maxTotalBytes;
+
+    // Highest generation this process has invalidated (clear/disable) or
+    // observed. The persisted index generation is the cross-process source
+    // of truth; this floor additionally covers the case where persisting a
+    // bump failed (mutex timeout / IO error) so queued adds in this process
+    // still discard themselves.
+    private long _generationFloor;
 
     public ScreenshotHistoryStore(string directory)
+        : this(directory, DefaultCrossProcessLockTimeout)
+    {
+    }
+
+    internal ScreenshotHistoryStore(
+        string directory,
+        TimeSpan crossProcessLockTimeout,
+        long maxTotalBytes = MaxTotalBytes)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTotalBytes);
         _directory = directory;
+        _crossProcessLockTimeout = crossProcessLockTimeout;
+        _maxTotalBytes = maxTotalBytes;
+        _mutexName = BuildMutexName(directory);
     }
 
     /// <summary>
@@ -108,12 +178,110 @@ public sealed class ScreenshotHistoryStore
     /// <summary>Directory holding the index and encrypted image files.</summary>
     public string DirectoryPath => _directory;
 
+    /// <summary>Named-mutex name serializing this directory across processes (tests).</summary>
+    internal string MutexName => _mutexName;
+
     /// <summary>
-    /// Records an image. An identical image (same SHA-256) already in history
-    /// is moved to the front instead of duplicated — re-confirming a reopened
-    /// entry unchanged therefore does not flood the list. Returns the entry,
-    /// or null when recording failed (the caller treats history as best-effort
-    /// and never blocks the capture flow on it).
+    /// Only images newly captured by this plugin are recorded. Clipboard
+    /// images, opened files and reopened history entries are the user's
+    /// existing data, not new captures, and must not be silently persisted
+    /// (again) just because they were edited/confirmed here.
+    /// </summary>
+    internal static bool IsRecordableOrigin(ImageEditOrigin origin)
+        => origin == ImageEditOrigin.Capture;
+
+    /// <summary>
+    /// True when an image of these dimensions could be reopened from
+    /// history. Uses the exact caps the reopen path
+    /// (<see cref="ImageFileLoader.DecodeBytes"/>) enforces, so recording
+    /// and reopening can never disagree: an over-limit capture (e.g. a
+    /// &gt;100 MP scrolling stitch, whose thumbnail decode also fails) is
+    /// not recorded instead of becoming an unopenable history entry.
+    /// </summary>
+    internal static bool IsWithinPixelLimits(int pixelWidth, int pixelHeight)
+        => ImageFileLoader.ValidateDimensions(pixelWidth, pixelHeight) == ImageLoadError.None;
+
+    /// <summary>
+    /// Current history generation, read fresh from the index (the file is
+    /// replaced atomically, so this lock-free read sees a complete old or
+    /// new index). Callers queueing a recording snapshot this synchronously
+    /// at confirm time and pass it to <see cref="Add"/> as
+    /// <c>expectedGeneration</c>; a clear/disable after the snapshot bumps
+    /// the generation and the queued recording discards itself. This
+    /// lock-free read never rewrites the index (legacy-fingerprint erasure
+    /// happens on the next locked operation).
+    /// </summary>
+    public long SnapshotGeneration()
+    {
+        long fromIndex = 0;
+        try
+        {
+            string path = Path.Combine(_directory, IndexFileName);
+            if (File.Exists(path))
+            {
+                var index = JsonSerializer.Deserialize<HistoryIndex>(File.ReadAllText(path), JsonOptions);
+                fromIndex = index?.Generation ?? 0;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Warn($"Snip history generation snapshot failed: {ex.Message}", typeof(ScreenshotHistoryStore));
+        }
+
+        return Math.Max(fromIndex, Interlocked.Read(ref _generationFloor));
+    }
+
+    /// <summary>
+    /// Invalidates recordings queued before now (history was just disabled):
+    /// bumps the persisted generation so any <see cref="Add"/> carrying an
+    /// older <c>expectedGeneration</c> — in this or another process —
+    /// discards itself instead of writing after the disable. Existing
+    /// entries are kept. Returns <c>false</c> when the bump could not be
+    /// persisted (cross-process mutex timeout / IO error): an in-memory
+    /// floor still invalidates this process's queued adds, but another
+    /// process's queued recording may still write, so callers must not
+    /// report the invalidation as done.
+    /// </summary>
+    public bool InvalidatePendingAdds()
+    {
+        lock (_sync)
+        {
+            using var crossProcess = AcquireCrossProcessLock();
+            if (crossProcess == null)
+            {
+                RaiseGenerationFloor(LoadIndex().Generation + 1);
+                return false;
+            }
+
+            try
+            {
+                var state = LoadIndex(persistCleanedIndex: true);
+                long next = state.Generation + 1;
+                SaveIndex(state.Entries, next);
+                RaiseGenerationFloor(next);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                RaiseGenerationFloor(LoadIndex().Generation + 1);
+                Log.Warn($"Snip history generation bump failed: {ex.Message}", typeof(ScreenshotHistoryStore));
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Records a fresh capture. Returns null (recording skipped) when the
+    /// origin is not <see cref="ImageEditOrigin.Capture"/>, the image is
+    /// over the reopen pixel caps, the thumbnail is empty, the generation
+    /// moved on since <paramref name="expectedGeneration"/> was snapshot
+    /// (cleared/disabled meanwhile), the entry alone exceeds
+    /// <see cref="MaxTotalBytes"/> (the same cap the total is held to, so a
+    /// single huge capture cannot occupy the whole history), the
+    /// cross-process lock timed out, or recording failed — the caller
+    /// treats history as best-effort and never blocks the capture flow on it. An identical image already in
+    /// history (compared on decrypted bytes in memory; no fingerprint is
+    /// stored) is moved to the front instead of duplicated.
     /// </summary>
     public ScreenshotHistoryEntry? Add(
         byte[] pngBytes,
@@ -121,40 +289,86 @@ public sealed class ScreenshotHistoryStore
         int pixelWidth,
         int pixelHeight,
         ImageEditOrigin origin,
-        DateTimeOffset? createdUtc = null)
+        DateTimeOffset? createdUtc = null,
+        long? expectedGeneration = null)
     {
         ArgumentNullException.ThrowIfNull(pngBytes);
         ArgumentNullException.ThrowIfNull(thumbnailPngBytes);
-        if (pngBytes.Length == 0 || pixelWidth <= 0 || pixelHeight <= 0)
+        if (pngBytes.Length == 0
+            || thumbnailPngBytes.Length == 0
+            || (long)pngBytes.Length + thumbnailPngBytes.Length > _maxTotalBytes
+            || !IsRecordableOrigin(origin)
+            || !IsWithinPixelLimits(pixelWidth, pixelHeight))
         {
             return null;
         }
 
         lock (_sync)
         {
+            using var crossProcess = AcquireCrossProcessLock();
+            if (crossProcess == null)
+            {
+                return null;
+            }
+
+            string? newId = null;
             try
             {
                 Directory.CreateDirectory(_directory);
-                var entries = LoadIndex();
-                string hash = ComputeSha256Hex(pngBytes);
+                var state = LoadIndex(persistCleanedIndex: true);
+                var entries = state.Entries;
+                if (expectedGeneration.HasValue
+                    && (expectedGeneration.Value != state.Generation
+                        || expectedGeneration.Value < Interlocked.Read(ref _generationFloor)))
+                {
+                    // Cleared or disabled after this capture was queued:
+                    // writing it now would resurrect history the user just
+                    // removed / opted out of.
+                    Log.Info(
+                        "Snip history recording discarded: history was cleared or disabled while it was queued.",
+                        typeof(ScreenshotHistoryStore));
+                    return null;
+                }
+
                 var now = createdUtc ?? DateTimeOffset.UtcNow;
 
-                var existing = entries.FirstOrDefault(e => e.Sha256 == hash);
+                var existing = entries.FirstOrDefault(e =>
+                    e.ByteSize == pngBytes.Length
+                    && ReadEncryptedCore(e.Id, thumbnail: false) is { } stored
+                    && stored.AsSpan().SequenceEqual(pngBytes));
                 if (existing != null)
                 {
                     var touched = existing with { CreatedUtc = now, Origin = origin };
                     entries.Remove(existing);
                     entries.Add(touched);
-                    PruneAndSave(entries, protectedId: touched.Id);
+                    PruneAndSave(entries, protectedId: touched.Id, state.Generation);
+                    SweepOrphans(entries);
                     return touched;
                 }
 
                 string id = Guid.NewGuid().ToString("N");
+                newId = id;
                 if (!TryWriteEncrypted(ImagePath(id), pngBytes)
                     || !TryWriteEncrypted(ThumbnailPath(id), thumbnailPngBytes))
                 {
                     TryDelete(ImagePath(id));
                     TryDelete(ThumbnailPath(id));
+                    return null;
+                }
+
+                // The cap is on what history occupies on disk: DPAPI
+                // ciphertext is slightly larger than the plaintext checked
+                // above, so verify the actual file lengths before the
+                // entry enters the index. A single entry over the cap is
+                // not recorded (List would prune it as legacy over-cap).
+                if (SaturatingAdd(ActualFileLength(ImagePath(id)), ActualFileLength(ThumbnailPath(id)))
+                    > _maxTotalBytes)
+                {
+                    TryDelete(ImagePath(id));
+                    TryDelete(ThumbnailPath(id));
+                    Log.Info(
+                        "Snip history recording skipped: single entry exceeds the history size cap.",
+                        typeof(ScreenshotHistoryStore));
                     return null;
                 }
 
@@ -166,32 +380,97 @@ public sealed class ScreenshotHistoryStore
                     PixelHeight = pixelHeight,
                     ByteSize = pngBytes.Length,
                     ThumbnailByteSize = thumbnailPngBytes.Length,
-                    Sha256 = hash,
                     Origin = origin,
                 };
                 entries.Add(entry);
-                PruneAndSave(entries, protectedId: id);
+                PruneAndSave(entries, protectedId: id, state.Generation);
                 SweepOrphans(entries);
                 return entry;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // The index update is atomic and happens before any file
+                // deletion, so on failure the index still describes the old
+                // state; remove only files this call newly created.
+                if (newId != null)
+                {
+                    TryDelete(ImagePath(newId));
+                    TryDelete(ThumbnailPath(newId));
+                }
+
                 Log.Warn($"Snip history record failed: {ex.Message}", typeof(ScreenshotHistoryStore));
                 return null;
             }
         }
     }
 
-    /// <summary>All entries, newest first. Entries whose files vanished are dropped.</summary>
+    /// <summary>
+    /// All entries, newest first. Listing is also the maintenance pass for
+    /// state no <see cref="Add"/> may ever follow: entries whose image file
+    /// vanished, single entries over the byte cap, and legacy entries over
+    /// the count/byte caps (measured by actual file lengths, not just the
+    /// sizes the index claims) are pruned from the index, their files
+    /// deleted, and orphan ciphertext swept — all under the store locks.
+    /// If persisting the pruned index fails, the pruned list is still
+    /// returned but no file is deleted, so the on-disk index never points
+    /// at a deleted image.
+    /// </summary>
     public IReadOnlyList<ScreenshotHistoryEntry> List()
     {
         lock (_sync)
         {
-            var entries = LoadIndex()
+            using var crossProcess = AcquireCrossProcessLock();
+            if (crossProcess == null)
+            {
+                return [];
+            }
+
+            var state = LoadIndex(persistCleanedIndex: true);
+            var entries = state.Entries
                 .Where(e => File.Exists(ImagePath(e.Id)))
-                .OrderByDescending(e => e.CreatedUtc)
                 .ToList();
-            return entries;
+            bool changed = entries.Count != state.Entries.Count;
+
+            var evictIds = entries
+                .Where(e => EffectiveByteSize(e) > _maxTotalBytes)
+                .Select(e => e.Id)
+                .ToList();
+            var remaining = entries.Where(e => !evictIds.Contains(e.Id)).ToList();
+            evictIds.AddRange(SelectEvictions(
+                remaining.OrderBy(e => e.CreatedUtc).ToList(),
+                MaxEntries,
+                _maxTotalBytes,
+                protectedId: null,
+                EffectiveByteSize));
+            if (evictIds.Count > 0)
+            {
+                entries.RemoveAll(e => evictIds.Contains(e.Id));
+                changed = true;
+            }
+
+            if (changed)
+            {
+                try
+                {
+                    SaveIndex(entries, state.Generation);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Warn(
+                        $"Snip history prune could not be persisted: {ex.Message}",
+                        typeof(ScreenshotHistoryStore));
+                    return entries.OrderByDescending(e => e.CreatedUtc).ToList();
+                }
+
+                foreach (string evictId in evictIds)
+                {
+                    TryDelete(ImagePath(evictId));
+                    TryDelete(ThumbnailPath(evictId));
+                }
+            }
+
+            SweepOrphans(entries);
+            return entries.OrderByDescending(e => e.CreatedUtc).ToList();
         }
     }
 
@@ -204,7 +483,13 @@ public sealed class ScreenshotHistoryStore
     /// <summary>Decrypted thumbnail PNG bytes, or null when missing/undecryptable.</summary>
     public byte[]? GetThumbnailPng(string id) => ReadEncrypted(id, thumbnail: true);
 
-    /// <summary>Deletes one entry and its files. Returns true when it existed.</summary>
+    /// <summary>
+    /// Deletes one entry and its files. Returns true when it existed. The
+    /// index is updated before the files are deleted: if the index write
+    /// fails nothing is removed and false is returned; if a file delete
+    /// fails the entry is still gone from the index and the orphan
+    /// ciphertext is swept on the next <see cref="Add"/>/<see cref="List"/>.
+    /// </summary>
     public bool Delete(string id)
     {
         if (!IsValidId(id))
@@ -214,63 +499,138 @@ public sealed class ScreenshotHistoryStore
 
         lock (_sync)
         {
-            var entries = LoadIndex();
-            var entry = entries.FirstOrDefault(e => e.Id == id);
-            if (entry == null)
+            using var crossProcess = AcquireCrossProcessLock();
+            if (crossProcess == null)
             {
                 return false;
             }
 
-            entries.Remove(entry);
-            TryDelete(ImagePath(id));
-            TryDelete(ThumbnailPath(id));
-            SaveIndex(entries);
-            return true;
+            try
+            {
+                var state = LoadIndex(persistCleanedIndex: true);
+                var entry = state.Entries.FirstOrDefault(e => e.Id == id);
+                if (entry == null)
+                {
+                    return false;
+                }
+
+                state.Entries.Remove(entry);
+                SaveIndex(state.Entries, state.Generation);
+                TryDelete(ImagePath(id));
+                TryDelete(ThumbnailPath(id));
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Warn($"Snip history delete failed: {ex.Message}", typeof(ScreenshotHistoryStore));
+                return false;
+            }
         }
     }
 
-    /// <summary>Deletes every entry and file. Returns how many entries were removed.</summary>
-    public int Clear()
+    /// <summary>
+    /// Deletes every entry and file (including orphan ciphertext no index
+    /// entry references) and bumps the generation so recordings queued
+    /// before the clear discard themselves. Returns <c>true</c> only when
+    /// the empty index was persisted; on cross-process mutex timeout or an
+    /// index write failure nothing was deleted and <c>false</c> is
+    /// returned, so the caller can tell the user the history was NOT
+    /// cleared instead of reporting success. An empty <c>index.json</c>
+    /// carrying the new generation remains — that counter is what stops a
+    /// queued recording in another process from writing the cleared
+    /// history back.
+    /// </summary>
+    public bool Clear()
     {
         lock (_sync)
         {
-            int count = LoadIndex().Count;
+            using var crossProcess = AcquireCrossProcessLock();
+            if (crossProcess == null)
+            {
+                RaiseGenerationFloor(LoadIndex().Generation + 1);
+                return false;
+            }
+
+            long next;
+            try
+            {
+                var state = LoadIndex(persistCleanedIndex: true);
+                next = state.Generation + 1;
+                SaveIndex([], next);
+                RaiseGenerationFloor(next);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                RaiseGenerationFloor(LoadIndex().Generation + 1);
+                Log.Warn($"Snip history clear failed: {ex.Message}", typeof(ScreenshotHistoryStore));
+                return false;
+            }
+
+            // Index is already empty: file deletion is best-effort cleanup
+            // of now-unreferenced ciphertext (leftovers are swept later).
             try
             {
                 if (Directory.Exists(_directory))
                 {
                     foreach (string file in Directory.EnumerateFiles(_directory))
                     {
-                        TryDelete(file);
+                        if (IsHistoryDataFile(file))
+                        {
+                            TryDelete(file);
+                        }
                     }
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Log.Warn($"Snip history clear failed: {ex.Message}", typeof(ScreenshotHistoryStore));
+                Log.Warn($"Snip history clear file cleanup failed: {ex.Message}", typeof(ScreenshotHistoryStore));
             }
 
-            return count;
+            return true;
         }
     }
 
     /// <summary>
     /// Pure eviction policy: given entries oldest-to-newest, returns the ids to
     /// evict (oldest first) so at most <paramref name="maxEntries"/> entries
-    /// and <paramref name="maxTotalBytes"/> bytes remain. The newest entry
-    /// (and <paramref name="protectedId"/>) is never evicted, even when it
-    /// alone exceeds the byte cap — a single huge capture still gets its
-    /// history slot, and everything older is dropped around it.
+    /// and <paramref name="maxTotalBytes"/> bytes remain. The last
+    /// remaining entry (and <paramref name="protectedId"/>) is never
+    /// evicted by this policy; single entries over the byte cap are
+    /// rejected/pruned separately by <see cref="Add"/>/<see cref="List"/>,
+    /// so what remains here is always within the cap on its own.
     /// </summary>
     internal static IReadOnlyList<string> SelectEvictions(
         IReadOnlyList<ScreenshotHistoryEntry> entriesOldestFirst,
         int maxEntries,
         long maxTotalBytes,
         string? protectedId = null)
+        => SelectEvictions(entriesOldestFirst, maxEntries, maxTotalBytes, protectedId, static e => e.TotalByteSize);
+
+    /// <summary>
+    /// <see cref="SelectEvictions(IReadOnlyList{ScreenshotHistoryEntry}, int, long, string)"/>
+    /// with a caller-supplied effective size per entry (the store passes
+    /// the larger of the indexed sizes and the actual file lengths, so a
+    /// legacy index understating sizes cannot keep history over the cap).
+    /// Sizes are summed saturatingly: a tampered index claiming near-
+    /// <see cref="long.MaxValue"/> bytes must read as over-cap, not wrap
+    /// negative and read as empty.
+    /// </summary>
+    internal static IReadOnlyList<string> SelectEvictions(
+        IReadOnlyList<ScreenshotHistoryEntry> entriesOldestFirst,
+        int maxEntries,
+        long maxTotalBytes,
+        string? protectedId,
+        Func<ScreenshotHistoryEntry, long> effectiveByteSize)
     {
         ArgumentNullException.ThrowIfNull(entriesOldestFirst);
+        ArgumentNullException.ThrowIfNull(effectiveByteSize);
         var evict = new List<string>();
-        long totalBytes = entriesOldestFirst.Sum(e => e.TotalByteSize);
+        long totalBytes = 0;
+        foreach (var entry in entriesOldestFirst)
+        {
+            totalBytes = SaturatingAdd(totalBytes, Math.Max(0, effectiveByteSize(entry)));
+        }
+
         int remaining = entriesOldestFirst.Count;
 
         foreach (var entry in entriesOldestFirst)
@@ -286,16 +646,19 @@ public sealed class ScreenshotHistoryStore
             }
 
             evict.Add(entry.Id);
-            totalBytes -= entry.TotalByteSize;
+            totalBytes -= Math.Max(0, effectiveByteSize(entry));
             remaining--;
         }
 
         return evict;
     }
 
-    /// <summary>SHA-256 of <paramref name="bytes"/> as lowercase hex.</summary>
-    internal static string ComputeSha256Hex(byte[] bytes)
-        => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+    /// <summary>True when raw index JSON carries the legacy per-entry SHA-256 fingerprint field.</summary>
+    internal static bool IndexContainsLegacyFingerprint(string indexJson)
+        => indexJson.Contains("sha256", StringComparison.OrdinalIgnoreCase);
+
+    private static long SaturatingAdd(long left, long right)
+        => left > long.MaxValue - right ? long.MaxValue : left + right;
 
     /// <summary>
     /// Entry ids are generated GUIDs; anything else (path separators, dots)
@@ -311,65 +674,122 @@ public sealed class ScreenshotHistoryStore
             return null;
         }
 
+        // In-process lock only: image files are immutable once written, so
+        // the worst cross-process race is a concurrent clear/delete removing
+        // the file, which surfaces as a caught IOException -> null. Taking
+        // the cross-process mutex here would serialize thumbnail loading
+        // behind another process's recording for no safety gain.
         lock (_sync)
         {
-            try
-            {
-                string path = thumbnail ? ThumbnailPath(id) : ImagePath(id);
-                if (!File.Exists(path))
-                {
-                    return null;
-                }
-
-                byte[] cipher = File.ReadAllBytes(path);
-                return ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
-            {
-                // Another machine/user, or a corrupted file: the entry is
-                // unreadable, not a reason to crash the history window.
-                Log.Warn($"Snip history entry {id} could not be read: {ex.Message}", typeof(ScreenshotHistoryStore));
-                return null;
-            }
+            return ReadEncryptedCore(id, thumbnail);
         }
     }
 
-    private void PruneAndSave(List<ScreenshotHistoryEntry> entries, string protectedId)
+    /// <summary>Decrypts one stored file. Caller must hold <c>_sync</c>.</summary>
+    private byte[]? ReadEncryptedCore(string id, bool thumbnail)
     {
-        var oldestFirst = entries.OrderBy(e => e.CreatedUtc).ToList();
-        foreach (string evictId in SelectEvictions(oldestFirst, MaxEntries, MaxTotalBytes, protectedId))
+        try
+        {
+            string path = thumbnail ? ThumbnailPath(id) : ImagePath(id);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            byte[] cipher = File.ReadAllBytes(path);
+            return ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            // Another machine/user, or a corrupted file: the entry is
+            // unreadable, not a reason to crash the history window.
+            Log.Warn($"Snip history entry {id} could not be read: {ex.Message}", typeof(ScreenshotHistoryStore));
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Evicts over-cap entries and persists the index before deleting the
+    /// evicted files (same safe order as <see cref="Delete"/>).
+    /// Caller must hold <c>_sync</c> and the cross-process mutex.
+    /// </summary>
+    private void PruneAndSave(List<ScreenshotHistoryEntry> entries, string protectedId, long generation)
+    {
+        // Legacy single entries over the byte cap go too (the protected,
+        // just-recorded entry was already verified within the cap by Add).
+        var evictIds = entries
+            .Where(e => e.Id != protectedId && EffectiveByteSize(e) > _maxTotalBytes)
+            .Select(e => e.Id)
+            .ToList();
+        var remaining = entries.Where(e => !evictIds.Contains(e.Id)).ToList();
+        evictIds.AddRange(SelectEvictions(
+            remaining.OrderBy(e => e.CreatedUtc).ToList(),
+            MaxEntries,
+            _maxTotalBytes,
+            protectedId,
+            EffectiveByteSize));
+        foreach (string evictId in evictIds)
         {
             entries.RemoveAll(e => e.Id == evictId);
+        }
+
+        SaveIndex(entries, generation);
+
+        foreach (string evictId in evictIds)
+        {
             TryDelete(ImagePath(evictId));
             TryDelete(ThumbnailPath(evictId));
         }
+    }
 
-        SaveIndex(entries);
+    /// <summary>
+    /// Bytes an entry counts against the cap: the larger of the sizes the
+    /// index claims and the actual ciphertext file lengths. Caller must
+    /// hold <c>_sync</c> and the cross-process mutex, so the files cannot
+    /// be replaced mid-measurement by a peer operation.
+    /// </summary>
+    private long EffectiveByteSize(ScreenshotHistoryEntry entry)
+        => Math.Max(
+            SaturatingAdd(Math.Max(0, entry.ByteSize), Math.Max(0, entry.ThumbnailByteSize)),
+            SaturatingAdd(ActualFileLength(ImagePath(entry.Id)), ActualFileLength(ThumbnailPath(entry.Id))));
+
+    private static long ActualFileLength(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? info.Length : 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
     }
 
     /// <summary>
     /// Removes ciphertext/temp files no index entry references (crash leftovers).
     /// Only our own naming patterns are touched, and only while holding the
-    /// store lock, so an in-flight <see cref="Add"/> cannot lose its files.
+    /// store locks, so an in-flight <see cref="Add"/> cannot lose its files.
     /// </summary>
     private void SweepOrphans(List<ScreenshotHistoryEntry> entries)
     {
         try
         {
+            if (!Directory.Exists(_directory))
+            {
+                return;
+            }
+
             var known = new HashSet<string>(entries.Select(e => e.Id), StringComparer.Ordinal);
             foreach (string file in Directory.EnumerateFiles(_directory))
             {
-                string name = Path.GetFileName(file);
-                if (name == IndexFileName)
+                if (!IsHistoryDataFile(file))
                 {
                     continue;
                 }
 
-                string stem = Path.GetFileNameWithoutExtension(name);
-                bool ours = name.EndsWith(".img", StringComparison.Ordinal)
-                    || name.EndsWith(".thumb", StringComparison.Ordinal)
-                    || name.EndsWith(".tmp", StringComparison.Ordinal);
-                if (ours && !known.Contains(stem))
+                string stem = Path.GetFileNameWithoutExtension(file);
+                if (!known.Contains(stem))
                 {
                     TryDelete(file);
                 }
@@ -381,41 +801,120 @@ public sealed class ScreenshotHistoryStore
         }
     }
 
-    private List<ScreenshotHistoryEntry> LoadIndex()
+    private static bool IsHistoryDataFile(string path)
+    {
+        string name = Path.GetFileName(path);
+        return name.EndsWith(".img", StringComparison.Ordinal)
+            || name.EndsWith(".thumb", StringComparison.Ordinal)
+            || name.EndsWith(".tmp", StringComparison.Ordinal);
+    }
+
+    private readonly record struct IndexState(List<ScreenshotHistoryEntry> Entries, long Generation);
+
+    /// <summary>
+    /// Reads the index. Legacy indexes are compatible: unknown fields (the
+    /// removed per-entry SHA-256) are ignored by the serializer and a
+    /// missing generation reads as 0. When
+    /// <paramref name="persistCleanedIndex"/> is set (caller holds
+    /// <c>_sync</c> AND the cross-process mutex) and the raw index carries
+    /// the legacy fingerprint, the cleaned index is written back
+    /// immediately, still under those locks, so the fingerprint is erased
+    /// on first contact instead of lingering until some later save; a
+    /// failed rewrite only logs — the loaded entries are still returned.
+    /// Without the mutex (timeout fallbacks) nothing is written, so a peer
+    /// operation cannot be clobbered. Malformed rows and entries over the
+    /// reopen pixel caps (recorded by older versions, unopenable) are
+    /// dropped; their files become orphans swept by the caller.
+    /// </summary>
+    private IndexState LoadIndex(bool persistCleanedIndex = false)
     {
         string path = Path.Combine(_directory, IndexFileName);
+        string? raw = null;
         try
         {
             if (!File.Exists(path))
             {
-                return [];
+                return new IndexState([], Interlocked.Read(ref _generationFloor));
             }
 
-            var index = JsonSerializer.Deserialize<HistoryIndex>(File.ReadAllText(path), JsonOptions);
+            raw = File.ReadAllText(path);
+            bool legacyFingerprint = IndexContainsLegacyFingerprint(raw);
+            var index = JsonSerializer.Deserialize<HistoryIndex>(raw, JsonOptions);
             if (index?.Entries == null)
             {
-                return [];
+                var empty = new IndexState([], Interlocked.Read(ref _generationFloor));
+                if (legacyFingerprint && persistCleanedIndex)
+                {
+                    TryRewriteCleanedIndex(empty);
+                }
+
+                return empty;
             }
 
-            // Drop malformed rows (hand-edited / future-format index) instead
-            // of trusting ids that could escape the directory.
-            return index.Entries.Where(e => IsValidId(e.Id) && e.PixelWidth > 0 && e.PixelHeight > 0).ToList();
+            var entries = index.Entries
+                .Where(e => IsValidId(e.Id)
+                    && IsWithinPixelLimits(e.PixelWidth, e.PixelHeight)
+                    && e.ByteSize >= 0
+                    && e.ThumbnailByteSize >= 0)
+                .DistinctBy(e => e.Id)
+                .ToList();
+            var state = new IndexState(
+                entries,
+                Math.Max(index.Generation, Interlocked.Read(ref _generationFloor)));
+            if (legacyFingerprint && persistCleanedIndex)
+            {
+                TryRewriteCleanedIndex(state);
+            }
+
+            return state;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException ex)
         {
-            // A corrupt index makes entries unfindable; encrypted orphans are
-            // swept on the next Add rather than left behind forever.
+            // A corrupt index makes entries unfindable; encrypted orphans
+            // are swept by the caller rather than left behind forever. The
+            // generation floor is kept so queued adds still discard. The
+            // content was read successfully, so erasing a legacy
+            // fingerprint from it cannot destroy a readable index.
             Log.Warn($"Snip history index unreadable, starting empty: {ex.Message}", typeof(ScreenshotHistoryStore));
-            return [];
+            var empty = new IndexState([], Interlocked.Read(ref _generationFloor));
+            if (persistCleanedIndex && raw != null && IndexContainsLegacyFingerprint(raw))
+            {
+                TryRewriteCleanedIndex(empty);
+            }
+
+            return empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Possibly transient (locked/replaced mid-read): never rewrite
+            // anything based on a failed read.
+            Log.Warn($"Snip history index unreadable, starting empty: {ex.Message}", typeof(ScreenshotHistoryStore));
+            return new IndexState([], Interlocked.Read(ref _generationFloor));
         }
     }
 
-    private void SaveIndex(List<ScreenshotHistoryEntry> entries)
+    /// <summary>Best-effort legacy-fingerprint erasure; caller holds both store locks.</summary>
+    private void TryRewriteCleanedIndex(IndexState state)
+    {
+        try
+        {
+            SaveIndex(state.Entries, state.Generation);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn(
+                $"Snip history legacy index cleanup could not be persisted: {ex.Message}",
+                typeof(ScreenshotHistoryStore));
+        }
+    }
+
+    private void SaveIndex(List<ScreenshotHistoryEntry> entries, long generation)
     {
         Directory.CreateDirectory(_directory);
         var index = new HistoryIndex
         {
             Version = IndexVersion,
+            Generation = generation,
             Entries = entries.OrderBy(e => e.CreatedUtc).ToList(),
         };
         string json = JsonSerializer.Serialize(index, JsonOptions);
@@ -464,9 +963,118 @@ public sealed class ScreenshotHistoryStore
         }
     }
 
+    private void RaiseGenerationFloor(long generation)
+    {
+        long current;
+        do
+        {
+            current = Interlocked.Read(ref _generationFloor);
+            if (generation <= current)
+            {
+                return;
+            }
+        }
+        while (Interlocked.CompareExchange(ref _generationFloor, generation, current) != current);
+    }
+
+    /// <summary>
+    /// Acquires the named mutex serializing this directory across processes.
+    /// Always taken inside <c>_sync</c> (never the reverse) and released on
+    /// the same thread, as <see cref="Mutex"/> requires; operations are
+    /// synchronous with no awaits inside, so affinity holds. Returns null
+    /// on timeout — callers fail soft instead of blocking a UI thread
+    /// behind a wedged peer. An abandoned mutex (peer process died while
+    /// holding it) counts as acquired: the index is re-read under the lock
+    /// and file orderings above keep a half-finished peer operation safe.
+    /// </summary>
+    private IDisposable? AcquireCrossProcessLock()
+    {
+        var mutex = new Mutex(false, _mutexName);
+        bool acquired;
+        try
+        {
+            acquired = mutex.WaitOne(_crossProcessLockTimeout);
+        }
+        catch (AbandonedMutexException)
+        {
+            acquired = true;
+            Log.Warn(
+                "Snip history cross-process lock was abandoned by another process; proceeding.",
+                typeof(ScreenshotHistoryStore));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
+        {
+            Log.Warn($"Snip history cross-process lock unavailable: {ex.Message}", typeof(ScreenshotHistoryStore));
+            mutex.Dispose();
+            return null;
+        }
+
+        if (!acquired)
+        {
+            Log.Warn(
+                $"Snip history cross-process lock timed out after {_crossProcessLockTimeout.TotalSeconds:0}s; operation skipped.",
+                typeof(ScreenshotHistoryStore));
+            mutex.Dispose();
+            return null;
+        }
+
+        return new CrossProcessLockReleaser(mutex);
+    }
+
+    private sealed class CrossProcessLockReleaser : IDisposable
+    {
+        private Mutex? _mutex;
+
+        public CrossProcessLockReleaser(Mutex mutex) => _mutex = mutex;
+
+        public void Dispose()
+        {
+            var mutex = Interlocked.Exchange(ref _mutex, null);
+            if (mutex == null)
+            {
+                return;
+            }
+
+            try
+            {
+                mutex.ReleaseMutex();
+            }
+            catch (ApplicationException ex)
+            {
+                // Not owned by this thread — should not happen (acquire and
+                // release are on the same synchronous call stack).
+                Log.Warn($"Snip history cross-process lock release failed: {ex.Message}", typeof(ScreenshotHistoryStore));
+            }
+            finally
+            {
+                mutex.Dispose();
+            }
+        }
+    }
+
+    private static string BuildMutexName(string directory)
+    {
+        // Per-directory name (hash of the normalized path, not of any image)
+        // so independent stores — tests, a relocated profile — never block
+        // each other, while every process using the same directory agrees.
+        // Local\ scope: history lives in the per-user LocalAppData of one
+        // Windows session, which is where PowerToys Run instances run.
+        string normalized = Path.GetFullPath(directory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .ToUpperInvariant();
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
+        return "Local\\Community.PowerToys.Run.Plugin.Snip.History." + hash[..32];
+    }
+
     private sealed class HistoryIndex
     {
         public int Version { get; set; }
+
+        /// <summary>
+        /// Bumped on clear/disable; queued recordings carrying an older
+        /// generation discard themselves. Absent in legacy indexes (= 0).
+        /// </summary>
+        public long Generation { get; set; }
 
         public List<ScreenshotHistoryEntry> Entries { get; set; } = [];
     }

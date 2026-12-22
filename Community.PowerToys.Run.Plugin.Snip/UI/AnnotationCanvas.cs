@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -54,6 +53,13 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     private bool _dragging;
     private Annotation? _livePreview;
 
+    // Live pen stroke: the preview annotation references _penPoints
+    // directly (no per-move ToArray copy); the committed annotation gets
+    // its own array snapshot on mouse-up. _penMinDistance is the thinning
+    // threshold, grown each time the point cap forces a decimation.
+    private PenAnnotation? _livePenPreview;
+    private double _penMinDistance;
+
     private AnnotationEditor.HandleKind? _editHandle;
     private Point _editStartPoint;
     private Annotation? _editSnapshot;
@@ -99,7 +105,8 @@ public sealed partial class AnnotationCanvas : FrameworkElement
             }
 
             _currentStroke = value;
-            if (ActiveTool == ToolIds.Select
+            if (!_dragging
+                && ActiveTool == ToolIds.Select
                 && SelectedIndex is int idx
                 && idx >= 0 && idx < Items.Count
                 && Items[idx].Stroke != value)
@@ -126,7 +133,8 @@ public sealed partial class AnnotationCanvas : FrameworkElement
             }
 
             _currentStrokeWidth = value;
-            if (ActiveTool == ToolIds.Select
+            if (!_dragging
+                && ActiveTool == ToolIds.Select
                 && SelectedIndex is int idx
                 && idx >= 0 && idx < Items.Count
                 && Items[idx] is not TextAnnotation and not MosaicAnnotation
@@ -190,6 +198,18 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     /// <summary>Number of undone operations that can be redone.</summary>
     public int RedoDepth => _redoHistory.Count;
 
+    /// <summary>
+    /// True while a draw / move / resize drag is in flight. History and
+    /// delete operations are refused in this state: the drag mutates
+    /// <see cref="Items"/> live from a snapshot (select edit) or holds an
+    /// uncommitted preview (draw), so undoing underneath it would corrupt
+    /// the index/snapshot the drag commits against on mouse-up. This is
+    /// the authoritative guard for both Ctrl+Z / Ctrl+Y and the toolbar
+    /// Undo/Redo buttons, which all funnel into <see cref="Undo"/> /
+    /// <see cref="Redo"/>.
+    /// </summary>
+    internal bool IsDragInProgress => _dragging;
+
     public void Add(Annotation a)
     {
         ArgumentNullException.ThrowIfNull(a);
@@ -203,7 +223,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public bool Undo()
     {
-        if (_undoHistory.Count == 0)
+        if (_dragging || _undoHistory.Count == 0)
         {
             return false;
         }
@@ -219,7 +239,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public bool Redo()
     {
-        if (_redoHistory.Count == 0)
+        if (_dragging || _redoHistory.Count == 0)
         {
             return false;
         }
@@ -235,7 +255,9 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public void DeleteSelected()
     {
-        if (SelectedIndex is not int idx || idx < 0 || idx >= Items.Count)
+        // Same drag guard as Undo/Redo: deleting mid-drag (Delete key
+        // while the mouse is down) would shift the edit index.
+        if (_dragging || SelectedIndex is not int idx || idx < 0 || idx >= Items.Count)
         {
             return;
         }
@@ -419,23 +441,61 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         // ellipse / pen stroke could ever start. A transparent full-surface
         // rectangle makes the whole canvas hit-testable.
         drawingContext.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
-        RenderCore(drawingContext, includeChrome: true, allowMosaicPreview: true);
+
+        // Actual display density for FormattedText hinting/measuring, not
+        // a hardcoded 1.0: at 150%/200% scaling the 1.0 value mis-hints
+        // glyphs and slightly mis-measures the text background box.
+        double pixelsPerDip = NormalizePixelsPerDip(
+            VisualTreeHelper.GetDpi(this).PixelsPerDip,
+            SourceDpiScale);
+        RenderCore(drawingContext, includeChrome: true, allowMosaicPreview: true, pixelsPerDip);
     }
 
     /// <summary>
     /// Draws only the annotations (no selection chrome). Used when rendering the
     /// final image offscreen. Always uses full-quality mosaic (export look).
     /// </summary>
-    internal void RenderAnnotations(DrawingContext drawingContext)
+    /// <param name="drawingContext">Target context (export transform already pushed).</param>
+    /// <param name="pixelsPerDip">
+    /// Effective device pixels per DIP of the export render (the DIP→pixel
+    /// scale the caller pushed as a transform). Zero/invalid falls back to
+    /// <see cref="SourceDpiScale"/>, which the editor keeps equal to that
+    /// same scale, so existing callers stay correct.
+    /// </param>
+    internal void RenderAnnotations(DrawingContext drawingContext, double pixelsPerDip = 0)
     {
-        RenderCore(drawingContext, includeChrome: false, allowMosaicPreview: false);
+        RenderCore(
+            drawingContext,
+            includeChrome: false,
+            allowMosaicPreview: false,
+            NormalizePixelsPerDip(pixelsPerDip, SourceDpiScale));
     }
 
-    private void RenderCore(DrawingContext drawingContext, bool includeChrome, bool allowMosaicPreview)
+    /// <summary>
+    /// Picks a usable FormattedText pixels-per-DIP: the preferred value
+    /// when it is a sane density, else the fallback, else 1.0. Clamped so
+    /// a bogus scale can never produce degenerate text layout.
+    /// </summary>
+    internal static double NormalizePixelsPerDip(double preferred, double fallback)
+    {
+        double value = IsSanePixelsPerDip(preferred)
+            ? preferred
+            : IsSanePixelsPerDip(fallback) ? fallback : 1.0;
+        return Math.Clamp(value, 0.25, 8.0);
+    }
+
+    private static bool IsSanePixelsPerDip(double value)
+        => double.IsFinite(value) && value > 0.05 && value < 32;
+
+    private void RenderCore(
+        DrawingContext drawingContext,
+        bool includeChrome,
+        bool allowMosaicPreview,
+        double pixelsPerDip)
     {
         for (int i = 0; i < Items.Count; i++)
         {
-            DrawAnnotation(drawingContext, Items[i], allowMosaicPreview);
+            DrawAnnotation(drawingContext, Items[i], allowMosaicPreview, pixelsPerDip);
             if (includeChrome && SelectedIndex == i)
             {
                 DrawSelectionChrome(drawingContext, Items[i]);
@@ -444,8 +504,42 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
         if (_livePreview != null)
         {
-            DrawAnnotation(drawingContext, _livePreview, allowMosaicPreview);
+            DrawAnnotation(drawingContext, _livePreview, allowMosaicPreview, pixelsPerDip);
         }
+    }
+
+    // Selection chrome visuals are constant: build once, frozen, instead
+    // of allocating pens/brushes on every render pass.
+    private static readonly Pen SelectionBoundsPen = CreateFrozenPen(
+        SelectionColor,
+        1.5,
+        new DashStyle(new double[] { 4, 3 }, 0));
+
+    private static readonly Pen SelectionHandlePen = CreateFrozenPen(SelectionColor, 1.2, null);
+
+    private static readonly SolidColorBrush SelectionHandleFill = CreateFrozenBrush(Colors.White);
+
+    private static readonly SolidColorBrush SelectionEndpointFill =
+        CreateFrozenBrush(Color.FromRgb(255, 200, 60));
+
+    private static Pen CreateFrozenPen(Color color, double width, DashStyle? dash)
+    {
+        var pen = new Pen(CreateFrozenBrush(color), width);
+        if (dash != null)
+        {
+            dash.Freeze();
+            pen.DashStyle = dash;
+        }
+
+        pen.Freeze();
+        return pen;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 
     private void DrawSelectionChrome(DrawingContext drawingContext, Annotation a)
@@ -453,22 +547,24 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         var bounds = AnnotationEditor.GetBounds(a);
         if (bounds.Width > 0)
         {
-            var pen = new Pen(new SolidColorBrush(SelectionColor), 1.5);
-            pen.DashStyle = new DashStyle(new double[] { 4, 3 }, 0);
-            drawingContext.DrawRectangle(null, pen, bounds);
+            drawingContext.DrawRectangle(null, SelectionBoundsPen, bounds);
         }
 
         foreach (var (kind, center) in AnnotationEditor.GetHandleCenters(a))
         {
             var fill = kind is AnnotationEditor.HandleKind.StartPoint or AnnotationEditor.HandleKind.EndPoint
-                ? new SolidColorBrush(Color.FromRgb(255, 200, 60))
-                : new SolidColorBrush(Colors.White);
+                ? SelectionEndpointFill
+                : SelectionHandleFill;
             var rect = new Rect(center.X - 4, center.Y - 4, 8, 8);
-            drawingContext.DrawRectangle(fill, new Pen(new SolidColorBrush(SelectionColor), 1.2), rect);
+            drawingContext.DrawRectangle(fill, SelectionHandlePen, rect);
         }
     }
 
-    private void DrawAnnotation(DrawingContext drawingContext, Annotation a, bool allowMosaicPreview)
+    private void DrawAnnotation(
+        DrawingContext drawingContext,
+        Annotation a,
+        bool allowMosaicPreview,
+        double pixelsPerDip)
     {
         switch (a)
         {
@@ -478,7 +574,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                     return;
                 }
 
-                drawingContext.DrawGeometry(null, GetAnnotationPen(pen), CreatePolyline(pen.Points, false));
+                drawingContext.DrawGeometry(null, GetAnnotationPen(pen), GetPenGeometry(pen));
                 break;
             case ArrowAnnotation arr:
                 DrawArrow(drawingContext, arr);
@@ -497,7 +593,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                 }
 
             case StepAnnotation step:
-                DrawStep(drawingContext, step);
+                DrawStep(drawingContext, step, pixelsPerDip);
                 break;
             case RectAnnotation r:
                 drawingContext.DrawRectangle(null, GetAnnotationPen(r), r.Rect);
@@ -521,7 +617,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                             TextTypeface,
                             t.FontSize,
                             Brushes.White,
-                            1.0);
+                            pixelsPerDip);
                         var bgRect = new Rect(
                             t.Origin.X - 4,
                             t.Origin.Y - 2,
@@ -542,7 +638,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                         TextTypeface,
                         t.FontSize,
                         GetAnnotationBrush(t),
-                        1.0);
+                        pixelsPerDip);
                     drawingContext.DrawText(ft, t.Origin);
                     break;
                 }
@@ -562,11 +658,81 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     /// <summary>
     /// Shared frozen pens/brushes keyed by (color, width). Annotations are immutable
     /// records, so the key fully identifies the visual; freezing also lets WPF
-    /// skip per-render change tracking.
+    /// skip per-render change tracking. Both caches are bounded LRU: the
+    /// custom color picker / width slider can mint unbounded distinct keys
+    /// over a long session, and an unbounded static cache would retain a
+    /// frozen Freezable for every one of them for the process lifetime.
     /// </summary>
-    private static readonly ConcurrentDictionary<(Color Stroke, double Width), Pen> SharedPens = new();
+    internal const int MaxSharedPens = 128;
 
-    private static readonly ConcurrentDictionary<Color, SolidColorBrush> SharedBrushes = new();
+    internal const int MaxSharedBrushes = 256;
+
+    private static readonly BoundedLruCache<(Color Stroke, double Width), Pen> SharedPens =
+        new(MaxSharedPens);
+
+    private static readonly BoundedLruCache<Color, SolidColorBrush> SharedBrushes =
+        new(MaxSharedBrushes);
+
+    /// <summary>Current shared-pen cache occupancy (tests / diagnostics).</summary>
+    internal static int SharedPenCacheCount => SharedPens.Count;
+
+    /// <summary>Current shared-brush cache occupancy (tests / diagnostics).</summary>
+    internal static int SharedBrushCacheCount => SharedBrushes.Count;
+
+    /// <summary>
+    /// Thread-safe bounded LRU cache. The factory runs under the lock, so
+    /// it must be cheap and must not re-enter the same cache (the pen
+    /// factory only touches the brush cache, a different lock).
+    /// </summary>
+    internal sealed class BoundedLruCache<TKey, TValue>
+        where TKey : notnull
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value)>> _map = new();
+        private readonly LinkedList<(TKey Key, TValue Value)> _order = new();
+        private readonly int _capacity;
+
+        internal BoundedLruCache(int capacity)
+        {
+            _capacity = Math.Max(1, capacity);
+        }
+
+        internal int Count
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _map.Count;
+                }
+            }
+        }
+
+        internal TValue GetOrAdd(TKey key, Func<TKey, TValue> factory)
+        {
+            ArgumentNullException.ThrowIfNull(factory);
+            lock (_gate)
+            {
+                if (_map.TryGetValue(key, out var node))
+                {
+                    _order.Remove(node);
+                    _order.AddFirst(node);
+                    return node.Value.Value;
+                }
+
+                TValue value = factory(key);
+                var added = _order.AddFirst((key, value));
+                _map[key] = added;
+                while (_map.Count > _capacity && _order.Last is { } last)
+                {
+                    _order.RemoveLast();
+                    _map.Remove(last.Value.Key);
+                }
+
+                return value;
+            }
+        }
+    }
 
     private static Pen GetAnnotationPen(Annotation a)
     {
@@ -601,6 +767,82 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     private static SolidColorBrush GetFillBrush(Annotation a, Color fill)
         => GetFrozenBrush(fill);
 
+    /// <summary>
+    /// Hard cap on points in one pen stroke. Mouse-move can fire hundreds
+    /// of times a second; without thinning + a cap, every move rebuilt an
+    /// O(n) geometry and copied an O(n) array, so a long stroke cost
+    /// O(n²) before it was even committed. At the cap the stroke is
+    /// decimated (every other point dropped, shape preserved at coarser
+    /// resolution) and drawing continues — the stroke never truncates.
+    /// </summary>
+    internal const int MaxPenPoints = 2048;
+
+    /// <summary>Initial thinning distance (DIP) for a stroke of the given width.</summary>
+    internal static double InitialPenMinDistance(double strokeWidth)
+        => Math.Clamp(Math.Abs(strokeWidth) * 0.35, 0.75, 2.5);
+
+    /// <summary>
+    /// True when <paramref name="candidate"/> is far enough from the last
+    /// kept point to be worth keeping. Sub-threshold jitter is invisible
+    /// under the stroke width but costs a geometry segment per move.
+    /// </summary>
+    internal static bool ShouldAcceptPenPoint(Point last, Point candidate, double minDistance)
+    {
+        double dx = candidate.X - last.X;
+        double dy = candidate.Y - last.Y;
+        double threshold = Math.Max(0, minDistance);
+        return (dx * dx) + (dy * dy) >= threshold * threshold;
+    }
+
+    /// <summary>
+    /// Halves a point list in place, keeping the first and last points so
+    /// the stroke's extent and current endpoint survive. Returns the new
+    /// count. No-op below 3 points.
+    /// </summary>
+    internal static int DecimatePenPoints(List<Point> points)
+    {
+        ArgumentNullException.ThrowIfNull(points);
+        if (points.Count < 3)
+        {
+            return points.Count;
+        }
+
+        int write = 1;
+        for (int read = 2; read < points.Count; read += 2)
+        {
+            points[write++] = points[read];
+        }
+
+        // Preserve the exact endpoint even when parity dropped it.
+        if (write == 0 || points[write - 1] != points[points.Count - 1])
+        {
+            points[write++] = points[points.Count - 1];
+        }
+
+        points.RemoveRange(write, points.Count - write);
+        return points.Count;
+    }
+
+    // Committed pen geometries, keyed by annotation instance (reference
+    // identity): annotations are immutable, so the geometry never goes
+    // stale, and entries die with the annotation. Without this, every
+    // render pass (each mouse move of any later drag) rebuilt the whole
+    // polyline geometry for every pen stroke on the canvas. The live
+    // preview is excluded — its point list is still mutating.
+    private readonly ConditionalWeakTable<PenAnnotation, StreamGeometry> _penGeometryCache = new();
+
+    private StreamGeometry GetPenGeometry(PenAnnotation pen)
+    {
+        if (ReferenceEquals(pen, _livePenPreview))
+        {
+            return CreatePolyline(pen.Points, false);
+        }
+
+        return _penGeometryCache.GetValue(
+            pen,
+            static p => CreatePolyline(p.Points, false));
+    }
+
     private static StreamGeometry CreatePolyline(IReadOnlyList<Point> points, bool isFilled)
     {
         var geometry = new StreamGeometry();
@@ -621,12 +863,9 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     private void DrawArrow(DrawingContext dc, ArrowAnnotation a)
     {
-        var pen = new Pen(new SolidColorBrush(a.Stroke), a.StrokeWidth)
-        {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-            LineJoin = PenLineJoin.Round,
-        };
+        // Same round-cap pen as every other annotation: reuse the shared
+        // frozen instance instead of allocating per render.
+        var pen = GetAnnotationPen(a);
         dc.DrawGeometry(null, pen, CreatePolyline([a.Start, a.End], false));
 
         var dx = a.End.X - a.Start.X;
@@ -646,14 +885,12 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         const double headWidth = 8.0;
         var p1 = new Point(back.X + (perpX * headWidth), back.Y + (perpY * headWidth));
         var p2 = new Point(back.X - (perpX * headWidth), back.Y - (perpY * headWidth));
-        var fill = new SolidColorBrush(a.Stroke);
-        dc.DrawGeometry(fill, pen, CreatePolyline([p1, a.End, p2], true));
+        dc.DrawGeometry(GetFrozenBrush(a.Stroke), pen, CreatePolyline([p1, a.End, p2], true));
     }
 
-    private void DrawStep(DrawingContext dc, StepAnnotation step)
+    private void DrawStep(DrawingContext dc, StepAnnotation step, double pixelsPerDip)
     {
-        var fill = new SolidColorBrush(step.Stroke);
-        dc.DrawEllipse(fill, null, step.Center, step.Radius, step.Radius);
+        dc.DrawEllipse(GetFrozenBrush(step.Stroke), null, step.Center, step.Radius, step.Radius);
         var ft = new FormattedText(
             step.Number.ToString(CultureInfo.InvariantCulture),
             CultureInfo.CurrentCulture,
@@ -661,7 +898,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
             TextTypeface,
             Math.Max(10, step.Radius),
             Brushes.White,
-            1.0);
+            pixelsPerDip);
         var origin = new Point(
             step.Center.X - (ft.Width / 2),
             step.Center.Y - (ft.Height / 2));

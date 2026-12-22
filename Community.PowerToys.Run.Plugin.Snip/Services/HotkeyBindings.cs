@@ -131,6 +131,39 @@ internal static class HotkeyBindings
     }
 
     /// <summary>
+    /// True when two binding sets would register identically: every action
+    /// compares equal after <see cref="HotkeyParser.Normalize"/> (so aliases
+    /// like <c>Control+S</c> vs <c>Ctrl+S</c> and modifier order do not count
+    /// as a change), and a missing entry counts as empty/disabled. Used to
+    /// skip re-registration when UpdateSettings fires for an unrelated
+    /// settings change (e.g. LastSelection persisted after every capture).
+    /// </summary>
+    public static bool AreEqual(
+        IReadOnlyDictionary<HotkeyAction, string>? left,
+        IReadOnlyDictionary<HotkeyAction, string>? right)
+    {
+        if (left == null || right == null)
+        {
+            return left == null && right == null;
+        }
+
+        foreach (var action in All)
+        {
+            left.TryGetValue(action, out string? a);
+            right.TryGetValue(action, out string? b);
+            if (!string.Equals(
+                    HotkeyParser.Normalize(a ?? string.Empty),
+                    HotkeyParser.Normalize(b ?? string.Empty),
+                    StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Validates format and intra-plugin duplicates. Empty bindings are
     /// disabled and always valid. Duplicates are compared by parsed
     /// modifiers+virtual-key, so aliases (<c>Control+S</c> vs <c>Ctrl+S</c>,

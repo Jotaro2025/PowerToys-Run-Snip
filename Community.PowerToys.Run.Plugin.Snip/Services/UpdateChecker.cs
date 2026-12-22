@@ -40,34 +40,56 @@ public static class UpdateChecker
             return;
         }
 
-        _ = Task.Run(async () =>
+        // SafeFireAndForget observes the task (the old bare "_ = Task.Run"
+        // left a fault outside the inner try — e.g. scheduling itself
+        // failing — unobserved) and its synchronous-failure path is guarded
+        // here so a check that never started does not latch _started for
+        // the rest of the process: the next MaybeStart may retry.
+        try
         {
-            try
-            {
-                string local = ReadInstalledVersion() ?? "0.0.0";
-                string api = string.IsNullOrWhiteSpace(releasesApiUrl) ? DefaultReleasesApi : releasesApiUrl.Trim();
-                var remote = await FetchLatestTagAsync(api).ConfigureAwait(false);
-                if (remote == null)
-                {
-                    return;
-                }
+            // Schedule first, inside this try: SafeFireAndForget swallows a
+            // synchronous throw from its operation, which would hide a
+            // scheduling failure from the _started reset below.
+            Task check = Task.Run(() => CheckAsync(releasesApiUrl, notify));
+            SafeFireAndForget.Run(
+                () => check,
+                "UpdateChecker.CheckAsync",
+                typeof(UpdateChecker));
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Exchange(ref _started, 0);
+            Log.Exception($"Snip update check start failed: {ex.Message}", ex, typeof(UpdateChecker));
+        }
+    }
 
-                if (!IsNewer(remote, local))
-                {
-                    return;
-                }
-
-                // Resource is "… {0} … {1} …"; avoid CA1863 CompositeFormat ceremony for a one-shot notify.
-                string template = Properties.Resources.msg_update_available;
-                string title = template.Replace("{0}", remote, StringComparison.Ordinal)
-                    .Replace("{1}", local, StringComparison.Ordinal);
-                notify(title, "https://github.com/Jotaro2025/PowerToys-Run-Snip/releases");
-            }
-            catch (Exception ex)
+    private static async Task CheckAsync(string releasesApiUrl, Action<string, string> notify)
+    {
+        try
+        {
+            string local = ReadInstalledVersion() ?? "0.0.0";
+            string api = string.IsNullOrWhiteSpace(releasesApiUrl) ? DefaultReleasesApi : releasesApiUrl.Trim();
+            var remote = await FetchLatestTagAsync(api).ConfigureAwait(false);
+            if (remote == null)
             {
-                Log.Exception($"Snip update check failed: {ex.Message}", ex, typeof(UpdateChecker));
+                return;
             }
-        });
+
+            if (!IsNewer(remote, local))
+            {
+                return;
+            }
+
+            // Resource is "… {0} … {1} …"; avoid CA1863 CompositeFormat ceremony for a one-shot notify.
+            string template = Properties.Resources.msg_update_available;
+            string title = template.Replace("{0}", remote, StringComparison.Ordinal)
+                .Replace("{1}", local, StringComparison.Ordinal);
+            notify(title, "https://github.com/Jotaro2025/PowerToys-Run-Snip/releases");
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip update check failed: {ex.Message}", ex, typeof(UpdateChecker));
+        }
     }
 
     /// <summary>True when <paramref name="remoteTag"/> is a newer SemVer-ish version than <paramref name="localVersion"/>.</summary>

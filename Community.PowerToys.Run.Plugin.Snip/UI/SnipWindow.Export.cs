@@ -83,13 +83,28 @@ public sealed partial class SnipWindow
                 Annotations = _annoCanvas.Items.ToArray(),
                 Result = built.Value.Bitmap,
                 PngBytes = built.Value.Png,
+                UnbeautifiedPngBytes = built.Value.UnbeautifiedPng,
                 SavedPath = path,
             };
         }
         catch (Exception ex)
         {
+            // Keep the overlay (selection + annotations) so the user can
+            // retry, pick another path/format, or cancel explicitly; closing
+            // here would silently discard the markup on a transient IO error.
             Log.Exception($"SnipWindow DoSaveAsync failed: {ex.Message}", ex, GetType());
-            Result ??= new EditResult { Outcome = EditOutcome.Cancelled };
+            if (!_disposed)
+            {
+                ShowOverlayMessageBox(
+                    string.IsNullOrWhiteSpace(ex.Message)
+                        ? Properties.Resources.msg_failed
+                        : ex.Message,
+                    Properties.Resources.save_dialog_title,
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Warning);
+            }
+
+            return;
         }
 
         Close();
@@ -97,17 +112,25 @@ public sealed partial class SnipWindow
 
     /// <summary>
     /// Composites the selection on the UI thread (RenderTargetBitmap only when
-    /// annotations exist; otherwise a CroppedBitmap), then PNG-encodes on the
-    /// thread pool. Full-res source is always used — OCR / translate / save must
-    /// not see the overlay preview downsample.
+    /// annotations exist; otherwise a CroppedBitmap), then beautifies (when
+    /// requested) and PNG-encodes on the thread pool. Full-res source is
+    /// always used — OCR / translate / save must not see the overlay preview
+    /// downsample. A beautification failure degrades to the un-beautified
+    /// export with a warning; any other failure returns null and keeps the
+    /// overlay (and its annotations) open instead of closing the session.
     /// </summary>
     /// <param name="includePng">Encode PNG bytes as well as the bitmap.</param>
     /// <param name="beautify">
     /// Apply export beautification when enabled. Only final outputs
-    /// (confirm / copy / save, hence auto-save and history) pass true;
-    /// OCR, image translate and pinning keep the exact selection pixels.
+    /// (confirm / copy / save, hence auto-save) pass true; OCR, image
+    /// translate and pinning keep the exact selection pixels. When
+    /// beautification is applied, the un-beautified PNG is encoded as
+    /// well and returned alongside: screenshot history stores that
+    /// original, never the beautified output.
     /// </param>
-    private async Task<(BitmapSource Bitmap, byte[]? Png)?> BuildAndEncodeAsync(bool includePng = true, bool beautify = false)
+    private async Task<(BitmapSource Bitmap, byte[]? Png, byte[]? UnbeautifiedPng)?> BuildAndEncodeAsync(
+        bool includePng = true,
+        bool beautify = false)
     {
         if (_disposed || !_hasSelection || _exportBusy)
         {
@@ -128,24 +151,85 @@ public sealed partial class SnipWindow
             }
 
             var bmp = BuildResultBitmap(_selection);
-            if (beautify && _settings.BeautifyEnabled)
+            BitmapSource? unbeautifiedBmp = null;
+            if (beautify)
             {
-                bmp = ExportBeautifier.Apply(bmp, BeautifyOptions.FromSettings(_settings));
+                var options = BeautifyOptions.FromSettings(_settings);
+                if (ExportBeautifier.ShouldApply(_settings.BeautifyEnabled, options))
+                {
+                    try
+                    {
+                        // Full-resolution render on the thread pool (frozen
+                        // snapshot in, frozen bitmap out) instead of stalling
+                        // the overlay UI thread on the shadow blur. Keep the
+                        // original bitmap: history records it, not the
+                        // beautified export.
+                        var beautified = await ExportBeautifier.ApplyAsync(bmp, options)
+                            .ConfigureAwait(true);
+                        unbeautifiedBmp = bmp;
+                        bmp = beautified;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Degrade to the un-beautified export (annotations
+                        // included) rather than failing the whole confirm /
+                        // copy / save and discarding the markup. The user is
+                        // told before the session ends.
+                        Log.Exception(
+                            $"SnipWindow beautify failed, exporting original: {ex.Message}",
+                            ex,
+                            GetType());
+                        if (!_disposed)
+                        {
+                            ShowOverlayMessageBox(
+                                $"{Properties.Resources.msg_beautify_failed_fallback}\n{ex.Message}",
+                                Properties.Resources.opt_beautify_label,
+                                System.Windows.MessageBoxButton.OK,
+                                System.Windows.MessageBoxImage.Warning);
+                        }
+                    }
+                }
+            }
+
+            if (_disposed)
+            {
+                return null;
             }
 
             // OCR / image translate read the bitmap directly (PaddleOCR), so
             // those callers pass includePng: false. Skipping the encode here
-            // saves ~50–200 ms and one full-frame copy per capture.
-            var png = includePng
-                ? await PngEncoder.EncodeAsync(bmp).ConfigureAwait(true)
+            // saves ~50–200 ms and one full-frame copy per capture. When
+            // beautification was applied, the original is encoded too (for
+            // screenshot history); both encodes snapshot on this thread and
+            // then run in parallel on the thread pool.
+            Task<byte[]>? pngTask = includePng ? PngEncoder.EncodeAsync(bmp) : null;
+            Task<byte[]>? unbeautifiedTask = includePng && unbeautifiedBmp != null
+                ? PngEncoder.EncodeAsync(unbeautifiedBmp)
                 : null;
-            return _disposed ? null : (bmp, png);
+            byte[]? png = pngTask != null ? await pngTask.ConfigureAwait(true) : null;
+            byte[]? unbeautifiedPng = unbeautifiedTask != null
+                ? await unbeautifiedTask.ConfigureAwait(true)
+                : null;
+            return _disposed ? null : (bmp, png, unbeautifiedPng);
         }
         catch (Exception ex)
         {
+            // Keep the overlay open with its selection and annotations so the
+            // user can retry or cancel explicitly. Closing here (the old
+            // behavior) discarded all markup on any export failure, and
+            // reporting Cancelled hid that anything went wrong.
             Log.Exception($"SnipWindow BuildAndEncodeAsync failed: {ex.Message}", ex, GetType());
-            Result ??= new EditResult { Outcome = EditOutcome.Cancelled };
-            Close();
+            if (!_disposed)
+            {
+                ShowOverlayMessageBox(
+                    string.IsNullOrWhiteSpace(ex.Message)
+                        ? Properties.Resources.msg_failed
+                        : ex.Message,
+                    Properties.Resources.msg_failed,
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Warning);
+            }
+
             return null;
         }
         finally

@@ -6,6 +6,12 @@ A **screenshot & offline translation** plugin for PowerToys Run (the PowerToys l
 
 Plugin metadata / version: [`plugin.json`](Community.PowerToys.Run.Plugin.Snip/plugin.json) (Author: Jotaro2025).
 
+## Contents
+
+- [Acknowledgments & Sources](#acknowledgments--sources) · [Features](#features) · [Requirements](#requirements) · [Capture backends](#capture-backends) · [Install](#install) · [Usage](#usage) · [Settings](#settings)
+- [Text extraction (OCR)](#text-extraction-ocr) · [Translation](#translation-image--text--local-api) · [winget (draft)](#winget-draft)
+- [Build, test & local deploy](#build-test--local-deploy) · [Pack & release](#pack--release) · [Develop inside the PowerToys tree](#develop-inside-the-powertoys-tree) · [License](#license)
+
 ## Acknowledgments & Sources
 
 This plugin targets / depends on the official host and references the following projects’ ideas or packages. **Not affiliated with Microsoft** — community plugin.
@@ -27,12 +33,12 @@ In PowerToys Run, type the keyword `snip` for (icons adapt automatically to ligh
 - **Full screen**: capture the active monitor directly
 - **Repeat Last Selection**: capture again with the last confirmed region pre-selected (or type `snip repeat`); the selection is stored as physical pixels plus monitor identity — reused verbatim across DPI-only changes, scaled proportionally on resolution changes, clamped into the current desktop if its monitor was removed, and falls back to a region capture with a notice when nothing is stored yet
 - **Text translation**: open the standalone text translator window, or type `snip t <text>`, `snip tr <text>`, `snip translate <text>`, or `snip 翻译 <text>` inline in Run
-- **Screenshot History**: confirmed / saved / copied images are kept (most recent 50, up to 200 MB, DPAPI-encrypted under LocalAppData, never synced) and can be reopened for editing, copied, saved, pinned or deleted; image files can also be dropped onto the history window to edit. Or type `snip history`. Can be disabled or cleared in settings (on by default; disabling stops new recording, existing entries stay until cleared)
+- **Screenshot History**: confirmed / saved / copied images are kept (most recent 50, up to 200 MB, DPAPI-encrypted under LocalAppData, never synced) and can be reopened for editing, copied, saved, pinned or deleted; image files can also be dropped onto the history window to edit. Or type `snip history`. Off by default — enable it in settings; only newly captured screenshots are recorded (clipboard images, opened files and reopened entries are not). DPAPI only separates Windows users / offline disk access; programs running as your user can decrypt the files. Upgrading from a version where history defaulted on: if you already have history entries it stays on, otherwise it is turned off and you can re-enable it once in settings
 - **Edit Clipboard Image**: open the clipboard image (or a copied image file) in the same editor as a screenshot — annotate / OCR / translate / pin / copy / save all work; or type `snip paste` / `snip clipboard`
 - **Open Image File…**: edit a PNG / JPEG / WebP / BMP file (detected by file header, JPEG EXIF orientation applied); or type `snip open <path>`
-- **Settings**: opens the Fluent-styled dedicated Snip settings window (also available via the context menu gear action or `Ctrl+Shift+S` on any `snip` result)
+- **Settings**: opens the Fluent-styled dedicated Snip settings window (also via the context-menu gear action, or `Ctrl+Shift+S` on a `snip` result in Run — that is a Run-local context accelerator, not a global hotkey; do not also assign `Ctrl+Shift+S` to a global action below, or the global registration will intercept it and the Run accelerator will stop working. Intra-plugin conflict checks only compare the six global actions, not this accelerator)
 
-You can also configure **global hotkeys** in settings — one each for region / full screen / active window / screenshot history / clipboard-image edit / repeat last selection (all disabled by default; empty disables that action; the same combination cannot be assigned to two actions and the settings page checks this live and blocks saving. Combinations already owned by other apps or PowerToys itself cannot be detected in advance; a registration failure is reported and affects only that action); delayed captures show a visible countdown overlay.
+You can also configure **global hotkeys** in settings — one each for region / full screen / active window / screenshot history / clipboard-image edit / repeat last selection (all disabled by default; empty disables that action; the same combination cannot be assigned to two actions and the settings page checks this live and blocks saving. Combinations already owned by other apps or PowerToys itself cannot be detected in advance; a registration failure is reported and affects only that action; avoid the Run-local settings accelerator `Ctrl+Shift+S`, see above); delayed captures show a visible countdown overlay.
 
 ### Region editor
 
@@ -40,9 +46,9 @@ You can also configure **global hotkeys** in settings — one each for region / 
 - **Fixed aspect-ratio lock**: toolbar ratio chip or the `R` key cycles Free / 16:9 / 4:3 / 1:1 (choose before dragging); drag-create and eight-handle resize keep the ratio and stay inside the overlay (or the image bounds when editing an existing image); switching ratio with a selection up shrinks it around its center. Holding `Shift` while dragging temporarily locks 1:1 (a toolbar-locked ratio takes precedence)
 - **9 annotation tools**: rectangle, ellipse, arrow, line, pen, translucent highlight, numbered step, text, mosaic (cycles pixelate / Gaussian blur / solid fill on click)
 - 7-color palette + **custom color picker** (HSV / hex / RGB; the 8 most recent custom colors persist and show in the toolbar) + 4 stroke widths (remembers last used color and width); undo / redo. Text annotations can carry a **rounded background** (toolbar `T` toggle; color/opacity in settings; captured at create/edit time so old text is not restyled)
-- Export formats: **PNG (default) / JPEG (quality setting, default 92) / WebP / BMP**. WebP encodes through the system WIC registry: WPF/WinRT have no built-in WebP encoder and Microsoft's WebP extension is decode-only, so on stock Windows saving WebP reports a clear error and keeps the editing session (no empty file); with a third-party WIC WebP encoder installed it saves normally
-- **Save file-name template**: editable in settings with live preview; placeholders `{date}` `{time}` `{datetime}` `{ms}` `{width}` `{height}` `{seq}` / `{seq:000}`, applied to auto-save and every Save-As default name; invalid characters become `_`, collisions take the next sequence/suffix and never overwrite. Empty keeps `snapshot_yyyyMMdd_HHmmss_fff`
-- **Export beautification** (off by default): padding (32px) / corner radius (12px) / shadow / background (white; empty = transparent). Applies to confirm / copy / save (including auto-save and screenshot history); OCR, image translate and pinning keep exact pixels
+- Export formats: **PNG (default) / JPEG (quality setting, default 92) / WebP / BMP**. WebP encodes through the system WIC registry: WPF/WinRT have no built-in WebP encoder and Microsoft's WebP extension is decode-only, so on stock Windows saving WebP reports a clear error and keeps the editing session (no empty file); with a third-party WIC WebP encoder installed it saves normally. A "no encoder" probe result is cached for only 5 minutes, so installing a codec while PowerToys keeps running is picked up without a restart
+- **Save file-name template**: editable in settings with live preview; placeholders `{date}` `{time}` `{datetime}` `{ms}` `{width}` `{height}` `{seq}` / `{seq:000}`, applied to auto-save and every Save-As default name; invalid characters become `_`, collisions take the next sequence/suffix and never overwrite (concurrent saves racing for the same sequence move on to the next one). The settings preview always shows `{seq}` as 1; the saved file uses the first free sequence. Empty keeps `snapshot_yyyyMMdd_HHmmss_fff`
+- **Export beautification** (off by default): padding (32px) / corner radius (12px) / shadow / background (white; empty = transparent). Applies to confirm / copy / save (including auto-save); screenshot history keeps the un-beautified original, beautified once on re-confirm without stacking; OCR, image translate and pinning keep exact pixels
 - Shortcuts: Enter finish, Esc cancel, right-click cancel, Ctrl+C copy, Ctrl+S save, Ctrl+Z undo, Ctrl+Y redo, Delete remove selected annotation, R cycle aspect-ratio lock, Shift while dragging for temporary 1:1, **arrow keys nudge the selection 1px (Ctrl 10px, Shift resizes, Ctrl+Shift resizes 10px; ratio lock is kept)**
 - **Scroll capture** (UX from TDS): after selecting a region, click **Scroll capture** — hole-punches the overlay, auto-scrolls with live preview, and stitches once on Done/Save. Wheel prefers `SendInput(MOUSEEVENTF_WHEEL)` (works with Chromium/Edge), then falls back to UIA / `WM_MOUSEWHEEL`; overlay is session-hidden once to reduce flicker; mid-stop via floating **Stop** strip / Esc / Space keeps frames already captured. Retained raw tiles have a 256 MiB budget; capture stops with a save hint at the memory or stitched-height limit
 - **GIF recording**: built-in zero-dependency GIF89a encoder; scales the selection proportionally to a max dimension of 960 px, targets an 80 ms sampling interval, and records actual capture timing for playback. Use the floating **Stop** strip / Esc / Space to save. Capture saves automatically at 300 frames or its 24–256 MiB retained-frame budget. A pending save blocks another recording; closing the snip window cancels capture and encoding
@@ -107,14 +113,18 @@ Typical layout:
 ```
 Snip\
 ├── Community.PowerToys.Run.Plugin.Snip.dll
+├── Community.PowerToys.Run.Plugin.Snip.deps.json               # DynamicLoading dependency manifest; without it NuGet deps cannot resolve
 ├── plugin.json
 ├── Images\…
-├── Sdcb.SimdPaddleOCR*.dll                                     # built-in offline PaddleOCR (with models)
+├── Sdcb.SimdPaddleOCR.dll                                     # built-in offline PaddleOCR core
+├── Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny.dll                 # PP-OCRv6 tiny models (embedded; plus ModelProvider / TextLineOrientation Sdcb assemblies)
 ├── Microsoft.ML.OnnxRuntime.dll, ZstdSharp.dll, …              # in-process Firefox NMT runtime
+├── runtimes\win-x64\native\onnxruntime.dll                     # ONNX Runtime native (the zip also carries the win-arm64 copy)
+├── runtimes\win-arm64\native\onnxruntime.dll
 └── zh-CN\….resources.dll
 ```
 
-Loaded with `DynamicLoading`; `Wox.Plugin` and related assemblies come from PowerToys and are not copied into the plugin output.
+Loaded with `DynamicLoading`; `Wox.Plugin` and related assemblies come from PowerToys and are not copied into the plugin output. The pack scripts self-check that every required library named in `deps.json` (ONNX Runtime, Sdcb.SimdPaddleOCR, the ChineseV6Tiny model, ZstdSharp) is listed and its assemblies are staged, and fail the pack otherwise.
 
 ## Usage
 
@@ -141,11 +151,11 @@ PowerToys Settings → PowerToys Run → Snip **AdditionalOptions** also work. M
 | Copy to clipboard after capture | On by default |
 | Notify after copy | Off by default; shows a Run notification when copied |
 | Auto-save after region capture | Off by default |
-| Keep screenshot history | On by default; most recent 50 / 200 MB, DPAPI-encrypted under LocalAppData; disable or clear in the dedicated settings window |
+| Keep screenshot history | Off by default (opt-in); new captures only; most recent 50 / 200 MB, DPAPI-encrypted under LocalAppData; disable or clear in the dedicated settings window |
 | Capture delay (ms) | Default 150, time for Run to hide; > 0 shows a countdown overlay |
 | Scroll interval / max tiles | Default 200 ms / 200 tiles |
 | UI language | `system` / `en` / `zh-CN` |
-| Global hotkeys (six actions) | One each for region (legacy `GlobalHotkey` key) / full screen / active window / screenshot history / clipboard-image edit / repeat last selection, e.g. `Ctrl+Shift+S`; empty disables that action, all off by default; intra-plugin conflicts are checked live in the dedicated settings window, external ownership is reported on registration failure |
+| Global hotkeys (six actions) | One each for region (legacy `GlobalHotkey` key) / full screen / active window / screenshot history / clipboard-image edit / repeat last selection, e.g. `Ctrl+Alt+A` (avoid the Run-local settings accelerator `Ctrl+Shift+S`); empty disables that action, all off by default; intra-plugin conflicts are checked live in the dedicated settings window, external ownership is reported on registration failure |
 | PaddleOCR backend / Preload OCR | See “Text extraction (OCR)” below |
 | Translation engine | `Firefox NMT (local offline, default)` / `Off` |
 | Target language / Source language | Default target `简体中文`, source `auto` |
@@ -186,7 +196,7 @@ The plugin ships with **Firefox NMT** (Mozilla Bergamot / Marian ONNX) as the de
 - **On-demand language packs**: automatically downloaded from Mozilla Remote Settings with SHA-256 verification and converted locally to ONNX, cached in `%LOCALAPPDATA%\firefoxnmt\models\` by default (custom folder, offline-only mode, and pack management are available in Settings)
 - **Idle unload**: ONNX sessions unload after the idle-unload timer (default 10 minutes, `0` disables); you can also unload manually from Settings
 - **Preload translation model** (on by default): when the image-translate window opens, installed ONNX sessions prewarm in the background in parallel with OCR
-- **Translation memory** (on by default): exact source→translation pairs are cached per engine + model + target language in `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\translation-memory.json` (LRU, up to 5000 entries); disable or clear in Settings
+- **Translation memory** (on by default): exact source→translation pairs are cached per engine + model + target language in `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\translation-memory.json` (LRU, up to 5000 entries); disable or clear in Settings. Nothing readable is stored: keys are HMAC-SHA-256 under a per-install random salt (itself DPAPI-encrypted in a sibling `.salt` file, so guessed source text cannot be verified offline) and translations are DPAPI-encrypted; legacy plaintext/unsalted caches migrate on load, and if encryption fails the old plaintext file is deleted rather than left readable
 
 ### Image translation
 
@@ -204,7 +214,7 @@ Select **Text translation** in PowerToys Run, or type `snip t <text>` / `snip tr
 
 ### Local translation API (browser extensions / MTranServer-compatible)
 
-Settings → Translation → **Local translation API**: toggle on to start immediately (default port `17853`), with live status, health test, request/segment counters, and endpoint listing right in the settings page. The server binds `127.0.0.1` only, supports HTTP/1.1 Keep-Alive (up to 8 concurrent requests, 64 connections, 300 req/min), and shares the resident model and translation cache with the plugin.
+Settings → Translation → **Local translation API**: toggle on to start immediately (default port `17853`), with live status, health test, request/segment counters, and endpoint listing right in the settings page. The server binds `127.0.0.1` only, supports HTTP/1.1 Keep-Alive (up to 8 concurrent requests, 32 connections, 300 req/min), and shares the resident model and translation cache with the plugin.
 
 Supports both the native endpoint and **MTranServer / popular browser extension** endpoints:
 
@@ -214,7 +224,7 @@ Supports both the native endpoint and **MTranServer / popular browser extension*
 | `POST /translate`, `POST /translate/batch`, `POST /detect`, `GET /languages`, `GET /health`, `GET /version` | MTranServer-compatible endpoints |
 | `POST /imme` | Immersive Translate |
 | `POST /kiss` | Kiss Translator |
-| `POST /deeplx`, `POST /deeplx/translate`, `POST /deeplx/{token}/translate` | DeepLX-compatible clients |
+| `POST /deeplx`, `POST /deeplx/translate` | DeepLX-compatible clients |
 | `POST /hcfy` | Hcfy (划词翻译) |
 
 ```bash
@@ -223,15 +233,17 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
   -d '{"texts":["Hello world"],"target":"简体中文"}'
 ```
 
-Security: constant-time token comparison (`Authorization: Bearer <token>`, `?token=<token>`, or DeepLX path token; persisted encrypted via Windows DPAPI), Host validation (DNS rebinding protection), optional Origin allowlist, and request body/text count/length caps. Full protocol: [`docs/local-translation-api.md`](docs/local-translation-api.md); minimal MV3 extension sample: [`samples/browser-extension`](samples/browser-extension).
+Security: constant-time token comparison (**`Authorization: Bearer <token>` header only — never put the token in the URL**; `?token=` and path tokens are no longer accepted; persisted encrypted via Windows DPAPI), Host validation (DNS rebinding protection), optional Origin allowlist, and request body/text count/length caps. Full protocol: [`docs/local-translation-api.md`](docs/local-translation-api.md); minimal MV3 extension sample: [`samples/browser-extension`](samples/browser-extension).
 
 ## winget (draft)
 
-[`winget/`](winget/) holds draft manifests for `Jotaro2025.PowerToysRunSnip` pointing at Release `Snip-Setup-<ver>-{x64,arm64}-slim.exe`. **Submit to [winget-pkgs](https://github.com/microsoft/winget-pkgs) only after assets exist and SHA256 values are filled**; see [`winget/README.md`](winget/README.md).
+[`winget/`](winget/) holds draft manifests for `Jotaro2025.PowerToysRunSnip` pointing at Release `Snip-Setup-<ver>-{x64,arm64}.exe`. **Submit to [winget-pkgs](https://github.com/microsoft/winget-pkgs) only after assets exist and SHA256 values are filled**; see [`winget/README.md`](winget/README.md).
 
 ## Build, test & local deploy
 
-Requires the .NET 10 SDK and an installed PowerToys (for `Wox.Plugin` etc.). For CI / no full install, use repo `build/PowerToysRefs` as `-p:PowerToysInstallDir=...` (see `.github/workflows/ci.yml`).
+Requires the .NET 10 SDK and an installed PowerToys (for `Wox.Plugin` etc.). For CI / no full install, use repo `build/PowerToysRefs` as `-p:PowerToysInstallDir=...` (see `.github/workflows/ci.yml`; those are PowerToys 0.97.0 compile-time references — provenance, hashes, and how they relate to the ≥ 0.100 runtime requirement are in [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md)).
+
+All three projects enable NuGet lock files (`RestorePackagesWithLockFile`): the first `dotnet restore` generates `packages.lock.json` next to each project — commit those files to pin transitive versions; afterwards CI can add `-p:RestoreLockedMode=true` to fail on dependency drift.
 
 ```powershell
 dotnet build Community.PowerToys.Run.Plugin.Snip
@@ -279,7 +291,7 @@ Requires [Inno Setup](https://jrsoftware.org/isinfo.php) **6.5+** (`choco instal
 
 The script builds `win-x64` and `win-arm64`, stages each layout, then compiles the two installers from `installer/Snip.iss` into `artifacts/installer/`. The version comes from `plugin.json` and is passed as `ISCC /DAppVersion=…`. On Linux ISCC can run under wine (pass the Windows-side path as `-IsccPath`).
 
-CI (`.github/workflows/installer.yml`) builds the two installers and the zip on Windows and uploads them as artifacts; pushing a `v*` tag also attaches them to the GitHub Release.
+CI (`.github/workflows/installer.yml`) builds the two installers and the zip on Windows and uploads them as artifacts; pushing a `v*` tag also attaches them to the GitHub Release together with `SHA256SUMS` (verify with `sha256sum --check SHA256SUMS`) and a build-provenance attestation for the release files (`gh attestation verify <file> --repo Jotaro2025/PowerToys-Run-Snip`).
 
 Windows manual checklist: [docs/windows-e2e-checklist.md](docs/windows-e2e-checklist.md).
 

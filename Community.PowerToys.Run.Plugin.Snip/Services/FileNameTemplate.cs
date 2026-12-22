@@ -42,10 +42,21 @@ public static partial class FileNameTemplate
     [GeneratedRegex(@"\{(date|time|datetime|ms|width|height|seq(?::0{1,6})?)\}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PlaceholderRegex();
 
-    /// <summary>True when the template carries a <c>{seq}</c> placeholder.</summary>
+    // Must stay in lockstep with the seq alternative above: a template like
+    // {sequence} or {seq:0000000} (7 zeros) is left literal by Expand, so
+    // it must not be treated as sequence-bearing here either — otherwise
+    // collision probing would spin over sequence values that never appear
+    // in the produced name.
+    [GeneratedRegex(@"\{seq(?::0{1,6})?\}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SequenceRegex();
+
+    /// <summary>
+    /// True when the template carries a <c>{seq}</c> / <c>{seq:000}</c>
+    /// placeholder that <see cref="Expand"/> actually substitutes.
+    /// </summary>
     public static bool UsesSequence(string? template)
         => !string.IsNullOrWhiteSpace(template)
-            && template.Contains("{seq", StringComparison.OrdinalIgnoreCase);
+            && SequenceRegex().IsMatch(template);
 
     /// <summary>
     /// Expands <paramref name="template"/> and sanitizes the result into a

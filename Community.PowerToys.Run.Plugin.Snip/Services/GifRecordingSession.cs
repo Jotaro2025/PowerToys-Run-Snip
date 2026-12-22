@@ -318,7 +318,7 @@ internal sealed class GifRecordingSession : IDisposable
             _disposed = true;
             _lifetime.Cancel();
             _cts.Cancel();
-            _ = ReleaseAsync();
+            SafeFireAndForget.Run(() => ReleaseAsync(), "GifRecordingSession.ReleaseAsync", typeof(GifRecordingSession));
         }
     }
 
