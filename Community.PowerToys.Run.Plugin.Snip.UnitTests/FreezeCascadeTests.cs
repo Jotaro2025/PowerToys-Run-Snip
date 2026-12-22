@@ -239,4 +239,26 @@ public class FreezeCascadeTests
             AssertStillLockable(source, "source must stay lockable after PNG encode");
         });
     }
+
+    [TestMethod]
+    public void ClipboardFreezeSnapshotDoesNotFreezeCallerSource()
+    {
+        // CopyBitmapAsync reads the snapshot off-thread; freezing the
+        // caller's CroppedBitmap directly would cascade into the live
+        // editor source and break the next Lock().
+        RunOnStaThread(() =>
+        {
+            var source = CreateLiveSource(32, 24);
+            var cropped = new CroppedBitmap(source, new Int32Rect(4, 4, 16, 12));
+            var snapshot = ClipboardService.FreezeSnapshot(cropped);
+
+            Assert.IsTrue(snapshot.IsFrozen);
+            Assert.AreNotSame(cropped, snapshot);
+            Assert.IsFalse(cropped.IsFrozen);
+            AssertStillLockable(source, "source must stay lockable after ClipboardService.FreezeSnapshot");
+
+            // Already-frozen input is returned as-is (no needless copy).
+            Assert.AreSame(snapshot, ClipboardService.FreezeSnapshot(snapshot));
+        });
+    }
 }

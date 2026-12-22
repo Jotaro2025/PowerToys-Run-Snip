@@ -42,7 +42,10 @@ public sealed class TextTranslateWindow : Window
         ("ar", "العربية (ar)"),
     ];
 
-    private readonly SnipSettings _settings;
+    // Snapshot handed in at construction; refreshed via UpdateSettings when
+    // SnipController reuses this window, so it never reads the live
+    // Main._settings while UpdateSettings rewrites it field-by-field.
+    private SnipSettings _settings;
     private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
     private ComboBox _sourceLang = null!;
     private ComboBox _targetLang = null!;
@@ -84,6 +87,17 @@ public sealed class TextTranslateWindow : Window
         PreviewKeyDown += OnWindowPreviewKeyDown;
     }
 
+    /// <summary>
+    /// Replaces the settings snapshot when this window is reused for a new
+    /// invocation. Must be called on this window's dispatcher. Language combo
+    /// selections are left as the user last set them in this window.
+    /// </summary>
+    internal void UpdateSettings(SnipSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        _settings = settings;
+    }
+
     public void SetSourceAndTranslate(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -92,7 +106,15 @@ public sealed class TextTranslateWindow : Window
         }
 
         _sourceBox.Text = text.Trim();
-        _ = TranslateCurrentAsync();
+        StartTranslateCurrent();
+    }
+
+    private void StartTranslateCurrent()
+    {
+        SafeFireAndForget.Run(
+            () => TranslateCurrentAsync(),
+            "TextTranslateWindow.TranslateCurrentAsync",
+            typeof(TextTranslateWindow));
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -102,17 +124,28 @@ public sealed class TextTranslateWindow : Window
 
         if (_settings.PrewarmTranslatorOnTranslate && _settings.TranslatorProvider == TranslatorProvider.FirefoxNmt)
         {
-            string target = SelectedTargetLang();
-            var translator = FirefoxNmtTranslatorCache.GetOrCreate(
-                _settings.FirefoxNmtModelDir,
-                SelectedSourceLang(),
-                _settings.FirefoxNmtOfflineMode);
-            _ = translator.PrewarmAsync(target);
+            try
+            {
+                string target = SelectedTargetLang();
+                var translator = FirefoxNmtTranslatorCache.GetOrCreate(
+                    _settings.FirefoxNmtModelDir,
+                    SelectedSourceLang(),
+                    _settings.FirefoxNmtOfflineMode);
+                SafeFireAndForget.Run(
+                    () => translator.PrewarmAsync(target),
+                    "TextTranslateWindow.PrewarmAsync",
+                    typeof(TextTranslateWindow));
+            }
+            catch (Exception ex)
+            {
+                // Prewarm is best-effort; never fail the Loaded handler for it.
+                Log.Warn($"TextTranslate prewarm failed: {ex.Message}", typeof(TextTranslateWindow));
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(_sourceBox.Text))
         {
-            _ = TranslateCurrentAsync();
+            StartTranslateCurrent();
         }
     }
 
@@ -121,7 +154,7 @@ public sealed class TextTranslateWindow : Window
         if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
             e.Handled = true;
-            _ = TranslateCurrentAsync();
+            StartTranslateCurrent();
         }
         else if (e.Key == Key.Escape)
         {
@@ -140,7 +173,7 @@ public sealed class TextTranslateWindow : Window
         DockPanel.SetDock(topBar, Dock.Top);
 
         _translateBtn = _theme.CreatePrimaryButton(Properties.Resources.txt_tr_btn_translate);
-        _translateBtn.Click += async (_, _) => await TranslateCurrentAsync().ConfigureAwait(true);
+        _translateBtn.Click += (_, _) => StartTranslateCurrent();
         DockPanel.SetDock(_translateBtn, Dock.Right);
         topBar.Children.Add(_translateBtn);
 
@@ -352,7 +385,7 @@ public sealed class TextTranslateWindow : Window
         {
             _sourceBox.Text = _targetBox.Text;
             _targetBox.Clear();
-            _ = TranslateCurrentAsync();
+            StartTranslateCurrent();
         }
     }
 
@@ -383,28 +416,33 @@ public sealed class TextTranslateWindow : Window
 
     private async Task TranslateCurrentAsync()
     {
-        string input = _sourceBox.Text ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(input))
-        {
-            _targetBox.Clear();
-            return;
-        }
-
-        CancelActive();
-        var cts = new CancellationTokenSource();
-        _activeCts = cts;
-        var token = cts.Token;
-
-        string sourceLang = SelectedSourceLang();
-        string targetLang = SelectedTargetLang();
-
-        _translateBtn.IsEnabled = false;
-        _statusText.Foreground = _theme.TextSecondary;
-        _statusText.Text = Properties.Resources.tr_busy_translate;
-
+        // Everything, including the setup that used to run before the try
+        // (reading the source box, cancelling the previous request, disabling
+        // the button), is guarded: callers fire-and-forget this task, and a
+        // setup fault must surface in the status line / log, not the Dispatcher.
+        CancellationTokenSource? cts = null;
         var sw = Stopwatch.StartNew();
         try
         {
+            string input = _sourceBox.Text ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(input))
+            {
+                _targetBox.Clear();
+                return;
+            }
+
+            CancelActive();
+            cts = new CancellationTokenSource();
+            _activeCts = cts;
+            var token = cts.Token;
+
+            string sourceLang = SelectedSourceLang();
+            string targetLang = SelectedTargetLang();
+
+            _translateBtn.IsEnabled = false;
+            _statusText.Foreground = _theme.TextSecondary;
+            _statusText.Text = Properties.Resources.tr_busy_translate;
+
             var translator = FirefoxNmtTranslatorCache.GetOrCreate(
                 _settings.FirefoxNmtModelDir,
                 sourceLang,
@@ -420,6 +458,13 @@ public sealed class TextTranslateWindow : Window
                 () => TranslationPipeline.TranslateAsync(translator, requestSettings, lines, progress: null, token),
                 token).ConfigureAwait(true);
 
+            if (token.IsCancellationRequested)
+            {
+                // Superseded by a newer request (or window closed) while the
+                // pipeline ignored the token: do not overwrite newer state.
+                return;
+            }
+
             sw.Stop();
             _targetBox.Text = string.Join(Environment.NewLine, translated);
             _statusText.Foreground = _theme.TextSecondary;
@@ -429,22 +474,34 @@ public sealed class TextTranslateWindow : Window
         }
         catch (OperationCanceledException)
         {
+            // Superseded / window closed: not an error, and SafeFireAndForget
+            // would not log it either.
         }
         catch (Exception ex)
         {
             sw.Stop();
-            _statusText.Foreground = _theme.ErrorText;
-            _statusText.Text = ex.Message;
+            if (cts is not { IsCancellationRequested: true })
+            {
+                _statusText.Foreground = _theme.ErrorText;
+                _statusText.Text = ex.Message;
+            }
         }
         finally
         {
-            if (ReferenceEquals(_activeCts, cts))
+            if (cts != null)
             {
-                _activeCts = null;
-            }
+                if (ReferenceEquals(_activeCts, cts))
+                {
+                    _activeCts = null;
 
-            cts.Dispose();
-            _translateBtn.IsEnabled = true;
+                    // Only the current request re-enables the button; a
+                    // superseded request finishing late must not enable it
+                    // while its replacement is still running.
+                    _translateBtn.IsEnabled = true;
+                }
+
+                cts.Dispose();
+            }
         }
     }
 
@@ -460,6 +517,12 @@ public sealed class TextTranslateWindow : Window
             }
             catch (ObjectDisposedException)
             {
+            }
+            catch (Exception ex)
+            {
+                // A cancellation callback throwing must not escape the Closed
+                // handler / TranslateCurrentAsync setup.
+                Log.Warn($"TextTranslate cancel failed: {ex.Message}", typeof(TextTranslateWindow));
             }
         }
     }

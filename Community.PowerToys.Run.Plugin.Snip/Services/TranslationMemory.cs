@@ -7,6 +7,8 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 
@@ -22,6 +24,17 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// running the model again.
 /// </summary>
 /// <remarks>
+/// Privacy: screenshot text can be sensitive, so nothing readable is stored.
+/// Keys are SHA-256 hashes of the composite lookup key (the source text is
+/// not recoverable from the file, and is not retained in memory either),
+/// values are DPAPI-encrypted (<see cref="DataProtectionScope.CurrentUser"/>,
+/// same mechanism as <see cref="SecretProtector"/>), and entries expire after
+/// <see cref="IdleTtl"/> without use or <see cref="MaxAge"/> since they were
+/// stored, whichever comes first. Legacy plaintext files are migrated on
+/// load: entries are re-keyed by hashing the legacy composite key (which is
+/// exactly the pre-hash key format), expired entries are dropped, and the
+/// file is rewritten in the protected format via a scheduled flush. If DPAPI
+/// encryption fails, the flush is aborted rather than writing plaintext.
 /// The cache is a single JSON file in LocalAppData, capped at
 /// <see cref="MaxEntries"/> least-recently-used entries. Writes are explicit
 /// (<see cref="Flush"/>) so a batch of stores costs one file write.
@@ -31,7 +44,19 @@ public static class TranslationMemory
     /// <summary>Maximum number of cached pairs; the least recently used are dropped.</summary>
     internal const int MaxEntries = 5000;
 
+    /// <summary>Entries not used for this long expire.</summary>
+    internal static readonly TimeSpan IdleTtl = TimeSpan.FromDays(30);
+
+    /// <summary>Entries older than this expire even if still in use.</summary>
+    internal static readonly TimeSpan MaxAge = TimeSpan.FromDays(90);
+
     private const string DirectoryName = "Community.PowerToys.Run.Plugin.Snip";
+    private const string KeyPrefix = "sha256:";
+    private const string ValuePrefix = "dpapi:tm:v1:";
+
+    // Optional DPAPI entropy: scopes ciphertexts to this purpose (distinct
+    // from the API-key entropy in SecretProtector).
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Community.PowerToys.Run.Plugin.Snip/TranslationMemory/v1");
 
     private static readonly object Sync = new();
     private static readonly object WriteSync = new();
@@ -83,7 +108,7 @@ public static class TranslationMemory
 
     /// <summary>
     /// Looks up <paramref name="sources"/>; the returned array has a null in
-    /// every position that is not cached.
+    /// every position that is not cached (or whose entry has expired).
     /// </summary>
     public static string[] Lookup(IReadOnlyList<string> sources, string providerKey, string targetLanguage)
     {
@@ -106,8 +131,16 @@ public static class TranslationMemory
                     continue;
                 }
 
-                if (_entries.TryGetValue(BuildKey(providerKey, targetLanguage, source), out var entry))
+                string key = BuildKey(providerKey, targetLanguage, source);
+                if (_entries.TryGetValue(key, out var entry))
                 {
+                    if (IsExpired(entry, now))
+                    {
+                        _entries.Remove(key);
+                        _revision++;
+                        continue;
+                    }
+
                     result[i] = entry.Value;
                     entry.LastUsedUtcTicks = now;
                     _revision++;
@@ -160,6 +193,8 @@ public static class TranslationMemory
                 _entries[BuildKey(providerKey, targetLanguage, source)] = new Entry
                 {
                     Value = translated.Trim(),
+                    ProtectedValue = null,
+                    CreatedUtcTicks = now,
                     LastUsedUtcTicks = now,
                 };
             }
@@ -172,12 +207,12 @@ public static class TranslationMemory
     public static void ScheduleFlush()
         => FlushTimer.Change(TimeSpan.FromMilliseconds(350), Timeout.InfiniteTimeSpan);
 
-    /// <summary>Writes a snapshot without holding the lookup lock during serialization or disk I/O.</summary>
+    /// <summary>Writes a snapshot without holding the lookup lock during encryption, serialization or disk I/O.</summary>
     public static void Flush()
     {
         lock (WriteSync)
         {
-            List<EntryDto> snapshot;
+            List<SnapshotEntry> snapshot;
             string path;
             long revision;
             lock (Sync)
@@ -188,15 +223,42 @@ public static class TranslationMemory
                     return;
                 }
 
+                PruneExpiredLocked(DateTime.UtcNow.Ticks);
                 TrimLocked();
                 path = CacheFilePath;
                 revision = _revision;
-                snapshot = _entries.Select(kv => new EntryDto
+                snapshot = _entries.Select(kv => new SnapshotEntry(
+                    kv.Key,
+                    kv.Value,
+                    kv.Value.Value,
+                    kv.Value.ProtectedValue,
+                    kv.Value.CreatedUtcTicks,
+                    kv.Value.LastUsedUtcTicks)).ToList();
+            }
+
+            // Encrypt outside the lookup lock; ciphertexts are cached back
+            // into the entries so later flushes only encrypt new values.
+            var dtos = new List<EntryDto>(snapshot.Count);
+            try
+            {
+                foreach (var item in snapshot)
                 {
-                    Key = kv.Key,
-                    Value = kv.Value.Value,
-                    LastUsedUtcTicks = kv.Value.LastUsedUtcTicks,
-                }).ToList();
+                    string protectedValue = item.ProtectedValue ?? ProtectValue(item.Value);
+                    item.Ciphertext = protectedValue;
+                    dtos.Add(new EntryDto
+                    {
+                        Key = item.Key,
+                        Value = protectedValue,
+                        CreatedUtcTicks = item.CreatedUtcTicks,
+                        LastUsedUtcTicks = item.LastUsedUtcTicks,
+                    });
+                }
+            }
+            catch (CryptographicException ex)
+            {
+                // Fail closed: never fall back to writing plaintext.
+                Log.Warn($"Snip translation cache encryption failed; not writing cache: {ex.Message}", typeof(TranslationMemory));
+                return;
             }
 
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -209,10 +271,20 @@ public static class TranslationMemory
                 }
 
                 Directory.CreateDirectory(directory);
-                File.WriteAllText(temporary, JsonSerializer.Serialize(snapshot, SerializerOptions));
+                File.WriteAllText(temporary, JsonSerializer.Serialize(dtos, SerializerOptions));
                 File.Move(temporary, path, overwrite: true);
                 lock (Sync)
                 {
+                    foreach (var item in snapshot)
+                    {
+                        if (item.Ciphertext != null
+                            && _entries.TryGetValue(item.Key, out var current)
+                            && ReferenceEquals(current, item.Entry))
+                        {
+                            current.ProtectedValue ??= item.Ciphertext;
+                        }
+                    }
+
                     _writtenRevision = revision;
                 }
             }
@@ -227,7 +299,10 @@ public static class TranslationMemory
         }
     }
 
-    /// <summary>Drops every cached translation (memory + disk), including queued snapshots.</summary>
+    /// <summary>
+    /// Drops every cached translation (memory + disk), including queued
+    /// snapshots. Wired to the settings page's one-click clear button.
+    /// </summary>
     public static void Clear()
     {
         lock (WriteSync)
@@ -270,21 +345,66 @@ public static class TranslationMemory
         }
     }
 
-    private static string EndpointIdentity(string value)
-        => Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri)
-            ? uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped).TrimEnd('/')
-            : value?.Trim() ?? string.Empty;
-
     private static JsonSerializerOptions SerializerOptions { get; } = new()
     {
         WriteIndented = false,
     };
 
+    /// <summary>
+    /// Hashed lookup key. The composite input keeps provider/target isolation;
+    /// only its SHA-256 reaches memory or disk, so source text cannot be
+    /// recovered from either.
+    /// </summary>
     private static string BuildKey(string providerKey, string targetLanguage, string source)
-        => providerKey.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        => HashKey(
+            providerKey.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + "|" + providerKey
             + "|" + targetLanguage
-            + "|" + source;
+            + "|" + source);
+
+    private static string HashKey(string compositeKey)
+        => KeyPrefix + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(compositeKey)));
+
+    private static string ProtectValue(string plain)
+    {
+        byte[] data = Encoding.UTF8.GetBytes(plain);
+        try
+        {
+            byte[] cipher = ProtectedData.Protect(data, Entropy, DataProtectionScope.CurrentUser);
+            return ValuePrefix + Convert.ToBase64String(cipher);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(data);
+        }
+    }
+
+    private static bool TryUnprotectValue(string stored, [NotNullWhen(true)] out string? plain)
+    {
+        plain = null;
+        try
+        {
+            byte[] cipher = Convert.FromBase64String(stored.Substring(ValuePrefix.Length));
+            byte[] data = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
+            try
+            {
+                plain = Encoding.UTF8.GetString(data);
+                return true;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(data);
+            }
+        }
+        catch (Exception ex) when (ex is CryptographicException || ex is FormatException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsExpired(Entry entry, long nowTicks)
+        => nowTicks - entry.LastUsedUtcTicks > IdleTtl.Ticks
+            || nowTicks - entry.CreatedUtcTicks > MaxAge.Ticks;
 
     [MemberNotNull(nameof(_entries))]
     private static void EnsureLoaded()
@@ -309,6 +429,9 @@ public static class TranslationMemory
                 return;
             }
 
+            long now = DateTime.UtcNow.Ticks;
+            bool migrated = false;
+            int undecryptable = 0;
             foreach (var dto in list)
             {
                 if (string.IsNullOrEmpty(dto?.Key) || string.IsNullOrEmpty(dto.Value))
@@ -316,19 +439,99 @@ public static class TranslationMemory
                     continue;
                 }
 
-                _entries[dto.Key] = new Entry
+                // Legacy entries have a plaintext composite key and value;
+                // hashing the legacy key yields exactly the current key.
+                bool legacyKey = !dto.Key.StartsWith(KeyPrefix, StringComparison.Ordinal);
+                string key = legacyKey ? HashKey(dto.Key) : dto.Key;
+
+                string value;
+                string? protectedValue;
+                if (dto.Value.StartsWith(ValuePrefix, StringComparison.Ordinal))
                 {
-                    Value = dto.Value,
+                    if (!TryUnprotectValue(dto.Value, out string? plain))
+                    {
+                        // Other machine/user or corrupted: drop the entry.
+                        undecryptable++;
+                        migrated = true;
+                        continue;
+                    }
+
+                    value = plain;
+                    protectedValue = dto.Value;
+                }
+                else
+                {
+                    value = dto.Value;
+                    protectedValue = null;
+                    migrated = true;
+                }
+
+                var entry = new Entry
+                {
+                    Value = value,
+                    ProtectedValue = protectedValue,
+                    // Legacy files have no creation time; last use is the
+                    // best available proxy for the absolute-age cap.
+                    CreatedUtcTicks = dto.CreatedUtcTicks > 0 ? dto.CreatedUtcTicks : dto.LastUsedUtcTicks,
                     LastUsedUtcTicks = dto.LastUsedUtcTicks,
                 };
+                if (IsExpired(entry, now))
+                {
+                    migrated = true;
+                    continue;
+                }
+
+                migrated |= legacyKey;
+                _entries[key] = entry;
             }
 
             TrimLocked();
+            if (undecryptable > 0)
+            {
+                Log.Warn(
+                    $"Snip translation cache: dropped {undecryptable} entries that could not be decrypted (cache from another machine or user?).",
+                    typeof(TranslationMemory));
+            }
+
+            if (migrated)
+            {
+                // Rewrite promptly so plaintext / expired entries do not
+                // linger on disk until the next store.
+                _revision++;
+                ScheduleFlush();
+            }
         }
         catch (Exception ex) when (ex is IOException || ex is JsonException || ex is UnauthorizedAccessException)
         {
             Log.Warn($"Snip translation cache load failed: {ex.Message}", typeof(TranslationMemory));
             _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+        }
+    }
+
+    private static void PruneExpiredLocked(long nowTicks)
+    {
+        if (_entries == null || _entries.Count == 0)
+        {
+            return;
+        }
+
+        List<string>? expired = null;
+        foreach (var kv in _entries)
+        {
+            if (IsExpired(kv.Value, nowTicks))
+            {
+                (expired ??= new List<string>()).Add(kv.Key);
+            }
+        }
+
+        if (expired != null)
+        {
+            foreach (string key in expired)
+            {
+                _entries.Remove(key);
+            }
+
+            _revision++;
         }
     }
 
@@ -350,7 +553,39 @@ public static class TranslationMemory
     {
         public string Value { get; set; } = string.Empty;
 
+        /// <summary>Cached DPAPI ciphertext for <see cref="Value"/>; null until first flush.</summary>
+        public string? ProtectedValue { get; set; }
+
+        public long CreatedUtcTicks { get; set; }
+
         public long LastUsedUtcTicks { get; set; }
+    }
+
+    private sealed class SnapshotEntry
+    {
+        public SnapshotEntry(string key, Entry entry, string value, string? protectedValue, long createdUtcTicks, long lastUsedUtcTicks)
+        {
+            Key = key;
+            Entry = entry;
+            Value = value;
+            ProtectedValue = protectedValue;
+            CreatedUtcTicks = createdUtcTicks;
+            LastUsedUtcTicks = lastUsedUtcTicks;
+        }
+
+        public string Key { get; }
+
+        public Entry Entry { get; }
+
+        public string Value { get; }
+
+        public string? ProtectedValue { get; }
+
+        public long CreatedUtcTicks { get; }
+
+        public long LastUsedUtcTicks { get; }
+
+        public string? Ciphertext { get; set; }
     }
 
     private sealed class EntryDto
@@ -358,6 +593,8 @@ public static class TranslationMemory
         public string Key { get; set; } = string.Empty;
 
         public string Value { get; set; } = string.Empty;
+
+        public long CreatedUtcTicks { get; set; }
 
         public long LastUsedUtcTicks { get; set; }
     }

@@ -124,17 +124,41 @@ function Assert-Exists([string] $Root, [string] $RelativePath) {
     }
 }
 
-function Copy-Stage([string] $From, [string] $To, [bool] $IncludeOcr) {
+function Copy-Stage([string] $From, [string] $To, [bool] $IncludeOcr, [string] $Arch) {
     if (Test-Path $To) {
         Remove-Item -Recurse -Force $To
     }
     New-Item -ItemType Directory -Path $To -Force | Out-Null
+
+    # Whitelist staging (was: copy the whole publish directory). Anything in
+    # the publish output that is not listed here fails the build loudly
+    # instead of being silently shipped (stale/foreign files) or silently
+    # dropped (a new dependency content file) — review the file, then extend
+    # the whitelist deliberately. Satellite-assembly culture folders
+    # (zh-CN, ...) are matched by pattern; wco_data is the WeChat OCR payload.
+    $allowedDirs = @("Images", "wco_data", "runtimes")
+    $allowedFilePatterns = @("*.dll", "*.json")
     Get-ChildItem -Path $From -Force | ForEach-Object {
         if ($_.Name -like "*.pdb") {
             return
         }
         if (-not $IncludeOcr -and $_.Name -eq "wco_data") {
             return
+        }
+        $allowed = $false
+        if ($_.PSIsContainer) {
+            $allowed = ($allowedDirs -contains $_.Name) -or ($_.Name -match '^[a-z]{2,3}-[A-Za-z]{2,4}$')
+        }
+        else {
+            foreach ($pattern in $allowedFilePatterns) {
+                if ($_.Name -like $pattern) {
+                    $allowed = $true
+                    break
+                }
+            }
+        }
+        if (-not $allowed) {
+            throw "Unexpected file in publish output: $($_.FullName) — not on the staging whitelist in Copy-Stage (build/build-installer.ps1). Review it and extend the whitelist deliberately if it must ship."
         }
         Copy-Item -Path $_.FullName -Destination (Join-Path $To $_.Name) -Recurse -Force
     }
@@ -143,12 +167,40 @@ function Copy-Stage([string] $From, [string] $To, [bool] $IncludeOcr) {
     foreach ($rel in @(
             "plugin.json",
             "Community.PowerToys.Run.Plugin.Snip.dll",
+            # DynamicLoading deps manifest: without it PowerToys cannot
+            # resolve the plugin's NuGet dependencies from the plugin folder.
+            "Community.PowerToys.Run.Plugin.Snip.deps.json",
             "Images/Snip.dark.png",
             "Images/Snip.light.png",
             "WeChatOcr.dll",
-            "Sdcb.HyMT2Sharp.dll",
+            "Microsoft.ML.OnnxRuntime.dll",
+            "ZstdSharp.dll",
             "zh-CN/Community.PowerToys.Run.Plugin.Snip.resources.dll")) {
         Assert-Exists $To $rel
+    }
+
+    # Native ONNX Runtime: RID publish flattens it to the stage root, but
+    # accept the runtimes/<rid>/native layout too so a publish-mode change
+    # is caught here rather than at first translation on a user machine.
+    $nativeCandidates = @(
+        "onnxruntime.dll",
+        "runtimes/win-$Arch/native/onnxruntime.dll")
+    if (-not ($nativeCandidates | Where-Object { Test-Path (Join-Path $To $_) })) {
+        throw "Self-check failed: $To is missing native onnxruntime.dll (looked for: $($nativeCandidates -join ', '))"
+    }
+
+    # deps.json must at least parse and name the ONNX runtime dependency.
+    $deps = Get-Content -Raw -Path (Join-Path $To "Community.PowerToys.Run.Plugin.Snip.deps.json") | ConvertFrom-Json
+    if (-not $deps.libraries -or -not ($deps.libraries.PSObject.Properties.Name -match '^Microsoft\.ML\.OnnxRuntime/')) {
+        throw "Self-check failed: deps.json does not list Microsoft.ML.OnnxRuntime"
+    }
+
+    # Removed engines must not sneak back in via a stale build directory
+    # (-SkipBuild reuse): HyMT / Tencent translators are gone.
+    foreach ($stale in @("Sdcb.HyMT2Sharp.dll")) {
+        if (Test-Path (Join-Path $To $stale)) {
+            throw "Self-check failed: $To still contains removed dependency $stale (stale build output?)"
+        }
     }
     if ($IncludeOcr) {
         Assert-Exists $To "wco_data/WeChatOCR.exe"
@@ -214,7 +266,7 @@ foreach ($arch in $Architectures) {
     foreach ($variant in $Variants) {
         $stage = Join-Path $StageRoot "$arch-$variant/Snip"
         Write-Host "==> Stage $arch-$variant"
-        Copy-Stage $buildOut $stage ($variant -eq "full")
+        Copy-Stage $buildOut $stage ($variant -eq "full") $arch
 
         Write-Host "==> ISCC $arch-$variant"
         Invoke-Iscc @(

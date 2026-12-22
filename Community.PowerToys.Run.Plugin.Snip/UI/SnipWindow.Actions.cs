@@ -59,35 +59,44 @@ public sealed partial class SnipWindow
 
     private async Task DoConfirmAsync()
     {
-        DismissSessionChild(restoreOverlay: false);
-        var built = await BuildAndEncodeAsync().ConfigureAwait(true);
-        if (built == null)
+        try
         {
-            return;
-        }
+            DismissSessionChild(restoreOverlay: false);
+            var built = await BuildAndEncodeAsync().ConfigureAwait(true);
+            if (built == null)
+            {
+                return;
+            }
 
-        Result = new EditResult
+            Result = new EditResult
+            {
+                Outcome = EditOutcome.Confirmed,
+                Selection = _selection,
+                Annotations = _annoCanvas.Items.ToArray(),
+                Result = built.Value.Bitmap,
+                PngBytes = built.Value.Png,
+            };
+            Close();
+        }
+        catch (Exception ex)
         {
-            Outcome = EditOutcome.Confirmed,
-            Selection = _selection,
-            Annotations = _annoCanvas.Items.ToArray(),
-            Result = built.Value.Bitmap,
-            PngBytes = built.Value.Png,
-        };
-        Close();
+            // Keep the overlay (and annotations) so the user can retry or
+            // cancel; BuildAndEncodeAsync already closes on its own failures.
+            Log.Exception($"SnipWindow DoConfirmAsync failed: {ex.Message}", ex, GetType());
+        }
     }
 
     private async Task DoCopyAsync()
     {
-        DismissSessionChild(restoreOverlay: false);
-        var built = await BuildAndEncodeAsync().ConfigureAwait(true);
-        if (built == null)
-        {
-            return;
-        }
-
         try
         {
+            DismissSessionChild(restoreOverlay: false);
+            var built = await BuildAndEncodeAsync().ConfigureAwait(true);
+            if (built == null)
+            {
+                return;
+            }
+
             // CopyPixels / DIB build off the UI thread for large frames.
             await ClipboardService.CopyBitmapAsync(built.Value.Bitmap, built.Value.Png).ConfigureAwait(true);
             Result = new EditResult
@@ -114,18 +123,18 @@ public sealed partial class SnipWindow
     /// </summary>
     private async Task DoExtractTextAsync()
     {
-        if (!_hasSelection || _sessionChild != null || _exportBusy)
-        {
-            return;
-        }
-
-        if (!EnsureOcrAssetsReady())
-        {
-            return;
-        }
-
         try
         {
+            if (!_hasSelection || _sessionChild != null || _exportBusy)
+            {
+                return;
+            }
+
+            if (!EnsureOcrAssetsReady())
+            {
+                return;
+            }
+
             // Only Windows OCR needs the encoded PNG (it decodes internally);
             // PaddleOCR reads the bitmap and WeChat OCR now writes a BMP.
             var built = await BuildAndEncodeAsync(includePng: OcrService.ResolveEngine(_settings) == OcrEngineKind.Windows)
@@ -152,29 +161,29 @@ public sealed partial class SnipWindow
     /// </summary>
     private async Task DoTranslateImageAsync()
     {
-        if (!_hasSelection || _sessionChild != null || _exportBusy)
-        {
-            return;
-        }
-
-        if (!EnsureOcrAssetsReady())
-        {
-            return;
-        }
-
-        var error = TranslatorFactory.Validate(_settings);
-        if (error != null)
-        {
-            ShowOverlayMessageBox(
-                error,
-                Properties.Resources.tip_translate,
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return;
-        }
-
         try
         {
+            if (!_hasSelection || _sessionChild != null || _exportBusy)
+            {
+                return;
+            }
+
+            if (!EnsureOcrAssetsReady())
+            {
+                return;
+            }
+
+            var error = TranslatorFactory.Validate(_settings);
+            if (error != null)
+            {
+                ShowOverlayMessageBox(
+                    error,
+                    Properties.Resources.tip_translate,
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
             // Windows OCR needs the encoded PNG; PaddleOCR reads the bitmap and WeChat OCR writes a BMP.
             bool needPng = OcrService.ResolveEngine(_settings) == OcrEngineKind.Windows;
             var built = await BuildAndEncodeAsync(includePng: needPng)
@@ -344,55 +353,85 @@ public sealed partial class SnipWindow
         Log.Info("Snip session window: created on the PowerToys Run dispatcher.", GetType());
 
         _hiddenForSessionChild = true;
-        Hide();
-
-        host.BeginInvoke(
-            new Action(() =>
-            {
-                if (!_hiddenForSessionChild)
-                {
-                    // The session ended (save / cancel) while this callback was queued.
-                    return;
-                }
-
-                Window? child = null;
-                try
-                {
-                    child = create();
-                }
-                catch (Exception ex)
-                {
-                    Log.Exception($"Snip session window create failed: {ex.Message}", ex, GetType());
-                }
-
-                if (child == null)
-                {
-                    Dispatcher.BeginInvoke(new Action(RestoreOverlayAfterChild));
-                    return;
-                }
-
-                _sessionChild = child;
-                child.Closed += (sender, e) =>
-                {
-                    if (ReferenceEquals(_sessionChild, sender))
-                    {
-                        _sessionChild = null;
-                    }
-
-                    // Runs on the host dispatcher; the overlay belongs to the snip STA.
-                    Dispatcher.BeginInvoke(new Action(RestoreOverlayAfterChild));
-                };
-
-                child.Show();
-                child.Activate();
-            }),
-            DispatcherPriority.Normal);
+        try
+        {
+            Hide();
+            host.BeginInvoke(
+                new Action(() => ShowSessionChildOnHost(create)),
+                DispatcherPriority.Normal);
+        }
+        catch (Exception ex)
+        {
+            // Hide/BeginInvoke failed (e.g. host dispatcher shutting down):
+            // bring the overlay back instead of leaving it hidden with no child.
+            Log.Exception($"Snip session window dispatch failed: {ex.Message}", ex, GetType());
+            RestoreOverlayAfterChild();
+        }
     }
 
     /// <summary>
-    /// Hides the fullscreen overlay and shows a modeless child; when the child
-    /// closes, the overlay is shown again (same capture / selection / annotations).
+    /// Runs on the host dispatcher: creates, shows and activates the session
+    /// child. Any failure clears the child reference and restores the overlay
+    /// on the snip STA instead of escaping as an unhandled Dispatcher exception
+    /// with the overlay left hidden.
     /// </summary>
+    private void ShowSessionChildOnHost(Func<Window> create)
+    {
+        if (!_hiddenForSessionChild)
+        {
+            // The session ended (save / cancel) while this callback was queued.
+            return;
+        }
+
+        Window? child = null;
+        try
+        {
+            child = create();
+            _sessionChild = child;
+            child.Closed += (sender, e) =>
+            {
+                if (ReferenceEquals(_sessionChild, sender))
+                {
+                    _sessionChild = null;
+                }
+
+                // Runs on the host dispatcher; the overlay belongs to the snip STA.
+                QueueRestoreOverlayAfterChild();
+            };
+
+            child.Show();
+            child.Activate();
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip session window show failed: {ex.Message}", ex, GetType());
+            if (child != null && ReferenceEquals(_sessionChild, child))
+            {
+                _sessionChild = null;
+            }
+
+            if (child != null)
+            {
+                CloseSessionChild(child);
+            }
+
+            QueueRestoreOverlayAfterChild();
+        }
+    }
+
+    private void QueueRestoreOverlayAfterChild()
+    {
+        try
+        {
+            Dispatcher.BeginInvoke(new Action(RestoreOverlayAfterChild));
+        }
+        catch (Exception ex)
+        {
+            // Snip STA dispatcher already shutting down: nothing to restore to.
+            Log.Exception($"SnipWindow queue restore overlay failed: {ex.Message}", ex, GetType());
+        }
+    }
+
     /// <summary>
     /// The result windows run on PowerToys Run's dispatcher, so the capture bitmap they
     /// receive must be frozen: it was created on the snip STA, and even reading
@@ -406,6 +445,13 @@ public sealed partial class SnipWindow
         return bitmap.IsFrozen ? bitmap : BitmapPreview.MaterializeFrozen(bitmap);
     }
 
+    /// <summary>
+    /// Hides the fullscreen overlay and shows a modeless child on this same
+    /// dispatcher; when the child closes, the overlay is shown again (same
+    /// capture / selection / annotations). A Show/Activate failure clears the
+    /// child reference and restores the overlay so later OCR/translate
+    /// attempts are not blocked by a never-shown child.
+    /// </summary>
     private void OpenSessionChild(Window child)
     {
         ArgumentNullException.ThrowIfNull(child);
@@ -417,9 +463,24 @@ public sealed partial class SnipWindow
         _sessionChild = child;
         child.Closed += OnSessionChildClosed;
         _hiddenForSessionChild = true;
-        Hide();
-        child.Show();
-        child.Activate();
+        try
+        {
+            Hide();
+            child.Show();
+            child.Activate();
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip session window show failed: {ex.Message}", ex, GetType());
+            if (ReferenceEquals(_sessionChild, child))
+            {
+                _sessionChild = null;
+            }
+
+            child.Closed -= OnSessionChildClosed;
+            CloseSessionChild(child);
+            RestoreOverlayAfterChild();
+        }
     }
 
     private void OnSessionChildClosed(object? sender, EventArgs e)
@@ -444,12 +505,16 @@ public sealed partial class SnipWindow
             return;
         }
 
-        _hiddenForSessionChild = false;
         try
         {
             Show();
             Activate();
             Topmost = true;
+
+            // Clear only after the overlay is actually back: on failure the
+            // flag stays set so a later restore attempt can retry instead of
+            // leaving the overlay hidden with no record of why.
+            _hiddenForSessionChild = false;
         }
         catch (Exception ex)
         {
@@ -475,6 +540,10 @@ public sealed partial class SnipWindow
         }
 
         _sessionChild = null;
+
+        // For a host-dispatcher child this unsubscribes a handler that was
+        // never added (its Closed handler is the lambda in
+        // ShowSessionChildOnHost); event add/remove does not VerifyAccess.
         child.Closed -= OnSessionChildClosed;
 
         // Clear the flag before closing: a host-dispatcher child fires Closed
@@ -494,14 +563,14 @@ public sealed partial class SnipWindow
 
     private static void CloseSessionChild(Window child)
     {
-        if (!child.Dispatcher.CheckAccess())
-        {
-            child.Dispatcher.BeginInvoke(new Action(() => CloseSessionChild(child)));
-            return;
-        }
-
         try
         {
+            if (!child.Dispatcher.CheckAccess())
+            {
+                child.Dispatcher.BeginInvoke(new Action(() => CloseSessionChild(child)));
+                return;
+            }
+
             child.Close();
         }
         catch (Exception ex)

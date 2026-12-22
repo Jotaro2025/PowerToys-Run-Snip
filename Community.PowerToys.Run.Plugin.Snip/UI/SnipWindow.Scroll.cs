@@ -25,7 +25,17 @@ public sealed partial class SnipWindow
 
     private void OnScrollUpCaptureToggled(object? sender, EventArgs e) => ToggleScrollCapture(scrollUp: true);
 
-    private async void ToggleScrollCapture(bool scrollUp)
+    private void ToggleScrollCapture(bool scrollUp)
+    {
+        // Was async void: faults (including from the finally / recovery path)
+        // would escape to the Dispatcher. Observe and log instead.
+        SafeFireAndForget.Run(
+            () => ToggleScrollCaptureAsync(scrollUp),
+            "SnipWindow.ToggleScrollCaptureAsync",
+            typeof(SnipWindow));
+    }
+
+    private async Task ToggleScrollCaptureAsync(bool scrollUp)
     {
         if (_disposed || _scrollTransition || _scrollStitching)
         {
@@ -361,7 +371,10 @@ public sealed partial class SnipWindow
                 _scrollController = null;
                 if (controller != null)
                 {
-                    _ = controller.CancelAsync();
+                    SafeFireAndForget.Run(
+                        () => controller.CancelAsync(),
+                        "SnipWindow.ScrollCaptureController.CancelAsync",
+                        typeof(SnipWindow));
                 }
             }
         }

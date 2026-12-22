@@ -33,7 +33,9 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly object _disposeLock = new();
     private Task? _disposeTask;
+    private TaskCompletionSource? _drainedTcs;
     private volatile bool _disposed;
+    private volatile bool _retired;
     private int _activeCalls;
     private long _lastUsedUtcTicks = DateTime.UtcNow.Ticks;
 
@@ -51,6 +53,12 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
 
     /// <summary>True when one or more translations or prewarms are currently in flight.</summary>
     public bool IsBusy => Volatile.Read(ref _activeCalls) > 0;
+
+    /// <summary>
+    /// True when disposal timed out with calls still in flight: the instance
+    /// accepts no new work and its sessions are released once they drain.
+    /// </summary>
+    internal bool IsRetired => _retired;
 
     /// <summary>UTC time the last <see cref="TranslateAsync"/> call finished (or construction time).</summary>
     public DateTime LastUsedUtc => new(Interlocked.Read(ref _lastUsedUtcTicks), DateTimeKind.Utc);
@@ -99,19 +107,17 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
             return;
         }
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
-        if (IsBusy)
+        // Lease first (atomically with the disposed/idle check) so Dispose can
+        // never observe zero active calls while this prewarm is starting.
+        if (!TryAcquireLease(onlyIfIdle: true))
         {
             return;
         }
 
-        Interlocked.Increment(ref _activeCalls);
         try
         {
-            if (!_disposed)
-            {
-                await _service.PrewarmPairAsync(fromLang, toLang, linked.Token).ConfigureAwait(false);
-            }
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+            await _service.PrewarmPairAsync(fromLang, toLang, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -122,8 +128,7 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         }
         finally
         {
-            Interlocked.Exchange(ref _lastUsedUtcTicks, DateTime.UtcNow.Ticks);
-            Interlocked.Decrement(ref _activeCalls);
+            ReleaseLease();
         }
     }
 
@@ -157,13 +162,18 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         string toLang = ResolveLanguageCode(targetLanguage);
         string effectiveSource = string.IsNullOrWhiteSpace(fromLanguage) ? _sourceLanguage : fromLanguage.Trim();
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
-        cancellationToken = linked.Token;
+        // Lease before creating the linked token: once leased, Dispose either
+        // waits for this call or retires and defers teardown until it drains,
+        // so _disposeCts/_service cannot be torn down underneath it.
+        if (!TryAcquireLease(onlyIfIdle: false))
+        {
+            throw new ObjectDisposedException(nameof(FirefoxNmtTranslator));
+        }
 
-        Interlocked.Increment(ref _activeCalls);
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+            cancellationToken = linked.Token;
 
             var results = new string[texts.Count];
             for (int i = 0; i < texts.Count; i++)
@@ -240,8 +250,7 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         }
         finally
         {
-            Interlocked.Exchange(ref _lastUsedUtcTicks, DateTime.UtcNow.Ticks);
-            Interlocked.Decrement(ref _activeCalls);
+            ReleaseLease();
         }
     }
 
@@ -581,13 +590,22 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         return "en";
     }
 
+    /// <summary>
+    /// Non-blocking: marks this instance disposed, cancels in-flight calls and
+    /// schedules asynchronous teardown. Never waits synchronously (the old
+    /// implementation blocked the caller for up to 5 s and then disposed the
+    /// ONNX sessions even if inference was still running natively). If calls
+    /// do not drain within the grace period the instance is only marked
+    /// retired; the sessions are released when the last lease drains.
+    /// </summary>
     public void Dispose()
     {
-        DisposeAsync().AsTask().GetAwaiter().GetResult();
+        _ = DisposeAsync();
     }
 
     public ValueTask DisposeAsync()
     {
+        Task disposeTask;
         lock (_disposeLock)
         {
             if (_disposeTask != null)
@@ -596,23 +614,64 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
             }
 
             _disposed = true;
-            _disposeCts.Cancel();
-            _disposeTask = DisposeCoreAsync();
-            return new ValueTask(_disposeTask);
+            _drainedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (_activeCalls == 0)
+            {
+                _drainedTcs.TrySetResult();
+            }
+
+            disposeTask = DisposeCoreAsync(_drainedTcs.Task);
+            _disposeTask = disposeTask;
+        }
+
+        // Cancel outside the lock: cancellation callbacks run synchronously
+        // on this thread and may release leases (which take the lock).
+        _disposeCts.Cancel();
+        return new ValueTask(disposeTask);
+    }
+
+    private async Task DisposeCoreAsync(Task drained)
+    {
+        // Started under _disposeLock; yield so no teardown runs synchronously there.
+        await Task.Yield().ConfigureAwait(false);
+
+        // Bounded grace period for in-flight calls to observe cancellation.
+        Task completed = await Task.WhenAny(drained, Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+        if (completed != drained)
+        {
+            // Do NOT force-dispose: a native InferenceSession.Run may still be
+            // executing and tearing the session down under it can crash the
+            // host process. Mark retired and finish teardown in the
+            // background once the reference count reaches zero.
+            _retired = true;
+            Log.Warn(
+                "Snip FirefoxNmt dispose timed out with calls still in flight; marking retired, sessions will be released when they drain.",
+                typeof(FirefoxNmtTranslator));
+            _ = DisposeWhenDrainedAsync(drained);
+            return;
+        }
+
+        await DisposeServiceAsync().ConfigureAwait(false);
+    }
+
+    private async Task DisposeWhenDrainedAsync(Task drained)
+    {
+        try
+        {
+            await drained.ConfigureAwait(false);
+            await DisposeServiceAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Snip FirefoxNmt retired dispose warning: {ex.Message}", typeof(FirefoxNmtTranslator));
         }
     }
 
-    private async Task DisposeCoreAsync()
+    private async Task DisposeServiceAsync()
     {
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (Volatile.Read(ref _activeCalls) > 0 && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(25).ConfigureAwait(false);
-        }
-
         try
         {
-            _service.Dispose();
+            await _service.DisposeAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -620,6 +679,33 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         }
 
         _disposeCts.Dispose();
+    }
+
+    private bool TryAcquireLease(bool onlyIfIdle)
+    {
+        lock (_disposeLock)
+        {
+            if (_disposed || (onlyIfIdle && _activeCalls > 0))
+            {
+                return false;
+            }
+
+            _activeCalls++;
+            return true;
+        }
+    }
+
+    private void ReleaseLease()
+    {
+        Interlocked.Exchange(ref _lastUsedUtcTicks, DateTime.UtcNow.Ticks);
+        lock (_disposeLock)
+        {
+            _activeCalls--;
+            if (_activeCalls == 0)
+            {
+                _drainedTcs?.TrySetResult();
+            }
+        }
     }
 
     private static bool ContainsAny(string haystack, params string[] needles)

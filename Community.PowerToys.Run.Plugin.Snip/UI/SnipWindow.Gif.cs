@@ -30,7 +30,10 @@ public sealed partial class SnipWindow
         {
             if (_gifSession != null)
             {
-                _ = StopAndSaveGifAsync();
+                SafeFireAndForget.Run(
+                    () => StopAndSaveGifAsync(),
+                    "SnipWindow.StopAndSaveGifAsync",
+                    typeof(SnipWindow));
             }
             else if (_hasSelection && _scrollController == null)
             {
@@ -50,7 +53,21 @@ public sealed partial class SnipWindow
         var session = new GifRecordingSession(physicalRect, _captureService);
         _gifSession = session;
         _gifStopGuard = new ScrollCaptureStopGuard(
-            () => _ = Dispatcher.InvokeAsync(() => _ = StopAndSaveGifAsync()),
+            () =>
+            {
+                try
+                {
+                    Dispatcher.InvokeAsync(() => SafeFireAndForget.Run(
+                        () => StopAndSaveGifAsync(),
+                        "SnipWindow.StopAndSaveGifAsync (stop guard)",
+                        typeof(SnipWindow)));
+                }
+                catch (Exception ex)
+                {
+                    // Overlay dispatcher already shutting down.
+                    Log.Exception($"SnipWindow GIF stop dispatch failed: {ex.Message}", ex, typeof(SnipWindow));
+                }
+            },
             physicalRect,
             _dpiScale,
             Dispatcher,
@@ -59,7 +76,10 @@ public sealed partial class SnipWindow
         _toolbar.SetGifState(recording: true, saving: false);
         Win32CaptureService.BeginScrollSessionOverlayHide(TryGetHwnd());
         session.Start();
-        _ = SaveCompletedGifAsync(session);
+        SafeFireAndForget.Run(
+            () => SaveCompletedGifAsync(session),
+            "SnipWindow.SaveCompletedGifAsync",
+            typeof(SnipWindow));
     }
 
     private async Task SaveCompletedGifAsync(GifRecordingSession session)

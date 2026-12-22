@@ -30,7 +30,18 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     private static readonly Color SelectionColor = Color.FromRgb(72, 210, 110);
     private static readonly Typeface TextTypeface = new Typeface("Segoe UI");
     private readonly List<Point> _penPoints = new();
-    private readonly Stack<Annotation> _redoStack = new();
+
+    /// <summary>
+    /// Command history (oldest first, newest last). Every mutation of
+    /// <see cref="Items"/> goes through an <see cref="HistoryEntry"/> so undo
+    /// restores the exact prior state — including z-order after a delete —
+    /// and <see cref="UndoLimit"/> only truncates history, never annotations.
+    /// </summary>
+    private readonly List<HistoryEntry> _undoHistory = new();
+
+    private readonly List<HistoryEntry> _redoHistory = new();
+
+    private int _undoLimit = 50;
 
     /// <summary>
     /// Rendered mosaic bitmaps keyed per annotation instance. Annotations are
@@ -46,6 +57,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     private AnnotationEditor.HandleKind? _editHandle;
     private Point _editStartPoint;
     private Annotation? _editSnapshot;
+    private int _editIndex = -1;
     private Rect _editStartBounds;
     private DateTime _lastClickUtc;
     private int _lastClickIndex = -1;
@@ -66,9 +78,64 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         Focusable = true;
     }
 
-    public Color CurrentStroke { get; set; } = Color.FromRgb(238, 32, 77);
+    private Color _currentStroke = Color.FromRgb(238, 32, 77);
 
-    public double CurrentStrokeWidth { get; set; } = 3.0;
+    private double _currentStrokeWidth = 3.0;
+
+    /// <summary>
+    /// Stroke color for new annotations. While the Select tool has an
+    /// annotation selected, changing it also recolors that annotation
+    /// (one undoable modify); with any other tool it only affects the
+    /// next annotation drawn.
+    /// </summary>
+    public Color CurrentStroke
+    {
+        get => _currentStroke;
+        set
+        {
+            if (_currentStroke == value)
+            {
+                return;
+            }
+
+            _currentStroke = value;
+            if (ActiveTool == ToolIds.Select
+                && SelectedIndex is int idx
+                && idx >= 0 && idx < Items.Count
+                && Items[idx].Stroke != value)
+            {
+                ModifyAt(idx, WithStroke(Items[idx], value));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stroke width for new annotations; like <see cref="CurrentStroke"/>,
+    /// changing it with the Select tool active restyles the selection
+    /// (except text/mosaic, whose size is not stroke-driven) as one
+    /// undoable modify.
+    /// </summary>
+    public double CurrentStrokeWidth
+    {
+        get => _currentStrokeWidth;
+        set
+        {
+            if (_currentStrokeWidth.Equals(value))
+            {
+                return;
+            }
+
+            _currentStrokeWidth = value;
+            if (ActiveTool == ToolIds.Select
+                && SelectedIndex is int idx
+                && idx >= 0 && idx < Items.Count
+                && Items[idx] is not TextAnnotation and not MosaicAnnotation
+                && !Items[idx].StrokeWidth.Equals(value))
+            {
+                ModifyAt(idx, WithStrokeWidth(Items[idx], value));
+            }
+        }
+    }
 
     public string ActiveTool { get; set; } = ToolIds.Rect;
 
@@ -86,28 +153,40 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public int? SelectedIndex { get; private set; }
 
-    public int UndoLimit { get; set; } = 50;
+    /// <summary>
+    /// Maximum number of undoable operations kept. Exceeding it drops the
+    /// oldest history entries only — annotations themselves are never
+    /// removed to satisfy the limit. Values below 0 are treated as 0
+    /// (history disabled).
+    /// </summary>
+    public int UndoLimit
+    {
+        get => _undoLimit;
+        set
+        {
+            _undoLimit = Math.Max(0, value);
+            TrimHistory(_undoHistory);
+            TrimHistory(_redoHistory);
+        }
+    }
 
     public event EventHandler<Annotation>? Committed;
 
     /// <summary>Raised when undo/redo availability changes. Argument is unused; query <see cref="UndoDepth"/> / <see cref="RedoDepth"/>.</summary>
     public event EventHandler? HistoryChanged;
 
-    /// <summary>Number of annotations that can still be undone (Items count).</summary>
-    public int UndoDepth => Items.Count;
+    /// <summary>Number of operations that can still be undone.</summary>
+    public int UndoDepth => _undoHistory.Count;
 
-    /// <summary>Number of undone annotations that can be redone.</summary>
-    public int RedoDepth => _redoStack.Count;
+    /// <summary>Number of undone operations that can be redone.</summary>
+    public int RedoDepth => _redoHistory.Count;
 
     public void Add(Annotation a)
     {
-        _redoStack.Clear();
+        ArgumentNullException.ThrowIfNull(a);
+        int index = Items.Count;
         Items.Add(a);
-        if (Items.Count > UndoLimit)
-        {
-            Items.RemoveAt(0);
-        }
-
+        Record(new HistoryEntry(HistoryKind.Add, index, Before: null, After: a));
         Committed?.Invoke(this, a);
         NotifyHistory();
         InvalidateVisual();
@@ -115,19 +194,15 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public bool Undo()
     {
-        if (Items.Count == 0)
+        if (_undoHistory.Count == 0)
         {
             return false;
         }
 
-        var removed = Items[Items.Count - 1];
-        Items.RemoveAt(Items.Count - 1);
-        _redoStack.Push(removed);
-        if (SelectedIndex >= Items.Count)
-        {
-            SelectedIndex = null;
-        }
-
+        var entry = PopLast(_undoHistory);
+        Apply(entry, undo: true);
+        _redoHistory.Add(entry);
+        TrimHistory(_redoHistory);
         NotifyHistory();
         InvalidateVisual();
         return true;
@@ -135,17 +210,15 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public bool Redo()
     {
-        if (_redoStack.Count == 0)
+        if (_redoHistory.Count == 0)
         {
             return false;
         }
 
-        Items.Add(_redoStack.Pop());
-        if (Items.Count > UndoLimit)
-        {
-            Items.RemoveAt(0);
-        }
-
+        var entry = PopLast(_redoHistory);
+        Apply(entry, undo: false);
+        _undoHistory.Add(entry);
+        TrimHistory(_undoHistory);
         NotifyHistory();
         InvalidateVisual();
         return true;
@@ -158,12 +231,166 @@ public sealed partial class AnnotationCanvas : FrameworkElement
             return;
         }
 
-        _redoStack.Push(Items[idx]);
-        Items.RemoveAt(idx);
-        SelectedIndex = null;
+        RemoveAt(idx);
+    }
+
+    /// <summary>
+    /// Removes the annotation at <paramref name="index"/> as one undoable
+    /// operation; undo re-inserts it at the same index (original z-order).
+    /// </summary>
+    internal void RemoveAt(int index)
+    {
+        var removed = Items[index];
+        Items.RemoveAt(index);
+        AdjustSelectionForRemove(index);
+        Record(new HistoryEntry(HistoryKind.Remove, index, Before: removed, After: null));
         NotifyHistory();
         InvalidateVisual();
     }
+
+    /// <summary>
+    /// Replaces the annotation at <paramref name="index"/> with
+    /// <paramref name="replacement"/> (move/resize/recolor/text edit) as one
+    /// undoable operation. No-ops when the replacement is equal to the
+    /// current annotation, so a drag that ends where it started leaves no
+    /// history entry.
+    /// </summary>
+    internal void ModifyAt(int index, Annotation replacement)
+    {
+        ArgumentNullException.ThrowIfNull(replacement);
+        var before = Items[index];
+        if (ReferenceEquals(before, replacement) || before.Equals(replacement))
+        {
+            Items[index] = replacement;
+            return;
+        }
+
+        Items[index] = replacement;
+        Record(new HistoryEntry(HistoryKind.Modify, index, before, replacement));
+        NotifyHistory();
+        InvalidateVisual();
+    }
+
+    private enum HistoryKind
+    {
+        Add,
+        Remove,
+        Modify,
+    }
+
+    /// <summary>
+    /// One undoable mutation. Annotations are immutable records, so holding
+    /// the before/after snapshots is enough to invert the operation exactly.
+    /// </summary>
+    private sealed record HistoryEntry(HistoryKind Kind, int Index, Annotation? Before, Annotation? After);
+
+    private void Record(HistoryEntry entry)
+    {
+        _redoHistory.Clear();
+        _undoHistory.Add(entry);
+        TrimHistory(_undoHistory);
+    }
+
+    private void TrimHistory(List<HistoryEntry> history)
+    {
+        int excess = history.Count - _undoLimit;
+        if (excess > 0)
+        {
+            history.RemoveRange(0, excess);
+        }
+    }
+
+    private static HistoryEntry PopLast(List<HistoryEntry> history)
+    {
+        var entry = history[history.Count - 1];
+        history.RemoveAt(history.Count - 1);
+        return entry;
+    }
+
+    private void Apply(HistoryEntry entry, bool undo)
+    {
+        switch (entry.Kind)
+        {
+            case HistoryKind.Add when undo:
+                RemoveForHistory(entry.Index);
+                break;
+            case HistoryKind.Add:
+                InsertForHistory(entry.Index, entry.After!);
+                break;
+            case HistoryKind.Remove when undo:
+                InsertForHistory(entry.Index, entry.Before!);
+                break;
+            case HistoryKind.Remove:
+                RemoveForHistory(entry.Index);
+                break;
+            case HistoryKind.Modify:
+                if (entry.Index >= 0 && entry.Index < Items.Count)
+                {
+                    Items[entry.Index] = (undo ? entry.Before : entry.After)!;
+                }
+
+                break;
+        }
+    }
+
+    private void InsertForHistory(int index, Annotation annotation)
+    {
+        int clamped = Math.Clamp(index, 0, Items.Count);
+        Items.Insert(clamped, annotation);
+        if (SelectedIndex is int selected && selected >= clamped)
+        {
+            SelectedIndex = selected + 1;
+        }
+    }
+
+    private void RemoveForHistory(int index)
+    {
+        if (index < 0 || index >= Items.Count)
+        {
+            return;
+        }
+
+        Items.RemoveAt(index);
+        AdjustSelectionForRemove(index);
+    }
+
+    private void AdjustSelectionForRemove(int removedIndex)
+    {
+        if (SelectedIndex is int selected)
+        {
+            SelectedIndex = selected == removedIndex
+                ? null
+                : selected > removedIndex ? selected - 1 : selected;
+        }
+    }
+
+    private static Annotation WithStroke(Annotation a, Color stroke) => a switch
+    {
+        PenAnnotation pen => pen with { Stroke = stroke },
+        ArrowAnnotation arrow => arrow with { Stroke = stroke },
+        LineAnnotation line => line with { Stroke = stroke },
+        RectAnnotation rect => rect with { Stroke = stroke },
+        EllipseAnnotation ellipse => ellipse with { Stroke = stroke },
+        HighlightAnnotation highlight => highlight with { Stroke = stroke },
+        StepAnnotation step => step with { Stroke = stroke },
+        TextAnnotation text => text with { Stroke = stroke },
+        MosaicAnnotation mosaic => mosaic with { Stroke = stroke },
+        _ => a,
+    };
+
+    private static Annotation WithStrokeWidth(Annotation a, double width) => a switch
+    {
+        PenAnnotation pen => pen with { StrokeWidth = width },
+        ArrowAnnotation arrow => arrow with { StrokeWidth = width },
+        LineAnnotation line => line with { StrokeWidth = width },
+        RectAnnotation rect => rect with { StrokeWidth = width },
+        EllipseAnnotation ellipse => ellipse with { StrokeWidth = width },
+        HighlightAnnotation highlight => highlight with { StrokeWidth = width },
+        StepAnnotation step => step with { StrokeWidth = width },
+        TextAnnotation text => text with { StrokeWidth = width },
+        MosaicAnnotation mosaic => mosaic with { StrokeWidth = width },
+        _ => a,
+    };
 
     private void NotifyHistory() => HistoryChanged?.Invoke(this, EventArgs.Empty);
 

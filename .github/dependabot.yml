@@ -1,0 +1,24 @@
+version: 2
+updates:
+  # Keep pinned action SHAs (see .github/workflows) current: Dependabot
+  # understands SHA pins with a trailing "# vX.Y.Z" version comment.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(deps)"
+
+  - package-ecosystem: "nuget"
+    directories:
+      - "/Community.PowerToys.Run.Plugin.Snip"
+      - "/Community.PowerToys.Run.Plugin.Snip.UnitTests"
+      - "/Community.PowerToys.Run.Plugin.Snip.Benchmarks"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"

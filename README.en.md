@@ -223,7 +223,7 @@ Select **Text translation** in PowerToys Run, or type `snip t <text>` / `snip tr
 
 ### Local translation API (browser extensions / MTranServer-compatible)
 
-Settings → Translation → **Local translation API**: toggle on to start immediately (default port `17853`), with live status, health test, request/segment counters, and endpoint listing right in the settings page. The server binds `127.0.0.1` only, supports HTTP/1.1 Keep-Alive (up to 32 concurrent requests, 64 connections, 2000 req/min), and shares the resident model and translation cache with the plugin.
+Settings → Translation → **Local translation API**: toggle on to start immediately (default port `17853`), with live status, health test, request/segment counters, and endpoint listing right in the settings page. The server binds `127.0.0.1` only, supports HTTP/1.1 Keep-Alive (up to 8 concurrent requests, 64 connections, 300 req/min), and shares the resident model and translation cache with the plugin.
 
 Supports both the native endpoint and **MTranServer / popular browser extension** endpoints:
 

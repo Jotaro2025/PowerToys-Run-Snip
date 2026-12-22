@@ -24,9 +24,9 @@ public sealed partial class SnipWindow
             return;
         }
 
-        DismissSessionChild(restoreOverlay: false);
         try
         {
+            DismissSessionChild(restoreOverlay: false);
             var built = await BuildAndEncodeAsync().ConfigureAwait(true);
             if (built == null)
             {
