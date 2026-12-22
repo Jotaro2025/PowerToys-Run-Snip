@@ -127,13 +127,13 @@ jobs:
       contents: write
     steps:
       - name: Download installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: Snip-Installers-${{ github.sha }}
           path: dist
 
       - name: Download zips
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: Snip-Zips-${{ github.sha }}
           path: dist
