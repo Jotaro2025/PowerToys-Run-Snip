@@ -15,11 +15,8 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 | **[microsoft/PowerToys](https://github.com/microsoft/PowerToys)** | PowerToys Run 插件宿主；引用其自带的 `Wox.Plugin` 等程序集 | MIT |
 | **[LdotJdot/TDS](https://github.com/LdotJdot/TDS)**（[`TDSAot/ScreenShot/`](https://github.com/LdotJdot/TDS/tree/main/TDSAot/ScreenShot)） | 区域截屏的捕获、遮罩、标注、**滚动截屏拼接**等实现思路；本仓库为面向 PowerToys Run 的纯 C#/WPF 重写 | 不依赖 TDS 二进制；不修改 PowerToys |
 | **[Sdcb/SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR)**（[NuGet](https://www.nuget.org/packages/Sdcb.SimdPaddleOCR)） | 内置离线 OCR（纯 C# PP-OCRv6 推理，内嵌 ChineseV6Tiny 模型，无原生依赖） | Apache-2.0 |
-| **[WeChatOcr](https://github.com/ZGGSONG/WeChatOcr)**（[NuGet](https://www.nuget.org/packages/WeChatOcr/)） | 可选 OCR（文字提取 / 图片翻译） | 仅包引用；包说明为 “Study only, do not use for commercial purposes”；OCR 组件来自微信生态 |
 | **Mozilla Firefox Translations / Bergamot**（经 [ONNX Runtime](https://github.com/microsoft/onnxruntime) 与 [ZstdSharp.Port](https://github.com/oleg-st/ZstdSharp) 运行） | 默认进程内离线神经机器翻译（Firefox NMT）；按语言对从 Mozilla Remote Settings 按需下载并校验 | 模型按需下载，**不随插件捆绑** |
 | 本仓库新增代码 | 插件本体 | [MIT](LICENSE) |
-
-> **学习向说明：** WeChatOcr 按包说明面向学习/研究；商业产品请自行评估合规与替代方案（或直接使用内置的 PaddleOCR / Windows OCR）。
 
 ## 功能
 
@@ -54,7 +51,7 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 ## 系统要求
 
 - [PowerToys](https://github.com/microsoft/PowerToys) **≥ 0.100**（.NET 10 宿主）
-- **x64** 或 **ARM64** PowerToys：微信 OCR 原生组件仅有 x64 版本；ARM64（或手动选择时）可使用内置的 **PaddleOCR** 或系统自带的 **Windows OCR**
+- **x64** 或 **ARM64** PowerToys：内置 **PaddleOCR**（纯 C#、模型内嵌）在两种架构上均可离线运行
 - Windows 10 1903+ / Windows 11（插件为 WPF）
 
 ## 截图后端
@@ -74,22 +71,20 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 
 | 文件 | 架构 | 内容 |
 |---|---|---|
-| `Snip-Setup-<ver>-x64-slim.exe` | x64 | 精简版（内置 PaddleOCR 与 Firefox NMT 运行时）；首次使用微信 OCR 时按需下载 `wco_data` |
-| `Snip-Setup-<ver>-x64-full.exe` | x64 | slim + 内置 `wco_data`（约 61 MB），离线即可使用微信 OCR |
-| `Snip-Setup-<ver>-arm64-slim.exe` | ARM64 | 同 x64-slim |
-| `Snip-Setup-<ver>-arm64-full.exe` | ARM64 | 同 x64-full；ARM64 上无法运行微信 OCR，选 slim 即可 |
+| `Snip-Setup-<ver>-x64.exe` | x64 | 内置 PaddleOCR 与 Firefox NMT 运行时 |
+| `Snip-Setup-<ver>-arm64.exe` | ARM64 | 同 x64 |
 
 - **前置条件：需先安装 PowerToys ≥ 0.100**（首个 .NET 10 宿主版本，本插件目标为 `net10.0-windows`）。安装程序会自动检测 PowerToys 版本；未安装或版本过旧会提示 [PowerToys Releases](https://github.com/microsoft/PowerToys/releases) / `winget install Microsoft.PowerToys` 并退出。
 - **按用户安装、无需管理员（无 UAC）**，安装到 `%LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip\`。
 - 若 PowerToys 正在运行，会征得同意后关闭 `PowerToys.exe` / `PowerToys.PowerLauncher`，安装完成后从原路径重新启动（原本未运行则不启动）。卸载同理。
 - x64 与 ARM64 安装程序互不通用，架构不匹配时拒绝安装。
-- **升级**：直接运行新版本安装程序；会先清空插件目录中的旧文件再复制（slim/full 可互相覆盖）。设置与已下载的数据（`%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\` 及 `%LOCALAPPDATA%\firefoxnmt\models\`）不会被删除。
+- **升级**：直接运行新版本安装程序；会先清空插件目录中的旧文件再复制。设置与已下载的数据（`%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\` 及 `%LOCALAPPDATA%\firefoxnmt\models\`）不会被删除。
 - **卸载**：在「设置 → 应用」中卸载 *Snip for PowerToys Run*；默认保留数据，卸载时会询问是否一并删除（默认「否」）。静默卸载可加 `/DELETEDATA` 删除数据。
 - **Firefox NMT 翻译语言包不打包进安装程序**：首次翻译某语言对时按需下载到 `%LOCALAPPDATA%\firefoxnmt\models\`（也可在设置窗口中预先下载与管理）。
 
 ### 方式二：手动解压 zip
 
-1. 从 [Releases](https://github.com/Jotaro2025/PowerToys-Run-Snip/releases) 下载 `Snip-<ver>.zip`（精简包，推荐）或 `Snip-<ver>-full.zip`
+1. 从 [Releases](https://github.com/Jotaro2025/PowerToys-Run-Snip/releases) 下载 `Snip-<ver>.zip`
 2. 解压得到的 `Snip\` 目录整体放到：
 
 ```
@@ -109,8 +104,6 @@ Snip\
 ├── Images\…
 ├── Sdcb.SimdPaddleOCR*.dll                                     # 内置离线 PaddleOCR（含模型）
 ├── Microsoft.ML.OnnxRuntime.dll、ZstdSharp.dll 等               # 进程内 Firefox NMT 运行时
-├── WeChatOcr.dll、Google.Protobuf.dll、Newtonsoft.Json.dll      # 微信 OCR 托管依赖（两种包都有）
-├── wco_data\…                                                  # 仅 full 包；slim 首次微信 OCR 下载
 └── zh-CN\….resources.dll
 ```
 
@@ -144,10 +137,10 @@ PowerToys 设置 → PowerToys Run → Snip 的 **AdditionalOptions** 同样可�
 | 滚动截屏间隔 / 最大分片数 | 默认 200 ms / 200 片 |
 | 界面语言 | `system` / `en` / `zh-CN` |
 | 全局快捷键 | 如 `Ctrl+Shift+S`；留空禁用 |
-| OCR 引擎 / PaddleOCR 计算后端 / 预加载 OCR / Windows OCR 语言 | 见下方「文字提取（OCR）」 |
+| PaddleOCR 计算后端 / 预加载 OCR | 见下方「文字提取（OCR）」 |
 | 翻译引擎 | `Firefox NMT（本地离线，默认）` / `关闭` |
 | 目标语言 / 源语言 | 默认目标 `简体中文`，源语言 `auto`（自动检测） |
-| Firefox NMT 模型目录 / 离线模式 / 闲置卸载分钟数 / 立即卸载 | 见下方「翻译」；闲置卸载默认 10 分钟（同时回收 `WeChatOCR.exe`） |
+| Firefox NMT 模型目录 / 离线模式 / 闲置卸载分钟数 / 立即卸载 | 见下方「翻译」；闲置卸载默认 10 分钟 |
 | 翻译记忆 / 翻译时预加载模型 | 均默认开启 |
 | 本地翻译 API（启用 / 端口 / Token / 允许来源） | 默认关闭，端口 `17853`；Token 经 DPAPI 加密存储，系统设置页留空保存即保留原 Token |
 | 检查插件更新 | 默认关闭；开启后静默查询一次 GitHub Releases 与 `plugin.json` 比较，网络失败不提示 |
@@ -155,22 +148,17 @@ PowerToys 设置 → PowerToys Run → Snip 的 **AdditionalOptions** 同样可�
 
 ## 文字提取（OCR）
 
-三种引擎均在本地识别，结果统一供「文字提取」与「图片翻译」使用；短边 < 128 px 的小选区会自动 2× 放大识别并把坐标映射回原图。设置项 **OCR 引擎**：
+OCR 由内置的 **PaddleOCR** 在本地识别，结果统一供「文字提取」与「图片翻译」使用；短边 < 128 px 的小选区会自动 2× 放大识别并把坐标映射回原图。
 
-| 选项 | 行为 |
+| 引擎 | 行为 |
 |---|---|
-| **自动**（默认） | x64 上已有微信 OCR 组件（full 包或已下载）→ 微信 OCR；否则 → Windows OCR（不弹下载提示） |
-| **微信 OCR** | 始终用微信 OCR；slim 包首次使用提示下载组件 |
-| **Windows OCR** | 始终用系统自带 `Windows.Media.Ocr`（可在设置中指定语言或 `auto`） |
 | **PaddleOCR（内置离线）** | 纯 C# PP-OCRv6，模型内嵌、无需下载，x64 / ARM64 均可用 |
-
-ARM64 版 PowerToys 中使用 PaddleOCR 或 Windows OCR（微信 OCR 只有 x64 原生组件）。
 
 OCR 结果窗同时在后台并行扫描 **QR 二维码（含多码递归识别）** 与 **Code-128B 条形码**，并支持将行级识别结果（含坐标）导出为 **Markdown 表格** 或 **JSON**（`Ctrl+E`）。
 
 ### PaddleOCR 计算后端（AMD / NVIDIA / Intel GPU 加速）
 
-选择 PaddleOCR 引擎后，可选 **PaddleOCR 计算后端**：
+可设置 **PaddleOCR 计算后端**：
 
 | 选项 | 行为 |
 |---|---|
@@ -180,30 +168,14 @@ OCR 结果窗同时在后台并行扫描 **QR 二维码（含多码递归识别�
 
 实测（Ryzen 9 9900X + Radeon RX 9070，3440×1440 全屏 60 行文字）：CPU ~550 ms，Vulkan / 自动 ~60 ms，约 **8–9×**，识别结果一致。注意：Vulkan 会在 PowerToys Run 宿主进程内加载显卡驱动与第三方 Vulkan layer，驱动故障可能影响宿主；因此默认保持 CPU，确认稳定后可按需切换。
 
-设置项 **截图时预加载 OCR**（默认开启）：覆盖层首帧绘制完成后，在后台启动当前引擎（PaddleOCR CPU 后端加载模型 / 微信 OCR 启动子进程 / Windows OCR 预建识别器）。**Vulkan/Auto GPU 后端不在截图期间预热**（首次识别时加载），避免与覆盖层首帧 D3D 渲染争用。
-
-### 微信 OCR
-
-使用 NuGet 包 [WeChatOcr](https://www.nuget.org/packages/WeChatOcr/)（见上文致谢），**不需要安装微信**。
-
-- **精简包（slim / 默认 `Snip-<ver>.zip`）**：不含 `wco_data`；首次使用微信 OCR 时提示下载并解压到 `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\wco_data\`（下载窗口可最小化后台运行）
-- **完整包（full）**：插件目录自带 `wco_data\`，可离线 OCR（约多 61 MB）
-- **下载源**：优先 [nuget.org](https://www.nuget.org/) flat container，失败时回退 [Azure CN 镜像](https://nuget.cdn.azure.cn/)；任意来源均强制校验代码内钉死的 SHA-256（`OcrAssetsDownloader.ExpectedSha256`）
-- 仅 **x64**；截图以未压缩 **BMP** 临时文件交给 `WeChatOCR.exe`（免 PNG 编码开销，包装层分析见 [`docs/wechatocr-optimization.md`](docs/wechatocr-optimization.md)）；子进程随闲置卸载设置自动回收
-
-### Windows OCR
-
-- 系统自带，无需下载，x64 与 ARM64 均原生运行；中文识别效果一般弱于微信 OCR / PaddleOCR，且不提供倾斜文字四边形
-- 需要已安装 OCR 语言：「设置 → 时间和语言 → 语言和区域」添加对应语言并确认已安装「光学字符识别」，或在管理员 PowerShell 运行 `Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"` 后重启 PowerToys
-- 可在设置项 **Windows OCR 语言** 中设为 `auto`（按系统语言列表自动选择）或指定 BCP-47 标签（如 `zh-Hans-CN`、`en-US`）
-- 超长滚动截图会自动分段识别
+设置项 **截图时预加载 OCR**（默认开启）：覆盖层首帧绘制完成后，在后台预加载 PaddleOCR CPU 后端模型。**Vulkan/Auto GPU 后端不在截图期间预热**（首次识别时加载），避免与覆盖层首帧 D3D 渲染争用。
 
 ## 翻译（图片翻译 / 文本翻译 / 本地 API）
 
 插件内置 **Firefox NMT**（Mozilla Bergamot / Marian ONNX）作为默认离线翻译引擎，无需云端 API Key，支持并行 ONNX 推理与以英文为枢纽的多语互译。
 
 - **模型按需下载**：首次使用某语言对时自动从 Mozilla Remote Settings 下载并做 SHA-256 校验，本地转换为 ONNX，默认缓存在 `%LOCALAPPDATA%\firefoxnmt\models\`（可在设置中修改目录、预先下载/删除语言包，或开启纯离线模式）
-- **闲置卸载**：ONNX 会话与 `WeChatOCR.exe` 共用「闲置卸载分钟数」（默认 10 分钟，0 表示不卸载），也可在设置中随时手动卸载释放内存
+- **闲置卸载**：ONNX 会话按「闲置卸载分钟数」自动卸载（默认 10 分钟，0 表示不卸载），也可在设置中随时手动卸载释放内存
 - **预加载翻译模型**（默认开启）：打开图片翻译窗口时，若对应语言包已安装在本地，立即在后台与 OCR 并行预热 ONNX 会话
 - **翻译记忆**（默认开启）：完全一致的原文→译文按引擎、模型与目标语言缓存在 `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\translation-memory.json`（LRU，最多 5000 条），同一界面再次截屏或重复文本直接命中；设置窗口可关闭或一键清空
 
@@ -264,8 +236,6 @@ dotnet test Community.PowerToys.Run.Plugin.Snip.UnitTests
 
 ```powershell
 .\scripts\deploy-local.ps1
-# 精简部署（不含 wco_data）：
-.\scripts\deploy-local.ps1 -ExcludeWeChatOcr
 ```
 
 代码按 PowerToys 同款规则集构建（StyleCop + .NET 分析器，启用可空引用类型，警告即错误）。
@@ -287,8 +257,7 @@ dotnet test Community.PowerToys.Run.Plugin.Snip.UnitTests
 
 脚本会 Release 构建、暂存到 `artifacts/staging/Snip/`（跳过 `.pdb`）、自检关键文件，并生成：
 
-- **`Snip-<Version>-slim.zip`** / **`Snip-<Version>.zip`（默认，推荐）**：无 `wco_data`，微信 OCR 按需下载
-- **`Snip-<Version>-full.zip`**：含 `wco_data`，可离线使用微信 OCR
+- **`Snip-<Version>.zip`**
 
 ### 安装程序（Inno Setup）
 
@@ -296,12 +265,12 @@ dotnet test Community.PowerToys.Run.Plugin.Snip.UnitTests
 
 ```powershell
 .\build\build-installer.ps1 -PowerToysInstallDir "D:\PowerToys"
-# 仅某架构 / 某变体：-Architectures x64 -Variants slim；指定 ISCC：-IsccPath "C:\...\ISCC.exe"
+# 仅某架构：-Architectures x64；指定 ISCC：-IsccPath "C:\...\ISCC.exe"
 ```
 
-脚本分别以 `win-x64` / `win-arm64` 构建，暂存 slim 与 full 布局，再用 `installer/Snip.iss` 编译 4 个安装程序到 `artifacts/installer/`。版本号取自 `plugin.json`，经 `ISCC /DAppVersion=…` 传入。Linux 上可通过 wine 运行 ISCC（`-IsccPath` 填 wine 内的 Windows 路径）。
+脚本分别以 `win-x64` / `win-arm64` 构建并暂存，再用 `installer/Snip.iss` 编译 2 个安装程序到 `artifacts/installer/`。版本号取自 `plugin.json`，经 `ISCC /DAppVersion=…` 传入。Linux 上可通过 wine 运行 ISCC（`-IsccPath` 填 wine 内的 Windows 路径）。
 
-CI（`.github/workflows/installer.yml`）在 Windows 上构建 4 个安装程序与 zip 并上传为 artifact；推送 `v*` 标签时一并附加到 GitHub Release。
+CI（`.github/workflows/installer.yml`）在 Windows 上构建 2 个安装程序与 zip 并上传为 artifact；推送 `v*` 标签时一并附加到 GitHub Release。
 
 Windows 手工验收见 [docs/windows-e2e-checklist.md](docs/windows-e2e-checklist.md)。
 

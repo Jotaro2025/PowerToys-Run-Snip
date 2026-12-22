@@ -44,29 +44,27 @@ public sealed class SnipSettings
     /// </summary>
     public string GlobalHotkey { get; set; } = string.Empty;
 
-    /// <summary>OCR engine for text extraction and image translate (see <see cref="OcrEngineKind"/>).</summary>
-    public OcrEngineKind OcrEngine { get; set; } = OcrEngineKind.Auto;
+    /// <summary>
+    /// OCR engine for text extraction and image translate. PaddleOCR is the
+    /// only engine; kept so legacy persisted values can be migrated to
+    /// <see cref="OcrEngineKind.SimdPaddle"/> on load (see
+    /// <see cref="OcrEngineKind"/>).
+    /// </summary>
+    public OcrEngineKind OcrEngine { get; set; } = OcrEngineKind.SimdPaddle;
 
     /// <summary>
-    /// Warm the effective OCR engine when the snip overlay opens (PaddleOCR
-    /// models / WeChatOCR.exe child process), so the first recognition after the
-    /// selection does not pay the startup cost. Default on.
+    /// Warm PaddleOCR when the snip overlay opens, so the first recognition
+    /// after the selection does not pay the model startup cost. Default on.
+    /// Only the CPU backend is prewarmed; GPU backends load on first use.
     /// </summary>
     public bool PrewarmOcrOnCapture { get; set; } = true;
 
     /// <summary>
     /// Compute backend for the PaddleOCR engine (see <see cref="OcrBackendKind"/>).
-    /// Only used when <see cref="OcrEngine"/> resolves to PaddleOCR. Defaults to
-    /// CPU so an upgrade never starts loading a graphics driver in the host
-    /// process until the user explicitly opts in.
+    /// Defaults to CPU so an upgrade never starts loading a graphics driver in
+    /// the host process until the user explicitly opts in.
     /// </summary>
     public OcrBackendKind OcrBackend { get; set; } = OcrBackendKind.Cpu;
-
-    /// <summary>
-    /// Windows OCR recognizer language: <c>auto</c> (default) or a BCP-47 tag from installed
-    /// OCR languages (e.g. <c>zh-Hans-CN</c>, <c>en-US</c>).
-    /// </summary>
-    public string WindowsOcrLanguage { get; set; } = "auto";
 
     /// <summary>Translator used by the image-translate toolbar action (defaults to Firefox NMT).</summary>
     public TranslatorProvider TranslatorProvider { get; set; } = TranslatorProvider.FirefoxNmt;
@@ -193,7 +191,6 @@ public sealed class SnipSettings
             OcrEngine = OcrEngine,
             OcrBackend = OcrBackend,
             PrewarmOcrOnCapture = PrewarmOcrOnCapture,
-            WindowsOcrLanguage = WindowsOcrLanguage,
             TranslatorProvider = TranslatorProvider,
             TargetLanguage = TargetLanguage,
             TranslationCacheEnabled = TranslationCacheEnabled,
@@ -229,7 +226,6 @@ public sealed class SnipSettings
         OcrEngine = other.OcrEngine;
         OcrBackend = other.OcrBackend;
         PrewarmOcrOnCapture = other.PrewarmOcrOnCapture;
-        WindowsOcrLanguage = other.WindowsOcrLanguage;
         TranslatorProvider = other.TranslatorProvider;
         TargetLanguage = other.TargetLanguage;
         TranslationCacheEnabled = other.TranslationCacheEnabled;

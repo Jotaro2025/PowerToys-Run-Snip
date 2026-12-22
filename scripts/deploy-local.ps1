@@ -6,7 +6,7 @@
 .DESCRIPTION
   1. Builds Community.PowerToys.Run.Plugin.Snip (Release by default).
   2. Stops running PowerToys processes so locked plugin DLLs can be replaced.
-  3. Mirrors build output (excluding *.pdb, optionally excluding wco_data) into:
+  3. Mirrors build output (excluding *.pdb) into:
        %LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip
   4. Verifies whether the current process is attached to the interactive desktop
      ("Default" with an active Shell_TrayWnd) before starting PowerToys:
@@ -23,9 +23,6 @@
 
 .PARAMETER PluginDir
   Target Snip plugin directory. Default: %LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip
-
-.PARAMETER ExcludeWeChatOcr
-  Exclude wco_data (slim deployment). By default wco_data is included when present.
 
 .PARAMETER SkipBuild
   Skip dotnet build and deploy existing bin\<Configuration> output.
@@ -44,7 +41,6 @@ param(
     [string] $PowerToysInstallDir = "C:\Program Files\PowerToys",
     [string] $Configuration = "Release",
     [string] $PluginDir = "",
-    [switch] $ExcludeWeChatOcr,
     [switch] $SkipBuild,
     [switch] $SkipStop,
     [switch] $NoStart,
@@ -183,10 +179,6 @@ $robocopyArgs = @(
     "/XF", "*.pdb",
     "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS"
 )
-if ($ExcludeWeChatOcr) {
-    $robocopyArgs += @("/XD", "wco_data")
-}
-
 & robocopy @robocopyArgs
 $rc = $LASTEXITCODE
 $global:LASTEXITCODE = 0

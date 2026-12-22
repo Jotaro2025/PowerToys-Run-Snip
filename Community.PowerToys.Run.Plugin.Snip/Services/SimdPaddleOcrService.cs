@@ -378,10 +378,10 @@ public static class SimdPaddleOcrService
     }
 
     /// <summary>
-    /// Maps a recognition score to a probability-like 0..1 confidence, matching
-    /// the scale WeChat OCR and Windows OCR report. The library's compact ArgMax
-    /// path emits the mean pre-softmax activation (a raw logit, regularly above
-    /// 1); the dense path emits a proper mean probability in 0..1. Logits are
+    /// Maps a recognition score to a probability-like 0..1 confidence. The
+    /// library's compact ArgMax path emits the mean pre-softmax activation (a
+    /// raw logit, regularly above 1); the dense path emits a proper mean
+    /// probability in 0..1. Logits are
     /// squashed monotonically so ordering survives the normalization.
     /// </summary>
     private static float NormalizeConfidence(float score)

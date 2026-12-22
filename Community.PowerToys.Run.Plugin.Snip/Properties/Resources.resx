@@ -233,12 +233,6 @@
   <data name="ocr_no_text" xml:space="preserve">
     <value>No text was recognized.</value>
   </data>
-  <data name="ocr_err_arch" xml:space="preserve">
-    <value>Text extraction needs the x64 build of PowerToys (the bundled OCR component is x64 only).</value>
-  </data>
-  <data name="ocr_err_timeout" xml:space="preserve">
-    <value>The OCR component did not respond in time. Please try again.</value>
-  </data>
   <data name="ocr_err_failed" xml:space="preserve">
     <value>Text extraction failed:</value>
   </data>
@@ -377,38 +371,11 @@
   <data name="opt_tr_provider_hymt" xml:space="preserve">
     <value>HyMT2Sharp (local GGUF)</value>
   </data>
-  <data name="opt_ocr_engine_label" xml:space="preserve">
-    <value>OCR engine</value>
-  </data>
-  <data name="opt_ocr_engine_desc" xml:space="preserve">
-    <value>Auto: WeChat OCR on x64 when its component is installed (full package or already downloaded), otherwise Windows OCR. ARM64 uses Windows OCR or PaddleOCR (WeChat OCR is x64-only). PaddleOCR is a built-in offline engine (Chinese) that works on any CPU architecture.</value>
-  </data>
-  <data name="opt_windows_ocr_lang_label" xml:space="preserve">
-    <value>Windows OCR language</value>
-  </data>
-  <data name="opt_windows_ocr_lang_desc" xml:space="preserve">
-    <value>Auto uses the Windows language order, then Simplified Chinese if installed. Pick a specific installed OCR language to force it.</value>
-  </data>
-  <data name="opt_windows_ocr_lang_auto" xml:space="preserve">
-    <value>Auto</value>
-  </data>
-  <data name="opt_ocr_engine_auto" xml:space="preserve">
-    <value>Auto</value>
-  </data>
-  <data name="opt_ocr_engine_wechat" xml:space="preserve">
-    <value>WeChat OCR</value>
-  </data>
-  <data name="opt_ocr_engine_windows" xml:space="preserve">
-    <value>Windows OCR (built-in)</value>
-  </data>
-  <data name="opt_ocr_engine_paddle" xml:space="preserve">
-    <value>PaddleOCR (built-in offline)</value>
-  </data>
   <data name="opt_ocr_backend_label" xml:space="preserve">
     <value>PaddleOCR compute backend</value>
   </data>
   <data name="opt_ocr_backend_desc" xml:space="preserve">
-    <value>Only used when the OCR engine is PaddleOCR. Auto uses the GPU only when it benchmarks faster than the CPU. Vulkan forces the system Vulkan driver (AMD/NVIDIA/Intel) and is several times faster on a discrete GPU, but a graphics-driver fault would also affect PowerToys Run. CPU is the most stable choice.</value>
+    <value>Auto uses the GPU only when it benchmarks faster than the CPU. Vulkan forces the system Vulkan driver (AMD/NVIDIA/Intel) and is several times faster on a discrete GPU, but a graphics-driver fault would also affect PowerToys Run. CPU is the most stable choice.</value>
   </data>
   <data name="opt_ocr_backend_auto" xml:space="preserve">
     <value>Auto (GPU when faster)</value>
@@ -423,7 +390,7 @@
     <value>Preload OCR when snipping</value>
   </data>
   <data name="opt_prewarm_ocr_desc" xml:space="preserve">
-    <value>Starts the selected OCR engine in the background after the snip overlay's first frame (PaddleOCR CPU models, the WeChatOCR.exe child process or the Windows recognizer), so the first Text extract / Image translate does not pay the startup cost. Vulkan/Auto GPU backends are not prewarmed during capture — they load on first recognition so they cannot interfere with overlay rendering. Adds background work even if you cancel the snip.</value>
+    <value>Starts PaddleOCR in the background after the snip overlay's first frame (CPU models), so the first Text extract / Image translate does not pay the startup cost. Vulkan/Auto GPU backends are not prewarmed during capture — they load on first recognition so they cannot interfere with overlay rendering. Adds background work even if you cancel the snip.</value>
   </data>
   <data name="opt_tr_lang_label" xml:space="preserve">
     <value>Translate · Target language</value>
@@ -608,57 +575,6 @@
   <data name="tr_err_download_all_sources" xml:space="preserve">
     <value>Download failed from all sources (ModelScope / hf-mirror / Hugging Face). Please check your network or try ModelScope (魔搭) manually.</value>
   </data>
-  <data name="ocr_err_need_install" xml:space="preserve">
-    <value>OCR assets are not installed. Use Snip-*-full.zip, or allow the download (~61 MB) when prompted. Study-only WeChat OCR component (x64).</value>
-  </data>
-  <data name="ocr_download_title" xml:space="preserve">
-    <value>Download OCR component</value>
-  </data>
-  <data name="ocr_download_body" xml:space="preserve">
-    <value>Downloading the WeChatOcr package (~61 MB) and extracting wco_data into LocalAppData. Study / research use only — not for commercial products without your own compliance review.</value>
-  </data>
-  <data name="ocr_download_prompt" xml:space="preserve">
-    <value>Text extraction needs the OCR component (~61 MB, x64). This slim install does not include it. Download from NuGet (nuget.org / Azure China CDN) now?</value>
-  </data>
-  <data name="ocr_download_starting" xml:space="preserve">
-    <value>Starting OCR download…</value>
-  </data>
-  <data name="ocr_download_progress" xml:space="preserve">
-    <value>[{2}] Downloaded {0} MB / {1} MB</value>
-  </data>
-  <data name="ocr_download_progress_unknown" xml:space="preserve">
-    <value>[{1}] Downloaded {0} MB…</value>
-  </data>
-  <data name="ocr_download_extracting" xml:space="preserve">
-    <value>[{0}] Extracting OCR assets…</value>
-  </data>
-  <data name="ocr_download_done" xml:space="preserve">
-    <value>OCR component ready.</value>
-  </data>
-  <data name="ocr_download_cancel" xml:space="preserve">
-    <value>Cancel</value>
-  </data>
-  <data name="ocr_err_download_network" xml:space="preserve">
-    <value>OCR download failed (network error):</value>
-  </data>
-  <data name="ocr_err_download_cancelled" xml:space="preserve">
-    <value>OCR download cancelled.</value>
-  </data>
-  <data name="ocr_err_download_all_sources" xml:space="preserve">
-    <value>OCR download failed from all sources (nuget.org / Azure China CDN). Check the network, or install Snip-*-full.zip.</value>
-  </data>
-  <data name="ocr_err_download_sha_mismatch" xml:space="preserve">
-    <value>OCR package from {0} failed the SHA-256 check (got {1}, expected {2}); the download was discarded.</value>
-  </data>
-  <data name="ocr_err_windows_no_language" xml:space="preserve">
-    <value>Windows OCR has no recognition language installed. Open Settings → Time &amp; language → Language &amp; region, add "Chinese (Simplified, China)" (or the language you need) and make sure its "Optical character recognition" feature is installed. Or run in an elevated PowerShell: Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0". Then restart PowerToys.</value>
-  </data>
-  <data name="ocr_hint_switch_wechat" xml:space="preserve">
-    <value>Alternatively, set the OCR engine to "WeChat OCR" in Snip settings (first use downloads ~61 MB).</value>
-  </data>
-  <data name="tr_err_paddle_ocr_required" xml:space="preserve">
-    <value>Image translation only supports the PaddleOCR engine (requires character-level alignment). Please switch the OCR engine to "PaddleOCR" or "Auto" in Snip settings.</value>
-  </data>
   <data name="cmd_settings_title" xml:space="preserve">
     <value>Settings</value>
   </data>
@@ -745,9 +661,6 @@
   </data>
   <data name="settings_about_github" xml:space="preserve">
     <value>GitHub</value>
-  </data>
-  <data name="settings_about_ocr_note" xml:space="preserve">
-    <value>The WeChatOcr NuGet package (and its bundled OCR components) is intended for learning / research. Review compliance yourself before any commercial use.</value>
   </data>
   <data name="hotkey_register_failed" xml:space="preserve">
     <value>Failed to register Snip global hotkey</value>
@@ -851,12 +764,6 @@
   </data>
   <data name="scroll_stop_strip_tip" xml:space="preserve">
     <value>Esc or Space also stops and keeps frames already captured</value>
-  </data>
-  <data name="ocr_hint_tall_truncated" xml:space="preserve">
-    <value>Image taller than Windows OCR can process in one pass ({0}px). Recognized the top {1}px in strips; crop or split the capture for the rest.</value>
-  </data>
-  <data name="ocr_hint_tall_prefer_windows" xml:space="preserve">
-    <value>Very tall image ({0}px). Windows OCR tiles in strips; WeChat OCR may fail — switch OCR engine to Windows in settings if recognition looks wrong.</value>
   </data>
   <data name="scroll_stop_strip_conflict_tip" xml:space="preserve">
     <value>Esc/Space hotkey taken by another app — click Stop, or try Esc/Space (poll fallback)</value>

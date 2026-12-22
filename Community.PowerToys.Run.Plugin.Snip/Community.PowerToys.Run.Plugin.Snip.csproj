@@ -23,7 +23,7 @@
     <NeutralLanguage>en-US</NeutralLanguage>
 
     <!--
-      Copy NuGet dependencies (WeChatOcr, Sdcb.SimdPaddleOCR, Microsoft.ML.OnnxRuntime,
+      Copy NuGet dependencies (Sdcb.SimdPaddleOCR, Microsoft.ML.OnnxRuntime,
       ZstdSharp.Port) next to the plugin and emit a .deps.json, so PowerToys Run can
       resolve them from the plugin folder when plugin.json sets "DynamicLoading": true.
     -->
@@ -62,14 +62,6 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-
-    <!--
-      Text extraction (OCR). The package ships its OCR component (WeChatOCR.exe,
-      mmmojo DLLs, model files) as content files copied to wco_data\ on build.
-      Release pack scripts emit a slim zip without wco_data (OCR downloads on
-      first use into LocalAppData) and a full zip that keeps wco_data.
-    -->
-    <PackageReference Include="WeChatOcr" Version="1.0.5" />
 
     <!--
       PaddleOCR text extraction (Apache-2.0, pure C# PP-OCRv6 inference, no native

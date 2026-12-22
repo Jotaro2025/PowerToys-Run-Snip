@@ -50,7 +50,7 @@ public sealed class OcrTextLine
     public float Confidence { get; }
 
     /// <summary>
-    /// Optional four corners from WeChat <c>SinglePos</c> or PaddleOCR detection, typically TL → TR → BR → BL.
+    /// Optional four corners from PaddleOCR detection, typically TL → TR → BR → BL.
     /// Null when unavailable; renderer then uses <see cref="Box"/>.
     /// </summary>
     public IReadOnlyList<Point>? Corners { get; }

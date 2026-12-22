@@ -233,12 +233,6 @@
   <data name="ocr_no_text" xml:space="preserve">
     <value>未识别到文字。</value>
   </data>
-  <data name="ocr_err_arch" xml:space="preserve">
-    <value>文字提取需要 x64 版 PowerToys（自带的 OCR 组件仅提供 x64 版本）。</value>
-  </data>
-  <data name="ocr_err_timeout" xml:space="preserve">
-    <value>OCR 组件无响应（超时），请重试。</value>
-  </data>
   <data name="ocr_err_failed" xml:space="preserve">
     <value>文字提取失败：</value>
   </data>
@@ -377,38 +371,11 @@
   <data name="opt_tr_provider_hymt" xml:space="preserve">
     <value>HyMT2Sharp（本地 GGUF）</value>
   </data>
-  <data name="opt_ocr_engine_label" xml:space="preserve">
-    <value>OCR 引擎</value>
-  </data>
-  <data name="opt_ocr_engine_desc" xml:space="preserve">
-    <value>自动：x64 上已具备微信 OCR 组件（full 包或已下载）时用微信 OCR，否则用 Windows OCR。ARM64 使用 Windows OCR 或 PaddleOCR（微信 OCR 仅有 x64 组件）。PaddleOCR 为内置离线引擎（中文），任意 CPU 架构均可用。</value>
-  </data>
-  <data name="opt_windows_ocr_lang_label" xml:space="preserve">
-    <value>Windows OCR 语言</value>
-  </data>
-  <data name="opt_windows_ocr_lang_desc" xml:space="preserve">
-    <value>自动：跟随 Windows 语言顺序，否则优先简体中文（若已安装）。也可指定已安装的 OCR 语言。</value>
-  </data>
-  <data name="opt_windows_ocr_lang_auto" xml:space="preserve">
-    <value>自动</value>
-  </data>
-  <data name="opt_ocr_engine_auto" xml:space="preserve">
-    <value>自动</value>
-  </data>
-  <data name="opt_ocr_engine_wechat" xml:space="preserve">
-    <value>微信 OCR</value>
-  </data>
-  <data name="opt_ocr_engine_windows" xml:space="preserve">
-    <value>Windows OCR（系统自带）</value>
-  </data>
-  <data name="opt_ocr_engine_paddle" xml:space="preserve">
-    <value>PaddleOCR（内置离线）</value>
-  </data>
   <data name="opt_ocr_backend_label" xml:space="preserve">
     <value>PaddleOCR 计算后端</value>
   </data>
   <data name="opt_ocr_backend_desc" xml:space="preserve">
-    <value>仅在选择 PaddleOCR 引擎时生效。自动：仅当 GPU 实测快于 CPU 时使用 GPU。Vulkan：强制使用系统 Vulkan 驱动（AMD/NVIDIA/Intel），独显上通常快数倍，但显卡驱动故障也会波及 PowerToys Run。CPU：最稳定。</value>
+    <value>自动：仅当 GPU 实测快于 CPU 时使用 GPU。Vulkan：强制使用系统 Vulkan 驱动（AMD/NVIDIA/Intel），独显上通常快数倍，但显卡驱动故障也会波及 PowerToys Run。CPU：最稳定。</value>
   </data>
   <data name="opt_ocr_backend_auto" xml:space="preserve">
     <value>自动（GPU 更快时使用）</value>
@@ -423,7 +390,7 @@
     <value>截图时预加载 OCR</value>
   </data>
   <data name="opt_prewarm_ocr_desc" xml:space="preserve">
-    <value>选区覆盖层首帧绘制完成后，在后台启动所选 OCR 引擎（PaddleOCR CPU 模型、WeChatOCR.exe 子进程或 Windows 识别器），选完区域后第一次文字提取/图片翻译不再等启动。Vulkan/Auto GPU 后端不在截图期间预热——它们在首次识别时才加载，避免与覆盖层渲染争用显卡驱动。即使取消截图也会产生少量后台工作。</value>
+    <value>选区覆盖层首帧绘制完成后，在后台启动 PaddleOCR（CPU 模型），选完区域后第一次文字提取/图片翻译不再等启动。Vulkan/Auto GPU 后端不在截图期间预热——它们在首次识别时才加载，避免与覆盖层渲染争用显卡驱动。即使取消截图也会产生少量后台工作。</value>
   </data>
   <data name="opt_tr_lang_label" xml:space="preserve">
     <value>翻译 · 目标语言</value>
@@ -608,57 +575,6 @@
   <data name="tr_err_download_all_sources" xml:space="preserve">
     <value>所有下载源均失败（魔搭 ModelScope / hf-mirror / Hugging Face）。请检查网络，或手动从魔搭下载。</value>
   </data>
-  <data name="ocr_err_need_install" xml:space="preserve">
-    <value>尚未安装 OCR 组件。请使用 Snip-*-full.zip，或在提示时允许下载（约 61MB）。学习向微信 OCR 组件（仅 x64）。</value>
-  </data>
-  <data name="ocr_download_title" xml:space="preserve">
-    <value>下载 OCR 组件</value>
-  </data>
-  <data name="ocr_download_body" xml:space="preserve">
-    <value>正在下载 WeChatOcr 包（约 61MB）并将 wco_data 解压到 LocalAppData。仅供学习/研究；商用请自行评估合规。</value>
-  </data>
-  <data name="ocr_download_prompt" xml:space="preserve">
-    <value>文字提取需要 OCR 组件（约 61MB，x64）。当前为精简安装，未附带该组件。是否立即从 NuGet（nuget.org / 国内 Azure CDN）下载？</value>
-  </data>
-  <data name="ocr_download_starting" xml:space="preserve">
-    <value>开始下载 OCR…</value>
-  </data>
-  <data name="ocr_download_progress" xml:space="preserve">
-    <value>[{2}] 已下载 {0} MB / {1} MB</value>
-  </data>
-  <data name="ocr_download_progress_unknown" xml:space="preserve">
-    <value>[{1}] 已下载 {0} MB…</value>
-  </data>
-  <data name="ocr_download_extracting" xml:space="preserve">
-    <value>[{0}] 正在解压 OCR 组件…</value>
-  </data>
-  <data name="ocr_download_done" xml:space="preserve">
-    <value>OCR 组件已就绪。</value>
-  </data>
-  <data name="ocr_download_cancel" xml:space="preserve">
-    <value>取消</value>
-  </data>
-  <data name="ocr_err_download_network" xml:space="preserve">
-    <value>OCR 下载失败（网络错误）：</value>
-  </data>
-  <data name="ocr_err_download_cancelled" xml:space="preserve">
-    <value>已取消 OCR 下载。</value>
-  </data>
-  <data name="ocr_err_download_all_sources" xml:space="preserve">
-    <value>所有 OCR 下载源均失败（nuget.org / 国内 Azure CDN）。请检查网络，或安装 Snip-*-full.zip。</value>
-  </data>
-  <data name="ocr_err_download_sha_mismatch" xml:space="preserve">
-    <value>来自 {0} 的 OCR 组件包 SHA-256 校验失败（实际 {1}，预期 {2}），已丢弃该下载。</value>
-  </data>
-  <data name="ocr_err_windows_no_language" xml:space="preserve">
-    <value>Windows OCR 没有可用的识别语言。请打开「设置 → 时间和语言 → 语言和区域」，添加「中文(简体，中国)」（或所需语言），并确认已安装其「光学字符识别」功能；也可在管理员 PowerShell 中运行：Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"。完成后重启 PowerToys。</value>
-  </data>
-  <data name="ocr_hint_switch_wechat" xml:space="preserve">
-    <value>也可以在 Snip 设置中把 OCR 引擎切换为「微信 OCR」（首次使用会下载约 61 MB 组件）。</value>
-  </data>
-  <data name="tr_err_paddle_ocr_required" xml:space="preserve">
-    <value>图片翻译仅支持 PaddleOCR 引擎（需要逐字对齐坐标）。请在 Snip 设置中将 OCR 引擎切换为「PaddleOCR（内置离线）」或「自动」。</value>
-  </data>
   <data name="cmd_settings_title" xml:space="preserve">
     <value>设置</value>
   </data>
@@ -745,9 +661,6 @@
   </data>
   <data name="settings_about_github" xml:space="preserve">
     <value>GitHub</value>
-  </data>
-  <data name="settings_about_ocr_note" xml:space="preserve">
-    <value>WeChatOcr NuGet 包（及其随包 OCR 组件）面向学习/研究场景；商业用途请自行评估合规与替代方案。</value>
   </data>
   <data name="hotkey_register_failed" xml:space="preserve">
     <value>注册 Snip 全局快捷键失败</value>
@@ -851,12 +764,6 @@
   </data>
   <data name="scroll_stop_strip_tip" xml:space="preserve">
     <value>Esc 或空格也可中途停止并保留已截帧</value>
-  </data>
-  <data name="ocr_hint_tall_truncated" xml:space="preserve">
-    <value>图片高度超过 Windows OCR 单次处理能力（{0}px）。已按条带识别顶部 {1}px；其余请裁剪或分段截取。</value>
-  </data>
-  <data name="ocr_hint_tall_prefer_windows" xml:space="preserve">
-    <value>图片很高（{0}px）。Windows OCR 会按条带识别；微信 OCR 可能失败 — 若结果异常请在设置中将 OCR 引擎改为 Windows。</value>
   </data>
   <data name="scroll_stop_strip_conflict_tip" xml:space="preserve">
     <value>Esc/空格热键被其他程序占用 — 请点「停止」，或仍可试 Esc/空格（轮询兜底）</value>

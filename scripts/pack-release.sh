@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Build the Snip PowerToys Run plugin (Release) and zip slim + full packages.
+# Build the Snip PowerToys Run plugin (Release) and zip the release package.
 # Works on Windows (Git Bash) and on Linux with -p:EnableWindowsTargeting=true.
 #
-# Outputs (under artifacts/):
-#   Snip-<ver>-slim.zip  — no wco_data (~61 MB saved); OCR downloads on first use
-#   Snip-<ver>-full.zip  — includes wco_data (offline OCR)
-#   Snip-<ver>.zip       — alias of slim (default / recommended)
+# Output (under artifacts/):
+#   Snip-<ver>.zip
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -69,25 +67,24 @@ assert_exists() {
   echo "  OK  $rel"
 }
 
-echo "==> Self-check (common)"
+echo "==> Self-check"
 assert_exists "plugin.json"
 assert_exists "Community.PowerToys.Run.Plugin.Snip.dll"
 assert_exists "Images/Snip.dark.png"
 assert_exists "Images/Snip.light.png"
-assert_exists "WeChatOcr.dll"
 assert_exists "Microsoft.ML.OnnxRuntime.dll"
 assert_exists "ZstdSharp.dll"
 assert_exists "zh-CN/Community.PowerToys.Run.Plugin.Snip.resources.dll"
 
-# Build output still contains wco_data (NuGet content); full zip keeps it, slim strips it.
-assert_exists "wco_data"
-assert_exists "wco_data/WeChatOCR.exe"
-WCO_COUNT="$(find "$STAGE_PLUGIN/wco_data" -type f | wc -l | tr -d ' ')"
-if [[ "$WCO_COUNT" -lt 3 ]]; then
-  echo "Self-check failed: wco_data looks incomplete ($WCO_COUNT files)" >&2
-  exit 1
-fi
-echo "  OK  wco_data ($WCO_COUNT files) — will ship in full zip only"
+# Removed engines must not sneak back in via a stale build directory
+# (WeChat OCR). This script copies the whole build output (no whitelist),
+# so check for both the managed wrapper and its native payload folder.
+for stale in "WeChatOcr.dll" "wco_data"; do
+  if [[ -e "$STAGE_PLUGIN/$stale" ]]; then
+    echo "Self-check failed: $stale staged but the WeChat OCR engine was removed - stale build output?" >&2
+    exit 1
+  fi
+done
 
 python3 - "$STAGE_PLUGIN/plugin.json" "$VERSION" <<'PY'
 import json, sys
@@ -131,30 +128,12 @@ PY
   echo "  -> $zip_path (${size} MB)"
 }
 
-FULL_ZIP="$OUTPUT_DIR/Snip-$VERSION-full.zip"
-SLIM_ZIP="$OUTPUT_DIR/Snip-$VERSION-slim.zip"
-DEFAULT_ZIP="$OUTPUT_DIR/Snip-$VERSION.zip"
+ZIP="$OUTPUT_DIR/Snip-$VERSION.zip"
 
-echo "==> Zipping FULL (with wco_data)"
-zip_plugin "$FULL_ZIP"
-
-echo "==> Stripping wco_data for SLIM package"
-rm -rf "$STAGE_PLUGIN/wco_data"
-if [[ -e "$STAGE_PLUGIN/wco_data" ]]; then
-  echo "Failed to remove wco_data for slim package" >&2
-  exit 1
-fi
-echo "  OK  wco_data removed from staging"
-
-echo "==> Zipping SLIM (no wco_data; OCR on-demand)"
-zip_plugin "$SLIM_ZIP"
-
-# Default zip name = slim (recommended for most users).
-cp -f "$SLIM_ZIP" "$DEFAULT_ZIP"
-echo "  -> $DEFAULT_ZIP (copy of slim)"
+echo "==> Zipping"
+zip_plugin "$ZIP"
 
 echo "==> Done"
-echo "  slim (default): $SLIM_ZIP  /  $DEFAULT_ZIP"
-echo "  full (offline OCR): $FULL_ZIP"
+echo "  $ZIP"
 echo "Unzip into: %LOCALAPPDATA%\\Microsoft\\PowerToys\\PowerToys Run\\Plugins\\"
 echo "Then restart PowerToys. Folder name inside the zip is Snip\\."

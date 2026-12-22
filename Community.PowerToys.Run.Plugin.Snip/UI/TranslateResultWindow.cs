@@ -46,7 +46,6 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
     private readonly byte[]? _png;
     private readonly BitmapSource _originalImage;
     private readonly SnipSettings _settings;
-    private readonly int _sourceHeight;
     private readonly Image _imageView;
     private readonly ScrollViewer _imageScroll;
     private readonly Border _imageHost;
@@ -108,7 +107,6 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
 
         _png = png;
         _settings = settings.Clone();
-        _sourceHeight = _originalImage.PixelHeight;
 
         Title = Properties.Resources.tr_window_title;
         var workArea = SystemParameters.WorkArea;
@@ -387,7 +385,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
     private async Task RunPipelineAsync()
     {
         var token = _cts.Token;
-        SetBusy(OcrService.IsBusy(_settings)
+        SetBusy(OcrService.IsBusy
             ? Properties.Resources.tr_busy_ocr_wait
             : Properties.Resources.tr_busy_ocr);
         ITranslator? translator = null;
@@ -475,15 +473,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             BuildTranslationEditors(_lines, _translations);
             await ShowFinishedImageAsync(rendered);
             UpdateActionButtons(enabled: true);
-            string? partialWarning = TranslatorBatch.ConsumePartialFallbackWarning();
-            string? tallTip = WindowsOcrService.ConsumeTallImageHint();
-            if (tallTip == null
-                && OcrService.ResolveEngine(_settings) == Models.OcrEngineKind.WeChat)
-            {
-                tallTip = WindowsOcrService.TryBuildTallPreferWindowsHint(_sourceHeight);
-            }
-
-            string? warningText = !string.IsNullOrEmpty(partialWarning) ? partialWarning : tallTip;
+            string? warningText = TranslatorBatch.ConsumePartialFallbackWarning();
             _status.Foreground = string.IsNullOrEmpty(warningText) ? MutedStatusBrush : WarningBrush;
             _status.Text = string.IsNullOrEmpty(warningText)
                 ? Properties.Resources.tr_status_done

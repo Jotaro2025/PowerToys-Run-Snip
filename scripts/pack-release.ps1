@@ -1,13 +1,11 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  Build the Snip PowerToys Run plugin (Release) and zip slim + full packages.
+  Build the Snip PowerToys Run plugin (Release) and zip the release package.
 
 .DESCRIPTION
   Produces:
-    artifacts/Snip-<version>-slim.zip  — no wco_data; OCR downloads on first use
-    artifacts/Snip-<version>-full.zip  — includes wco_data (offline OCR)
-    artifacts/Snip-<version>.zip       — copy of slim (default / recommended)
+    artifacts/Snip-<version>.zip
 
   Archive root folder is "Snip\", matching
   %LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip\.
@@ -75,7 +73,7 @@ Write-Host "==> Staging plugin files from $BuildOut"
 # Fail-loud whitelist (mirrors Copy-Stage in build/build-installer.ps1):
 # anything unexpected in the build output stops the pack for review instead
 # of silently shipping (or silently dropping) it.
-$allowedDirs = @("Images", "wco_data", "runtimes")
+$allowedDirs = @("Images", "runtimes")
 $allowedFilePatterns = @("*.dll", "*.json")
 Get-ChildItem -Path $BuildOut -Force | ForEach-Object {
     $name = $_.Name
@@ -100,8 +98,13 @@ Get-ChildItem -Path $BuildOut -Force | ForEach-Object {
     Copy-Item -Path $_.FullName -Destination (Join-Path $StagePlugin $name) -Recurse -Force
 }
 Get-ChildItem -Path $StagePlugin -Recurse -Filter "*.pdb" -File | Remove-Item -Force
-if (Test-Path (Join-Path $StagePlugin "Sdcb.HyMT2Sharp.dll")) {
-    throw "Self-check failed: Sdcb.HyMT2Sharp.dll staged but the HyMT engine was removed - stale build output?"
+# Removed engines must not sneak back in via a stale build directory
+# (HyMT translator, WeChat OCR). A stale wco_data folder already fails
+# the staging whitelist above.
+foreach ($stale in @("Sdcb.HyMT2Sharp.dll", "WeChatOcr.dll")) {
+    if (Test-Path (Join-Path $StagePlugin $stale)) {
+        throw "Self-check failed: $stale staged but its engine was removed - stale build output?"
+    }
 }
 
 function Assert-Exists([string] $RelativePath) {
@@ -112,7 +115,7 @@ function Assert-Exists([string] $RelativePath) {
     Write-Host "  OK  $RelativePath"
 }
 
-Write-Host "==> Self-check (common)"
+Write-Host "==> Self-check"
 Assert-Exists "plugin.json"
 Assert-Exists "Community.PowerToys.Run.Plugin.Snip.dll"
 # DynamicLoading deps manifest: without it PowerToys cannot resolve the
@@ -133,18 +136,9 @@ if (-not ($nativeCandidates | Where-Object { Test-Path (Join-Path $StagePlugin $
 Write-Host "  OK  deps.json + native onnxruntime.dll"
 Assert-Exists "Images\Snip.dark.png"
 Assert-Exists "Images\Snip.light.png"
-Assert-Exists "WeChatOcr.dll"
 Assert-Exists "Microsoft.ML.OnnxRuntime.dll"
 Assert-Exists "ZstdSharp.dll"
 Assert-Exists "zh-CN\Community.PowerToys.Run.Plugin.Snip.resources.dll"
-
-Assert-Exists "wco_data"
-Assert-Exists "wco_data\WeChatOCR.exe"
-$wcoFiles = @(Get-ChildItem -Path (Join-Path $StagePlugin "wco_data") -Recurse -File -ErrorAction SilentlyContinue)
-if ($wcoFiles.Count -lt 3) {
-    throw "Self-check failed: wco_data looks incomplete ($($wcoFiles.Count) files)"
-}
-Write-Host "  OK  wco_data ($($wcoFiles.Count) files) — will ship in full zip only"
 
 $stagedPluginJson = Get-Content -Raw -Path (Join-Path $StagePlugin "plugin.json") | ConvertFrom-Json
 if ($stagedPluginJson.Author -eq "Microsoft Corporation" -or ($stagedPluginJson.Website -like "*aka.ms*")) {
@@ -166,29 +160,12 @@ function Write-PluginZip([string] $ZipPath) {
     Write-Host "  -> $ZipPath ($([math]::Round($zipSize/1MB, 1)) MB)"
 }
 
-$FullZip = Join-Path $OutputDir "Snip-$Version-full.zip"
-$SlimZip = Join-Path $OutputDir "Snip-$Version-slim.zip"
-$DefaultZip = Join-Path $OutputDir "Snip-$Version.zip"
+$Zip = Join-Path $OutputDir "Snip-$Version.zip"
 
-Write-Host "==> Zipping FULL (with wco_data)"
-Write-PluginZip $FullZip
-
-Write-Host "==> Stripping wco_data for SLIM package"
-$wcoPath = Join-Path $StagePlugin "wco_data"
-Remove-Item -Recurse -Force $wcoPath
-if (Test-Path $wcoPath) {
-    throw "Failed to remove wco_data for slim package"
-}
-Write-Host "  OK  wco_data removed from staging"
-
-Write-Host "==> Zipping SLIM (no wco_data; OCR on-demand)"
-Write-PluginZip $SlimZip
-
-Copy-Item -Path $SlimZip -Destination $DefaultZip -Force
-Write-Host "  -> $DefaultZip (copy of slim)"
+Write-Host "==> Zipping"
+Write-PluginZip $Zip
 
 Write-Host "==> Done"
-Write-Host "  slim (default): $SlimZip  /  $DefaultZip"
-Write-Host "  full (offline OCR): $FullZip"
+Write-Host "  $Zip"
 Write-Host "Unzip into: %LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\"
 Write-Host "Then restart PowerToys. Folder name inside the zip is Snip\."
