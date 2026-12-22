@@ -92,14 +92,21 @@ public sealed partial class SnipWindow : Window
     private CombinedGeometry _dimCombinedGeometry = null!;
 
     private RectangleGeometry _annoCanvasClipGeometry = null!;
-    private bool _disposed;
+    // Cross-dispatcher state: the overlay lives on the snip STA while OCR /
+    // translate children live on the host dispatcher, so these are written on
+    // one dispatcher and read on the other. volatile gives visibility of the
+    // latest write; it does not make check-then-act sequences atomic, which
+    // is why the host callback re-checks _hiddenForSessionChild and child
+    // cleanup compares by reference. A lock is deliberately not held across
+    // Window.Show/Close (dispatcher affinity / re-entrancy).
+    private volatile bool _disposed;
     private bool _exportBusy;
 
     /// <summary>Modeless OCR/translate window opened without ending the snip session.</summary>
-    private Window? _sessionChild;
+    private volatile Window? _sessionChild;
 
     /// <summary>True when the overlay was <see cref="Window.Hide"/> for a session child.</summary>
-    private bool _hiddenForSessionChild;
+    private volatile bool _hiddenForSessionChild;
 
     public SnipWindow(
         System.Windows.Media.Imaging.WriteableBitmap source,
@@ -208,23 +215,34 @@ public sealed partial class SnipWindow : Window
         };
         _toolbar.UndoClicked += (sender, e) => _annoCanvas.Undo();
         _toolbar.RedoClicked += (sender, e) => _annoCanvas.Redo();
-        _toolbar.SaveClicked += async (sender, e) => await DoSaveAsync();
-        _toolbar.ExtractTextClicked += async (sender, e) => await DoExtractTextAsync();
-        _toolbar.ScanQrClicked += async (sender, e) => await DoExtractTextAsync();
-        _toolbar.TranslateImageClicked += async (sender, e) => await DoTranslateImageAsync();
-        _toolbar.PinClicked += async (sender, e) => await DoPinAsync();
+        // Not async lambdas: an async void handler would let any fault escape
+        // to the Dispatcher. SafeFireAndForget observes and logs instead.
+        _toolbar.SaveClicked += (sender, e) =>
+            SafeFireAndForget.Run(() => DoSaveAsync(), "SnipWindow.DoSaveAsync", typeof(SnipWindow));
+        _toolbar.ExtractTextClicked += (sender, e) =>
+            SafeFireAndForget.Run(() => DoExtractTextAsync(), "SnipWindow.DoExtractTextAsync", typeof(SnipWindow));
+        _toolbar.ScanQrClicked += (sender, e) =>
+            SafeFireAndForget.Run(() => DoExtractTextAsync(), "SnipWindow.DoExtractTextAsync (scan QR)", typeof(SnipWindow));
+        _toolbar.TranslateImageClicked += (sender, e) =>
+            SafeFireAndForget.Run(() => DoTranslateImageAsync(), "SnipWindow.DoTranslateImageAsync", typeof(SnipWindow));
+        _toolbar.PinClicked += (sender, e) =>
+            SafeFireAndForget.Run(() => DoPinAsync(), "SnipWindow.DoPinAsync", typeof(SnipWindow));
         _toolbar.CancelClicked += (sender, e) =>
         {
             // After scroll stop: Cancel discards frames only (same as Esc), not the whole snip.
             if (_scrollController is { HasTiles: true, IsActive: false })
             {
-                _ = DiscardScrollTilesAsync();
+                SafeFireAndForget.Run(
+                    () => DiscardScrollTilesAsync(),
+                    "SnipWindow.DiscardScrollTilesAsync",
+                    typeof(SnipWindow));
                 return;
             }
 
             Cancel();
         };
-        _toolbar.ConfirmClicked += async (sender, e) => await DoConfirmAsync();
+        _toolbar.ConfirmClicked += (sender, e) =>
+            SafeFireAndForget.Run(() => DoConfirmAsync(), "SnipWindow.DoConfirmAsync", typeof(SnipWindow));
         _toolbar.ScrollCaptureClicked += OnScrollCaptureToggled;
         _toolbar.ScrollUpCaptureClicked += OnScrollUpCaptureToggled;
         _toolbar.RecordGifClicked += OnRecordGifToggled;
@@ -362,19 +380,22 @@ public sealed partial class SnipWindow : Window
     private void StartOcrPrewarm()
     {
         var settings = _settings;
-        _ = Task.Run(
-            async () =>
-            {
-                try
+        SafeFireAndForget.Run(
+            () => Task.Run(
+                async () =>
                 {
-                    await Task.Delay(300).ConfigureAwait(false);
-                    OcrService.Prewarm(settings);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warn($"Snip OCR prewarm failed: {ex.Message}", GetType());
-                }
-            });
+                    try
+                    {
+                        await Task.Delay(300).ConfigureAwait(false);
+                        OcrService.Prewarm(settings);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"Snip OCR prewarm failed: {ex.Message}", GetType());
+                    }
+                }),
+            "SnipWindow.StartOcrPrewarm",
+            typeof(SnipWindow));
     }
 
     private void OnClosed(object? sender, EventArgs e)

@@ -36,7 +36,14 @@ public sealed class TranslationEngine : IDisposable
     private readonly ConcurrentDictionary<string, string> _cache = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _cacheOrder = new();
     private readonly bool _hasCandidateInput;
+    private readonly object _lock = new();
+    private int _activeRuns;
+    private bool _disposeRequested;
+    private bool _resourcesDisposed;
 
+    // sessionOptions is caller-owned: only used while the InferenceSession is
+    // constructed, so the caller may dispose it as soon as this constructor
+    // returns. When null, the engine creates (and disposes) its own.
     public TranslationEngine(
         ModelPaths paths,
         string? targetLang = null,
@@ -47,47 +54,110 @@ public sealed class TranslationEngine : IDisposable
         _targetLang = targetLang;
         _tokenLimit = tokenLimit;
         _maxConcurrentRuns = Math.Max(1, maxConcurrentRuns);
-        _inferGate = new SemaphoreSlim(_maxConcurrentRuns, _maxConcurrentRuns);
 
+        var gate = new SemaphoreSlim(_maxConcurrentRuns, _maxConcurrentRuns);
+        bool ownsOptions = sessionOptions == null;
         var opts = sessionOptions ?? new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL };
-        _session = new InferenceSession(paths.OnnxModelPath, opts);
-        _hasCandidateInput = _session.InputMetadata.ContainsKey("candidate_ids");
 
-        _srcTokenizer = SentencePieceTokenizer.Load(paths.SourceVocabPath);
-        bool shared = string.Equals(paths.SourceVocabPath, paths.TargetVocabPath, StringComparison.OrdinalIgnoreCase);
-        _dstTokenizer = shared ? _srcTokenizer : SentencePieceTokenizer.Load(paths.TargetVocabPath);
-
-        if (_hasCandidateInput)
+        InferenceSession? session = null;
+        SentencePieceTokenizer? srcTokenizer = null;
+        SentencePieceTokenizer? dstTokenizer = null;
+        LexicalShortlist? shortlist = null;
+        bool hasCandidateInput = false;
+        try
         {
-            if (string.IsNullOrEmpty(paths.LexPath))
-                throw new InvalidOperationException("Shortlist ONNX model requires a lexical shortlist (.lex) file.");
-            _shortlist = LexicalShortlist.Load(paths.LexPath, _srcTokenizer, _dstTokenizer, shared);
+            session = new InferenceSession(paths.OnnxModelPath, opts);
+            hasCandidateInput = session.InputMetadata.ContainsKey("candidate_ids");
+
+            srcTokenizer = SentencePieceTokenizer.Load(paths.SourceVocabPath);
+            bool shared = string.Equals(paths.SourceVocabPath, paths.TargetVocabPath, StringComparison.OrdinalIgnoreCase);
+            dstTokenizer = shared ? srcTokenizer : SentencePieceTokenizer.Load(paths.TargetVocabPath);
+
+            if (hasCandidateInput)
+            {
+                if (string.IsNullOrEmpty(paths.LexPath))
+                    throw new InvalidOperationException("Shortlist ONNX model requires a lexical shortlist (.lex) file.");
+                shortlist = LexicalShortlist.Load(paths.LexPath, srcTokenizer, dstTokenizer, shared);
+            }
+        }
+        catch
+        {
+            // Construction failed part-way (bad vocab, missing .lex, ...):
+            // release the native session and gate instead of leaking them
+            // until process exit / finalization.
+            session?.Dispose();
+            gate.Dispose();
+            throw;
+        }
+        finally
+        {
+            if (ownsOptions)
+            {
+                opts.Dispose();
+            }
+        }
+
+        _inferGate = gate;
+        _session = session!;
+        _hasCandidateInput = hasCandidateInput;
+        _srcTokenizer = srcTokenizer!;
+        _dstTokenizer = dstTokenizer!;
+        _shortlist = shortlist;
+    }
+
+    public async Task<string> TranslateAsync(string text, bool isHtml = false, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+
+        AcquireRun();
+        try
+        {
+            return await TranslateCoreAsync(text, isHtml, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseRun();
         }
     }
 
-    public Task<string> TranslateAsync(string text, bool isHtml = false, CancellationToken ct = default)
+    // Caller must already hold a run lease (see TranslateAsync /
+    // TranslateBatchAsync); batch items use this directly so a Dispose
+    // during the batch retires the engine without rejecting later items.
+    private async Task<string> TranslateCoreAsync(string text, bool isHtml, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(text)) return Task.FromResult(text);
+        if (string.IsNullOrEmpty(text)) return text;
+
         return isHtml
-            ? TextProcessing.TranslateHtmlAsync(text, s => TranslateTextAsync(s, ct))
-            : TranslateTextAsync(text, ct);
+            ? await TextProcessing.TranslateHtmlAsync(text, s => TranslateTextAsync(s, ct)).ConfigureAwait(false)
+            : await TranslateTextAsync(text, ct).ConfigureAwait(false);
     }
 
     public async Task<string[]> TranslateBatchAsync(IReadOnlyList<string> texts, bool isHtml = false, CancellationToken ct = default)
     {
         if (texts.Count == 0) return [];
-        if (_maxConcurrentRuns > 1 && texts.Count > 1)
-        {
-            var tasks = new Task<string>[texts.Count];
-            for (int i = 0; i < texts.Count; i++)
-                tasks[i] = TranslateAsync(texts[i], isHtml, ct);
-            return await Task.WhenAll(tasks).ConfigureAwait(false);
-        }
 
-        var results = new string[texts.Count];
-        for (int i = 0; i < texts.Count; i++)
-            results[i] = await TranslateAsync(texts[i], isHtml, ct).ConfigureAwait(false);
-        return results;
+        // Outer lease so a Dispose during the batch retires the engine
+        // instead of rejecting the remaining items / tearing down mid-batch.
+        AcquireRun();
+        try
+        {
+            if (_maxConcurrentRuns > 1 && texts.Count > 1)
+            {
+                var tasks = new Task<string>[texts.Count];
+                for (int i = 0; i < texts.Count; i++)
+                    tasks[i] = TranslateCoreAsync(texts[i], isHtml, ct);
+                return await Task.WhenAll(tasks).ConfigureAwait(false);
+            }
+
+            var results = new string[texts.Count];
+            for (int i = 0; i < texts.Count; i++)
+                results[i] = await TranslateCoreAsync(texts[i], isHtml, ct).ConfigureAwait(false);
+            return results;
+        }
+        finally
+        {
+            ReleaseRun();
+        }
     }
 
     private async Task<string> TranslateTextAsync(string text, CancellationToken ct)
@@ -247,9 +317,69 @@ public sealed class TranslationEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Marks the engine retired: new runs are rejected, but the native
+    /// session and inference gate are only disposed once every in-flight
+    /// run has drained. Disposing them under a running
+    /// <see cref="InferenceSession.Run"/> can crash the host process, and
+    /// disposing the gate under a waiter makes its Release throw.
+    /// </summary>
     public void Dispose()
     {
-        _session.Dispose();
-        _inferGate.Dispose();
+        bool disposeNow;
+        lock (_lock)
+        {
+            _disposeRequested = true;
+            disposeNow = _activeRuns == 0 && !_resourcesDisposed;
+            if (disposeNow)
+            {
+                _resourcesDisposed = true;
+            }
+        }
+
+        if (disposeNow)
+        {
+            DisposeResources();
+        }
+    }
+
+    private void AcquireRun()
+    {
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposeRequested, this);
+            _activeRuns++;
+        }
+    }
+
+    private void ReleaseRun()
+    {
+        bool disposeNow;
+        lock (_lock)
+        {
+            _activeRuns--;
+            disposeNow = _activeRuns == 0 && _disposeRequested && !_resourcesDisposed;
+            if (disposeNow)
+            {
+                _resourcesDisposed = true;
+            }
+        }
+
+        if (disposeNow)
+        {
+            DisposeResources();
+        }
+    }
+
+    private void DisposeResources()
+    {
+        try
+        {
+            _session.Dispose();
+        }
+        finally
+        {
+            _inferGate.Dispose();
+        }
     }
 }

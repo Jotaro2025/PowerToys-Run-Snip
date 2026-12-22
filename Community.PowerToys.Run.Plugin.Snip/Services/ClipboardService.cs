@@ -18,6 +18,14 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// Clipboard helper. On Windows we put a DIB on the clipboard directly so
 /// pasting into Paint / Word / Discord works, plus a PNG copy for modern apps.
 /// </summary>
+/// <remarks>
+/// Screenshots are excluded from clipboard history (Win+V), cloud clipboard
+/// sync and clipboard-monitor processing by default, matching other
+/// screenshot tools: a capture may contain anything on screen and must not
+/// silently sync to the user's other devices or linger in history. The
+/// exclusion formats are placed in the same clipboard transaction as the
+/// image, before the image formats.
+/// </remarks>
 public static class ClipboardService
 {
     private const int CfDib = 8;
@@ -45,6 +53,7 @@ public static class ClipboardService
         try
         {
             EmptyClipboard();
+            PutExclusionFormats();
             try
             {
                 PutDib(bitmap);
@@ -81,19 +90,7 @@ public static class ClipboardService
             return;
         }
 
-        BitmapSource frozen = bitmap;
-        if (!frozen.IsFrozen)
-        {
-            if (frozen.CanFreeze)
-            {
-                frozen.Freeze();
-            }
-            else
-            {
-                frozen = bitmap.Clone();
-                frozen.Freeze();
-            }
-        }
+        BitmapSource frozen = FreezeSnapshot(bitmap);
 
         const int asyncPixelThreshold = 512 * 512;
         long pixels = (long)frozen.PixelWidth * frozen.PixelHeight;
@@ -219,6 +216,7 @@ public static class ClipboardService
         try
         {
             EmptyClipboard();
+            PutExclusionFormats();
             if (payload.RentedDib != null && payload.DibLength > 0)
             {
                 SetHGlobalFormat(CfDib, payload.RentedDib.AsSpan(0, payload.DibLength));
@@ -233,6 +231,45 @@ public static class ClipboardService
         {
             CloseClipboard();
         }
+    }
+
+    /// <summary>
+    /// Returns a frozen snapshot safe to read off the UI thread without ever
+    /// freezing the caller's bitmap: <see cref="System.Windows.Freezable.Freeze"/>
+    /// cascades through chained sources (e.g. a <see cref="CroppedBitmap"/>
+    /// over the editor's live <see cref="WriteableBitmap"/>), after which the
+    /// caller's next <see cref="WriteableBitmap.Lock"/> throws. Cloning first
+    /// deep-copies the freezable chain, so freezing the clone leaves the
+    /// caller's source untouched. Already-frozen inputs are returned as-is.
+    /// </summary>
+    internal static BitmapSource FreezeSnapshot(BitmapSource bitmap)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        if (bitmap.IsFrozen)
+        {
+            return bitmap;
+        }
+
+        var clone = bitmap.Clone();
+        clone.Freeze();
+        return clone;
+    }
+
+    /// <summary>
+    /// Places the three registered exclusion formats (DWORD 0) that keep this
+    /// clipboard content out of clipboard history, cloud clipboard sync and
+    /// clipboard-monitor processing. Must be called inside the same
+    /// OpenClipboard/CloseClipboard transaction as the image formats, before
+    /// them. Format names are the documented registered names; the same
+    /// names are what <c>DataObject.SetData</c> would use on the managed path.
+    /// </summary>
+    private static void PutExclusionFormats()
+    {
+        Span<byte> zero = stackalloc byte[sizeof(uint)];
+        zero.Clear();
+        SetHGlobalFormat(RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing"), zero);
+        SetHGlobalFormat(RegisterClipboardFormat("CanIncludeInClipboardHistory"), zero);
+        SetHGlobalFormat(RegisterClipboardFormat("CanUploadToCloudClipboard"), zero);
     }
 
     private static void SetHGlobalFormat(uint format, ReadOnlySpan<byte> bytes)

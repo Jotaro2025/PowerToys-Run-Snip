@@ -5,6 +5,7 @@
 #nullable enable
 
 using System;
+using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -24,7 +25,11 @@ public sealed class CapturedFrame : IDisposable
     private IntPtr _dib;
     private IntPtr _bits;
     private byte[]? _pixels;
-    private bool _disposed;
+
+    // 0 = alive, 1 = disposed. Exchanged atomically so concurrent Dispose
+    // calls (UI thread vs capture thread vs finalizer) cannot double-release
+    // the HBITMAP or return the pooled array twice.
+    private int _disposed;
 
     /// <summary>
     /// Takes ownership of a GDI DIB section. <paramref name="bits"/> stays
@@ -95,16 +100,18 @@ public sealed class CapturedFrame : IDisposable
     internal LumaStats GetLumaStats()
     {
         int byteCount = CaptureBuffers.BgraByteCount(Width, Height);
-        if (_bits != IntPtr.Zero)
+        IntPtr bits = Volatile.Read(ref _bits);
+        if (bits != IntPtr.Zero)
         {
             unsafe
             {
-                return ComputeLumaStats(new ReadOnlySpan<byte>((void*)_bits, byteCount));
+                return ComputeLumaStats(new ReadOnlySpan<byte>((void*)bits, byteCount));
             }
         }
 
-        return _pixels != null
-            ? ComputeLumaStats(_pixels.AsSpan(0, Math.Min(byteCount, _pixels.Length)))
+        byte[]? pixels = Volatile.Read(ref _pixels);
+        return pixels != null
+            ? ComputeLumaStats(pixels.AsSpan(0, Math.Min(byteCount, pixels.Length)))
             : new LumaStats(0, 0, 0);
     }
 
@@ -143,7 +150,9 @@ public sealed class CapturedFrame : IDisposable
     /// <summary>
     /// True when this frame still owns a GDI DIB (production capture path).
     /// </summary>
-    internal bool OwnsNativeDib => _dib != IntPtr.Zero;
+    internal bool OwnsNativeDib => Volatile.Read(ref _dib) != IntPtr.Zero;
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /// <summary>
     /// Copies pixels into a managed buffer on any thread, then releases the DIB.
@@ -151,32 +160,44 @@ public sealed class CapturedFrame : IDisposable
     /// </summary>
     public ScrollTilePixels ToOwnedPixels()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_bits == IntPtr.Zero && _pixels != null && _pixelsRentedFromPool)
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        if (Volatile.Read(ref _bits) == IntPtr.Zero && _pixelsRentedFromPool)
         {
-            byte[] pooled = _pixels;
-            _pixels = null; // transfer pool ownership to ScrollTilePixels before Dispose
-            Dispose();
-            return new ScrollTilePixels(pooled, Width, Height, Stride, rentedFromPool: true);
+            // Atomically claim the pooled array: if a concurrent Dispose
+            // exchanged it out first, pooled is null and that Dispose owns
+            // (and returns) it; if we win, Dispose sees null and cannot
+            // return the array we are transferring to ScrollTilePixels.
+            byte[]? pooled = Interlocked.Exchange(ref _pixels, null);
+            if (pooled != null)
+            {
+                Dispose();
+                return new ScrollTilePixels(pooled, Width, Height, Stride, rentedFromPool: true);
+            }
+
+            // Constructor guarantees a non-null buffer, so null here means a
+            // concurrent Dispose/ToOwnedPixels already claimed it.
+            throw new ObjectDisposedException(nameof(CapturedFrame));
         }
 
         int byteCount = CaptureBuffers.BgraByteCount(Width, Height);
         var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(byteCount);
         try
         {
-            if (_bits != IntPtr.Zero)
+            IntPtr bits = Volatile.Read(ref _bits);
+            if (bits != IntPtr.Zero)
             {
                 unsafe
                 {
-                    ObjectDisposedException.ThrowIf(_bits == IntPtr.Zero || _dib == IntPtr.Zero, this);
-                    var src = new ReadOnlySpan<byte>((void*)_bits, byteCount);
+                    ObjectDisposedException.ThrowIf(Volatile.Read(ref _dib) == IntPtr.Zero, this);
+                    var src = new ReadOnlySpan<byte>((void*)bits, byteCount);
                     src.CopyTo(buffer.AsSpan(0, byteCount));
                 }
             }
             else
             {
-                ArgumentNullException.ThrowIfNull(_pixels);
-                _pixels.AsSpan(0, byteCount).CopyTo(buffer.AsSpan(0, byteCount));
+                byte[]? pixels = Volatile.Read(ref _pixels);
+                ArgumentNullException.ThrowIfNull(pixels);
+                pixels.AsSpan(0, byteCount).CopyTo(buffer.AsSpan(0, byteCount));
             }
 
             var tile = new ScrollTilePixels(buffer, Width, Height, Stride, rentedFromPool: true);
@@ -202,7 +223,7 @@ public sealed class CapturedFrame : IDisposable
     /// </summary>
     public WriteableBitmap ToWriteableBitmap()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
 
         var wb = new WriteableBitmap(
             Width,
@@ -224,14 +245,15 @@ public sealed class CapturedFrame : IDisposable
                         $"WriteableBitmap stride {wb.BackBufferStride} != frame stride {Stride}.");
                 }
 
-                if (_bits != IntPtr.Zero)
+                if (Volatile.Read(ref _bits) != IntPtr.Zero)
                 {
                     CopyNativeBitsToBackBuffer(wb.BackBuffer, byteCount);
                 }
                 else
                 {
-                    ArgumentNullException.ThrowIfNull(_pixels);
-                    _pixels.AsSpan(0, byteCount).CopyTo(BackBufferSpan(wb.BackBuffer, byteCount));
+                    byte[]? pixels = Volatile.Read(ref _pixels);
+                    ArgumentNullException.ThrowIfNull(pixels);
+                    pixels.AsSpan(0, byteCount).CopyTo(BackBufferSpan(wb.BackBuffer, byteCount));
                 }
 
                 wb.AddDirtyRect(new Int32Rect(0, 0, Width, Height));
@@ -251,31 +273,27 @@ public sealed class CapturedFrame : IDisposable
         }
     }
 
+    /// <summary>
+    /// Thread-safe and idempotent: exactly one caller wins the atomic
+    /// disposed exchange and releases the HBITMAP / pooled array; concurrent
+    /// callers (including the finalizer) observe the already-claimed state
+    /// and do nothing, so DeleteObject and ArrayPool.Return each run at
+    /// most once. Note this does not make reading pixels concurrently with
+    /// Dispose safe — ownership still transfers at a single point.
+    /// </summary>
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
-        if (_dib != IntPtr.Zero)
-        {
-            // Clear bits before DeleteObject so a racy reader cannot observe
-            // a non-zero bits pointer after the HBITMAP is gone.
-            _bits = IntPtr.Zero;
-            _ = Win32.DeleteObject(_dib);
-            _dib = IntPtr.Zero;
-        }
+        ReleaseNativeDib();
 
-        if (_pixels != null)
+        byte[]? pixels = Interlocked.Exchange(ref _pixels, null);
+        if (pixels != null && _pixelsRentedFromPool)
         {
-            if (_pixelsRentedFromPool)
-            {
-                System.Buffers.ArrayPool<byte>.Shared.Return(_pixels);
-            }
-
-            _pixels = null;
+            System.Buffers.ArrayPool<byte>.Shared.Return(pixels);
         }
 
         GC.SuppressFinalize(this);
@@ -284,20 +302,33 @@ public sealed class CapturedFrame : IDisposable
     ~CapturedFrame()
     {
         // Best-effort GDI cleanup if ToWriteableBitmap / Dispose was skipped.
-        if (_dib != IntPtr.Zero)
+        // Same atomic claim as Dispose; the pooled array (if any) is left to
+        // the GC rather than returned from the finalizer thread.
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
-            _bits = IntPtr.Zero;
-            _ = Win32.DeleteObject(_dib);
-            _dib = IntPtr.Zero;
+            ReleaseNativeDib();
+        }
+    }
+
+    private void ReleaseNativeDib()
+    {
+        // Clear bits before DeleteObject so a racy reader cannot observe a
+        // non-zero bits pointer after the HBITMAP is gone. Exchange (not
+        // read-then-clear) so only the claiming caller deletes the handle.
+        Volatile.Write(ref _bits, IntPtr.Zero);
+        IntPtr dib = Interlocked.Exchange(ref _dib, IntPtr.Zero);
+        if (dib != IntPtr.Zero)
+        {
+            _ = Win32.DeleteObject(dib);
         }
     }
 
     private unsafe void CopyNativeBitsToBackBuffer(IntPtr backBuffer, int byteCount)
     {
         // Snapshot bits under the same rules as Dispose: only use while _dib lives.
-        ObjectDisposedException.ThrowIf(_bits == IntPtr.Zero || _dib == IntPtr.Zero, this);
+        IntPtr bits = Volatile.Read(ref _bits);
+        ObjectDisposedException.ThrowIf(bits == IntPtr.Zero || Volatile.Read(ref _dib) == IntPtr.Zero, this);
 
-        IntPtr bits = _bits;
         var src = new ReadOnlySpan<byte>((void*)bits, byteCount);
         var dst = new Span<byte>((void*)backBuffer, byteCount);
         src.CopyTo(dst);

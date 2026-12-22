@@ -72,12 +72,36 @@ if (Test-Path $StageRoot) {
 New-Item -ItemType Directory -Path $StagePlugin -Force | Out-Null
 
 Write-Host "==> Staging plugin files from $BuildOut"
+# Fail-loud whitelist (mirrors Copy-Stage in build/build-installer.ps1):
+# anything unexpected in the build output stops the pack for review instead
+# of silently shipping (or silently dropping) it.
+$allowedDirs = @("Images", "wco_data", "runtimes")
+$allowedFilePatterns = @("*.dll", "*.json")
 Get-ChildItem -Path $BuildOut -Force | ForEach-Object {
     $name = $_.Name
     if ($name -like "*.pdb") {
         return
     }
+    $allowed = $false
+    if ($_.PSIsContainer) {
+        $allowed = ($allowedDirs -contains $name) -or ($name -match '^[a-z]{2,3}-[A-Za-z]{2,4}$')
+    }
+    else {
+        foreach ($pattern in $allowedFilePatterns) {
+            if ($name -like $pattern) {
+                $allowed = $true
+                break
+            }
+        }
+    }
+    if (-not $allowed) {
+        throw "Unexpected file in build output: $($_.FullName) - not on the staging whitelist in scripts/pack-release.ps1. Review it and extend the whitelist deliberately if it must ship."
+    }
     Copy-Item -Path $_.FullName -Destination (Join-Path $StagePlugin $name) -Recurse -Force
+}
+Get-ChildItem -Path $StagePlugin -Recurse -Filter "*.pdb" -File | Remove-Item -Force
+if (Test-Path (Join-Path $StagePlugin "Sdcb.HyMT2Sharp.dll")) {
+    throw "Self-check failed: Sdcb.HyMT2Sharp.dll staged but the HyMT engine was removed - stale build output?"
 }
 
 function Assert-Exists([string] $RelativePath) {
@@ -91,6 +115,22 @@ function Assert-Exists([string] $RelativePath) {
 Write-Host "==> Self-check (common)"
 Assert-Exists "plugin.json"
 Assert-Exists "Community.PowerToys.Run.Plugin.Snip.dll"
+# DynamicLoading deps manifest: without it PowerToys cannot resolve the
+# plugin's NuGet dependencies from the plugin folder.
+Assert-Exists "Community.PowerToys.Run.Plugin.Snip.deps.json"
+$deps = Get-Content -Raw -Path (Join-Path $StagePlugin "Community.PowerToys.Run.Plugin.Snip.deps.json") | ConvertFrom-Json
+if (-not $deps.libraries -or -not ($deps.libraries.PSObject.Properties.Name -match '^Microsoft\.ML\.OnnxRuntime/')) {
+    throw "Self-check failed: deps.json does not list Microsoft.ML.OnnxRuntime"
+}
+# Native ONNX Runtime (no-RID build: under runtimes/<rid>/native/).
+$nativeCandidates = @(
+    "onnxruntime.dll",
+    "runtimes\win-x64\native\onnxruntime.dll",
+    "runtimes\win-arm64\native\onnxruntime.dll")
+if (-not ($nativeCandidates | Where-Object { Test-Path (Join-Path $StagePlugin $_) })) {
+    throw "Self-check failed: missing native onnxruntime.dll (looked for: $($nativeCandidates -join ', '))"
+}
+Write-Host "  OK  deps.json + native onnxruntime.dll"
 Assert-Exists "Images\Snip.dark.png"
 Assert-Exists "Images\Snip.light.png"
 Assert-Exists "WeChatOcr.dll"

@@ -89,4 +89,82 @@ public class WeChatOcrServiceTests
         Assert.AreEqual(5, lines[0].Box.X, 0.01);
         Assert.AreEqual(20, lines[0].Box.Height, 0.01);
     }
+
+    [TestMethod]
+    public void IsExpectedPublisherMatchesTencentSubjectOnly()
+    {
+        Assert.IsTrue(WeChatOcrService.IsExpectedPublisher(
+            "CN=Tencent Technology (Shenzhen) Company Limited, O=Tencent Technology (Shenzhen) Company Limited, C=CN",
+            WeChatOcrService.ExpectedPublisher));
+        Assert.IsFalse(WeChatOcrService.IsExpectedPublisher(
+            "CN=Microsoft Corporation, O=Microsoft Corporation, C=US",
+            WeChatOcrService.ExpectedPublisher));
+        Assert.IsFalse(WeChatOcrService.IsExpectedPublisher(null, WeChatOcrService.ExpectedPublisher));
+        Assert.IsFalse(WeChatOcrService.IsExpectedPublisher(string.Empty, WeChatOcrService.ExpectedPublisher));
+    }
+
+    [TestMethod]
+    public void VerifyAuthenticodePublisherRejectsUnsignedAndMissingFiles()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "snip-verify-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string unsigned = Path.Combine(dir, "WeChatOCR.exe");
+            File.WriteAllBytes(unsigned, [0x4D, 0x5A, 1, 2, 3]);
+            Assert.IsFalse(
+                WeChatOcrService.VerifyAuthenticodePublisher(unsigned, WeChatOcrService.ExpectedPublisher, out string error),
+                "unsigned binary must be refused");
+            Assert.IsFalse(string.IsNullOrEmpty(error));
+
+            Assert.IsFalse(
+                WeChatOcrService.VerifyAuthenticodePublisher(
+                    Path.Combine(dir, "missing.exe"), WeChatOcrService.ExpectedPublisher, out _),
+                "missing binary must be refused");
+
+            Assert.IsFalse(
+                WeChatOcrService.VerifyOcrBinaries(dir, out _),
+                "component with unsigned exe must be refused as a whole");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void VerifyAuthenticodePublisherAcceptsSignedSystemBinaryForItsPublisher()
+    {
+        // Exercises the real WinVerifyTrust path. Some system binaries are
+        // catalog-signed only (no embedded signature), so try a few known
+        // Microsoft-signed candidates and use the first that verifies.
+        string systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string[] candidates =
+        {
+            Path.Combine(systemDir, "kernel32.dll"),
+            Path.Combine(systemDir, "notepad.exe"),
+            Path.Combine(windowsDir, "explorer.exe"),
+        };
+
+        string verified = null;
+        foreach (string candidate in candidates)
+        {
+            if (File.Exists(candidate)
+                && WeChatOcrService.VerifyAuthenticodePublisher(candidate, "Microsoft", out _))
+            {
+                verified = candidate;
+                break;
+            }
+        }
+
+        if (verified == null)
+        {
+            Assert.Inconclusive("No embedded-signed Microsoft system binary found to verify against.");
+        }
+
+        Assert.IsFalse(
+            WeChatOcrService.VerifyAuthenticodePublisher(verified, WeChatOcrService.ExpectedPublisher, out _),
+            "foreign-signed binary must be refused");
+    }
 }

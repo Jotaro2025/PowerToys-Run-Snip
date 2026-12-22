@@ -85,6 +85,7 @@ public sealed partial class AnnotationCanvas
                 _editHandle = h;
                 _editStartPoint = p;
                 _editSnapshot = selected;
+                _editIndex = idx;
                 _editStartBounds = AnnotationEditor.GetBounds(selected);
                 _dragging = true;
                 return;
@@ -110,6 +111,7 @@ public sealed partial class AnnotationCanvas
             _editHandle = AnnotationEditor.HandleKind.Body;
             _editStartPoint = p;
             _editSnapshot = Items[hit];
+            _editIndex = hit;
             _editStartBounds = AnnotationEditor.GetBounds(Items[hit]);
             _dragging = true;
             InvalidateVisual();
@@ -198,8 +200,20 @@ public sealed partial class AnnotationCanvas
         {
             _dragging = false;
             _editHandle = null;
-            _editSnapshot = null;
             ReleaseMouseCapture();
+
+            // The drag mutated Items[_editIndex] live from _editSnapshot;
+            // commit the whole move/resize as a single undoable modify.
+            // ModifyAt no-ops when the drag ended where it started.
+            if (_editSnapshot != null && _editIndex >= 0 && _editIndex < Items.Count)
+            {
+                var final = Items[_editIndex];
+                Items[_editIndex] = _editSnapshot;
+                ModifyAt(_editIndex, final);
+            }
+
+            _editSnapshot = null;
+            _editIndex = -1;
             NotifyHistory();
             _lastMosaicInvalidateUtc = DateTime.MinValue;
             InvalidateVisual();
@@ -463,19 +477,18 @@ public sealed partial class AnnotationCanvas
 
         if (_inlineTextIndex >= 0 && _inlineTextIndex < Items.Count)
         {
-            // Editing existing text
+            // Editing existing text (undoable remove/modify, incl. recolor).
+            int editIndex = _inlineTextIndex;
+            _inlineTextIndex = -1;
             if (string.IsNullOrWhiteSpace(text))
             {
-                Items.RemoveAt(_inlineTextIndex);
-                SelectedIndex = null;
+                RemoveAt(editIndex);
             }
-            else if (Items[_inlineTextIndex] is TextAnnotation existing)
+            else if (Items[editIndex] is TextAnnotation existing)
             {
-                Items[_inlineTextIndex] = existing with { Text = text, Stroke = CurrentStroke };
+                ModifyAt(editIndex, existing with { Text = text, Stroke = CurrentStroke });
             }
 
-            _inlineTextIndex = -1;
-            NotifyHistory();
             InvalidateVisual();
             return;
         }

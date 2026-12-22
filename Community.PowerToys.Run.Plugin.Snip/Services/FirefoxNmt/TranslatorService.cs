@@ -17,12 +17,24 @@ namespace FirefoxNmt;
 
 /// <summary>
 /// High-level translation service supporting automatic Mozilla model download, caching, and English pivot translation.
+///
+/// Lifetime: callers hold a reference-counted lease on an engine for the whole
+/// load + translate. <see cref="Dispose"/> only marks the service retired
+/// (no new leases) and schedules asynchronous teardown; engines — including
+/// ones still loading when disposal starts — are disposed only after every
+/// lease has drained and every in-flight load has completed, never while a
+/// native inference may still be running.
 /// </summary>
-public sealed class TranslatorService : IDisposable
+public sealed class TranslatorService : IDisposable, IAsyncDisposable
 {
     private readonly MozillaModelManager _modelManager;
     private readonly ConcurrentDictionary<string, Lazy<Task<TranslationEngine>>> _engines = new(StringComparer.OrdinalIgnoreCase);
     private readonly int _maxConcurrentRuns;
+    private readonly object _lock = new();
+    private bool _disposed;
+    private int _activeLeases;
+    private TaskCompletionSource? _drainedTcs;
+    private Task? _disposeTask;
 
     public MozillaModelManager ModelManager => _modelManager;
 
@@ -46,9 +58,10 @@ public sealed class TranslatorService : IDisposable
         if (string.Equals(fromLang, toLang, StringComparison.OrdinalIgnoreCase))
             return;
 
+        using var operationLease = AcquireLease();
         if (_modelManager.IsLanguagePairInstalled(fromLang, toLang))
         {
-            await GetOrLoadEngineAsync(fromLang, toLang, ct).ConfigureAwait(false);
+            using var lease = await GetOrLoadEngineAsync(fromLang, toLang, ct).ConfigureAwait(false);
         }
     }
 
@@ -65,10 +78,13 @@ public sealed class TranslatorService : IDisposable
         if (string.IsNullOrWhiteSpace(text) || string.Equals(fromLang, toLang, StringComparison.OrdinalIgnoreCase))
             return text;
 
+        // Operation lease: teardown also waits for model-manager probes
+        // (HasLanguagePairAsync), not just the engine lease below.
+        using var operationLease = AcquireLease();
         if (await _modelManager.HasLanguagePairAsync(fromLang, toLang, ct))
         {
-            var engine = await GetOrLoadEngineAsync(fromLang, toLang, ct);
-            return await engine.TranslateAsync(text, isHtml, ct);
+            using var lease = await GetOrLoadEngineAsync(fromLang, toLang, ct).ConfigureAwait(false);
+            return await lease.Engine.TranslateAsync(text, isHtml, ct).ConfigureAwait(false);
         }
 
         // Pivot through English when a direct language pair is unavailable.
@@ -78,24 +94,48 @@ public sealed class TranslatorService : IDisposable
             && await _modelManager.HasLanguagePairAsync(fromLang, pivot, ct)
             && await _modelManager.HasLanguagePairAsync(pivot, toLang, ct))
         {
-            var firstHop = await GetOrLoadEngineAsync(fromLang, pivot, ct);
-            string intermediate = await firstHop.TranslateAsync(text, isHtml, ct);
+            string intermediate;
+            using (var firstHop = await GetOrLoadEngineAsync(fromLang, pivot, ct).ConfigureAwait(false))
+            {
+                intermediate = await firstHop.Engine.TranslateAsync(text, isHtml, ct).ConfigureAwait(false);
+            }
 
-            var secondHop = await GetOrLoadEngineAsync(pivot, toLang, ct);
-            return await secondHop.TranslateAsync(intermediate, isHtml, ct);
+            using var secondHop = await GetOrLoadEngineAsync(pivot, toLang, ct).ConfigureAwait(false);
+            return await secondHop.Engine.TranslateAsync(intermediate, isHtml, ct).ConfigureAwait(false);
         }
 
         throw new NotSupportedException($"No direct or English-pivot translation model found for '{fromLang}->{toLang}'.");
     }
 
-    private async Task<TranslationEngine> GetOrLoadEngineAsync(string fromLang, string toLang, CancellationToken ct)
+    private async Task<EngineLease> GetOrLoadEngineAsync(string fromLang, string toLang, CancellationToken ct)
     {
-        string key = $"{fromLang}_{toLang}";
-        var lazy = _engines.GetOrAdd(key, _ => new Lazy<Task<TranslationEngine>>(
-            () => LoadEngineCoreAsync(key, fromLang, toLang),
-            LazyThreadSafetyMode.ExecutionAndPublication));
+        // Take the lease before touching _engines: disposal waits for the
+        // lease count to drain, so an engine added/loaded under a lease is
+        // always visible to teardown even if disposal starts mid-load.
+        // allowRetired: callers already hold an operation lease, so an
+        // in-flight pivot's second hop must not be rejected just because
+        // disposal was requested after the operation started.
+        var lease = AcquireLease(allowRetired: true);
 
-        return await lazy.Value.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            string key = $"{fromLang}_{toLang}";
+            var lazy = _engines.GetOrAdd(key, _ => new Lazy<Task<TranslationEngine>>(
+                () => LoadEngineCoreAsync(key, fromLang, toLang),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+
+            // WaitAsync(ct): cancelling the wait abandons this lease, but the
+            // load itself keeps running and stays tracked in _engines, so a
+            // later teardown still disposes the finished engine.
+            var engine = await lazy.Value.WaitAsync(ct).ConfigureAwait(false);
+            lease.Engine = engine;
+            return lease;
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
     }
 
     private async Task<TranslationEngine> LoadEngineCoreAsync(string key, string fromLang, string toLang)
@@ -104,7 +144,10 @@ public sealed class TranslatorService : IDisposable
         {
             var paths = await _modelManager.EnsureModelAsync(fromLang, toLang, CancellationToken.None).ConfigureAwait(false);
             int threadsPerRun = Math.Clamp(Environment.ProcessorCount / _maxConcurrentRuns, 1, 4);
-            var sessionOptions = new Microsoft.ML.OnnxRuntime.SessionOptions
+
+            // SessionOptions is only needed while the InferenceSession is
+            // constructed; dispose it here instead of leaking the native handle.
+            using var sessionOptions = new Microsoft.ML.OnnxRuntime.SessionOptions
             {
                 GraphOptimizationLevel = Microsoft.ML.OnnxRuntime.GraphOptimizationLevel.ORT_ENABLE_ALL,
                 IntraOpNumThreads = threadsPerRun,
@@ -118,7 +161,13 @@ public sealed class TranslatorService : IDisposable
         }
         catch
         {
-            _engines.TryRemove(key, out _);
+            // Remove only our own entry so a retry can load again; never evict
+            // a newer entry that a concurrent retry may have installed.
+            if (_engines.TryGetValue(key, out var current))
+            {
+                _engines.TryRemove(new KeyValuePair<string, Lazy<Task<TranslationEngine>>>(key, current));
+            }
+
             throw;
         }
     }
@@ -130,14 +179,112 @@ public sealed class TranslatorService : IDisposable
         _ => lang
     };
 
+    /// <summary>
+    /// Non-blocking: marks the service retired and schedules asynchronous
+    /// teardown once all leases drain and in-flight engine loads complete.
+    /// </summary>
     public void Dispose()
     {
+        _ = DisposeAsync();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        lock (_lock)
+        {
+            if (_disposeTask != null)
+            {
+                return new ValueTask(_disposeTask);
+            }
+
+            _disposed = true;
+            _drainedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (_activeLeases == 0)
+            {
+                _drainedTcs.TrySetResult();
+            }
+
+            _disposeTask = DisposeCoreAsync(_drainedTcs.Task);
+            return new ValueTask(_disposeTask);
+        }
+    }
+
+    private async Task DisposeCoreAsync(Task drained)
+    {
+        // Started under _lock; yield so no teardown runs synchronously there.
+        await Task.Yield().ConfigureAwait(false);
+
+        await drained.ConfigureAwait(false);
+
+        // Every lease has drained, so no new engine can appear. Loads that
+        // were abandoned by a cancelled waiter may still be running: wait
+        // for them and dispose whatever they produced instead of leaking the
+        // session (the old code skipped non-completed entries entirely).
         foreach (var entry in _engines.Values)
         {
-            if (entry.IsValueCreated && entry.Value.IsCompletedSuccessfully)
-                entry.Value.Result.Dispose();
+            if (!entry.IsValueCreated)
+            {
+                continue;
+            }
+
+            try
+            {
+                var engine = await entry.Value.ConfigureAwait(false);
+                engine.Dispose();
+            }
+            catch
+            {
+                // Load failed; the exception was already observed by its
+                // waiter (or is observed here). Nothing to release.
+            }
         }
+
         _engines.Clear();
         _modelManager.Dispose();
+    }
+
+    private EngineLease AcquireLease(bool allowRetired = false)
+    {
+        lock (_lock)
+        {
+            if (!allowRetired)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+            }
+
+            _activeLeases++;
+        }
+
+        return new EngineLease(this);
+    }
+
+    private void ReleaseLease()
+    {
+        lock (_lock)
+        {
+            _activeLeases--;
+            if (_activeLeases == 0)
+            {
+                _drainedTcs?.TrySetResult();
+            }
+        }
+    }
+
+    private sealed class EngineLease : IDisposable
+    {
+        private TranslatorService? _owner;
+
+        public EngineLease(TranslatorService owner)
+        {
+            _owner = owner;
+        }
+
+        // Set once the engine load completes; null for operation-only leases.
+        public TranslationEngine Engine { get; set; } = null!;
+
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref _owner, null)?.ReleaseLease();
+        }
     }
 }

@@ -30,14 +30,28 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     private const string SettingsContextTag = "snip:settings";
     private const string ActionContextTag = "snip:action";
 
-    private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly object _lifecycleLock = new();
+
+    // Replaced on every Init (and captured by Dispose) so a Dispose -> Init
+    // cycle never touches the previous, already-disposed source. Guarded by
+    // _lifecycleLock; the startup task captures its own instance/token.
+    private CancellationTokenSource _lifetimeCts = new();
     private Task _startupTask = Task.CompletedTask;
-    private PluginInitContext? _context;
-    private bool _isLightTheme = true;
+
+    // Written by Init, read by Query/Result.Action/Notify on host threads.
+    private volatile PluginInitContext? _context;
+    private volatile bool _isLightTheme = true;
     private SnipSettings _settings = new SnipSettings();
-    private GlobalHotkeyService? _hotkeyService;
-    private bool _disposed;
+
+    // Created/disposed on the snip STA, read and cleared by Dispose.
+    private volatile GlobalHotkeyService? _hotkeyService;
+
+    // Read by Query/Result.Action/hotkey callbacks on arbitrary threads.
+    private volatile bool _disposed;
+
+    // Guarded by _lifecycleLock: true while OnThemeChanged is subscribed to
+    // _context.API.ThemeChanged, so re-Init does not subscribe twice.
+    private bool _themeSubscribed;
 
     public string Name => Properties.Resources.plugin_name;
 
@@ -48,6 +62,11 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     public List<Result> Query(Query query)
     {
         ArgumentNullException.ThrowIfNull(query);
+
+        if (_disposed)
+        {
+            return [];
+        }
 
         var search = query.Search?.Trim() ?? string.Empty;
         string? inlineTranslateText = ExtractInlineTranslateText(search);
@@ -132,21 +151,24 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     /// </summary>
     private static void MigrateSecretToProtected(string optionKey, string plainSecret)
     {
-        _ = System.Threading.Tasks.Task.Run(() =>
-        {
-            try
+        SafeFireAndForget.Run(
+            () => Task.Run(() =>
             {
-                var patch = SnipSettingsPersister.OptionPatch.Text(optionKey, SecretProtector.Protect(plainSecret));
-                if (SnipSettingsPersister.Persist([patch]))
+                try
                 {
-                    Log.Info($"Snip: migrated plaintext {optionKey} to DPAPI-protected storage.", typeof(Main));
+                    var patch = SnipSettingsPersister.OptionPatch.Text(optionKey, SecretProtector.Protect(plainSecret));
+                    if (SnipSettingsPersister.Persist([patch]))
+                    {
+                        Log.Info($"Snip: migrated plaintext {optionKey} to DPAPI-protected storage.", typeof(Main));
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                Log.Exception($"Snip: {optionKey} migration failed: {ex.Message}", ex, typeof(Main));
-            }
-        });
+                catch (Exception ex)
+                {
+                    Log.Exception($"Snip: {optionKey} migration failed: {ex.Message}", ex, typeof(Main));
+                }
+            }),
+            "Main.MigrateSecretToProtected",
+            typeof(Main));
     }
 
     /// <summary>
@@ -160,18 +182,21 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             return;
         }
 
-        _ = System.Threading.Tasks.Task.Run(() =>
-        {
-            try
+        SafeFireAndForget.Run(
+            () => Task.Run(() =>
             {
-                var patch = SnipSettingsPersister.OptionPatch.Text(optionKey, SecretProtector.Protect(plainSecret));
-                SnipSettingsPersister.Persist([patch]);
-            }
-            catch (Exception ex)
-            {
-                Log.Exception($"Snip: re-persist protected {optionKey} failed: {ex.Message}", ex, typeof(Main));
-            }
-        });
+                try
+                {
+                    var patch = SnipSettingsPersister.OptionPatch.Text(optionKey, SecretProtector.Protect(plainSecret));
+                    SnipSettingsPersister.Persist([patch]);
+                }
+                catch (Exception ex)
+                {
+                    Log.Exception($"Snip: re-persist protected {optionKey} failed: {ex.Message}", ex, typeof(Main));
+                }
+            }),
+            "Main.EnsureProtectedSecretPersisted",
+            typeof(Main));
     }
 
     private Result CreateRegionCommand(string title, string subtitle)
@@ -197,7 +222,13 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             ContextData = ActionContextTag,
             Action = _ =>
             {
-                SnipController.Start(_settings, Notify, kind);
+                if (!_disposed)
+                {
+                    // Snapshot: the session runs on the snip STA while
+                    // UpdateSettings may rewrite _settings field-by-field here.
+                    SnipController.Start(_settings.Clone(), Notify, kind);
+                }
+
                 return true;
             },
         };
@@ -215,7 +246,12 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             ContextData = ActionContextTag,
             Action = _ =>
             {
-                SnipController.ShowTextTranslateWindow(_settings, initialText);
+                if (!_disposed)
+                {
+                    // Snapshot: the window is long-lived on another dispatcher.
+                    SnipController.ShowTextTranslateWindow(_settings.Clone(), initialText);
+                }
+
                 return true;
             },
         };
@@ -232,7 +268,11 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             ContextData = SettingsContextTag,
             Action = _ =>
             {
-                OpenSettingsWindow();
+                if (!_disposed)
+                {
+                    OpenSettingsWindow();
+                }
+
                 return true;
             },
         };
@@ -240,7 +280,7 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
 
     public List<ContextMenuResult> LoadContextMenus(Result selectedResult)
     {
-        if (selectedResult?.ContextData is not string tag || tag == SettingsContextTag)
+        if (_disposed || selectedResult?.ContextData is not string tag || tag == SettingsContextTag)
         {
             return [];
         }
@@ -257,7 +297,11 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                 AcceleratorModifiers = ModifierKeys.Control | ModifierKeys.Shift,
                 Action = _ =>
                 {
-                    OpenSettingsWindow();
+                    if (!_disposed)
+                    {
+                        OpenSettingsWindow();
+                    }
+
                     return true;
                 },
             },
@@ -267,9 +311,49 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     public void Init(PluginInitContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        _context = context;
-        _context.API.ThemeChanged += OnThemeChanged;
-        UpdateIconPath(_context.API.GetCurrentTheme());
+
+        // Re-entrant: after Dispose the previous lifetime source is cancelled
+        // and disposed, so every Init installs a fresh one and retires the
+        // previous startup task instead of touching its Token. ThemeChanged is
+        // subscribed at most once per context. Subscribing under the lock
+        // serializes with Dispose's unsubscribe; the handler itself only sets
+        // a volatile flag and never takes this lock.
+        CancellationTokenSource previousCts;
+        Task previousStartupTask;
+        CancellationTokenSource lifetimeCts;
+        lock (_lifecycleLock)
+        {
+            previousCts = _lifetimeCts;
+            previousStartupTask = _startupTask;
+            lifetimeCts = new CancellationTokenSource();
+            _lifetimeCts = lifetimeCts;
+            _startupTask = Task.CompletedTask;
+            _disposed = false;
+
+            if (_themeSubscribed && !ReferenceEquals(_context, context))
+            {
+                if (_context?.API != null)
+                {
+                    _context.API.ThemeChanged -= OnThemeChanged;
+                }
+
+                _themeSubscribed = false;
+            }
+
+            _context = context;
+            if (!_themeSubscribed)
+            {
+                context.API.ThemeChanged += OnThemeChanged;
+                _themeSubscribed = true;
+            }
+        }
+
+        SafeFireAndForget.Run(
+            () => DisposeLifetimeAsync(previousCts, previousStartupTask),
+            "Main.DisposeLifetimeAsync (previous Init)",
+            typeof(Main));
+
+        UpdateIconPath(context.API.GetCurrentTheme());
         UiLanguageHelper.Apply(_settings.UiLanguage);
         SnipVerbose.ScrollLogging = _settings.VerboseScrollLogging;
         ApplyHotkeyRegistration();
@@ -280,8 +364,8 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
         // and the WinRT capture D3D device after Run has settled, so the first
         // Alt+A skips both cold starts. Device prewarm runs off the STA thread
         // (plain thread-pool work, no Dispatcher affinity needed).
-        var lifetimeToken = _lifetimeCts.Token;
-        _startupTask = Task.Run(async () =>
+        var lifetimeToken = lifetimeCts.Token;
+        var startupTask = Task.Run(async () =>
         {
             try
             {
@@ -302,6 +386,16 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                 Log.Warn($"Snip prewarm failed: {ex.Message}", typeof(Main));
             }
         });
+
+        lock (_lifecycleLock)
+        {
+            // A concurrent Dispose/re-Init may already have installed a newer
+            // lifetime; only publish this task if it is still the current one.
+            if (ReferenceEquals(_lifetimeCts, lifetimeCts))
+            {
+                _startupTask = startupTask;
+            }
+        }
     }
 
     public string GetTranslatedPluginTitle() => Properties.Resources.plugin_name;
@@ -310,9 +404,27 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
 
     private void OpenSettingsWindow()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         UiLanguageHelper.Apply(_settings.UiLanguage);
+
+        // Deliberately the live instance, not a Clone() snapshot: the settings
+        // window clones it into a draft and CopyFrom()s the draft back into
+        // this object on Apply/Save, which is how onSaved below (and the rest
+        // of the plugin) sees the new values. A snapshot would silently drop
+        // Apply until PowerToys re-entered UpdateSettings from settings.json.
         SnipController.ShowSettingsWindow(_settings, onSaved: () =>
         {
+            // The dialog may outlive a Dispose; do not resurrect the hotkey
+            // service / snip STA / local API from a stale save.
+            if (_disposed)
+            {
+                return;
+            }
+
             UiLanguageHelper.Apply(_settings.UiLanguage);
             FirefoxNmtTranslatorCache.ConfigureIdleUnload(_settings.FirefoxNmtIdleUnloadMinutes);
             WeChatOcrService.ConfigureIdleRecycle(_settings.FirefoxNmtIdleUnloadMinutes);
@@ -325,36 +437,74 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
 
     private void ApplyHotkeyRegistration()
     {
-        // Register on the dedicated STA UI thread so the message-only HWND has a pump.
-        SnipController.InvokeOnUiThread(() =>
-        {
-            try
-            {
-                _hotkeyService ??= new GlobalHotkeyService();
-                if (!_hotkeyService.TryRegister(
-                        _settings.GlobalHotkey,
-                        () => SnipController.Start(_settings, Notify),
-                        out var error))
-                {
-                    Notify(Properties.Resources.hotkey_register_failed, error ?? string.Empty);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Exception($"Snip hotkey register failed: {ex.Message}", ex, GetType());
-                Notify(Properties.Resources.hotkey_register_failed, ex.Message);
-            }
-        });
-    }
-
-    public void ReloadData()
-    {
-        if (_context is null)
+        if (_disposed)
         {
             return;
         }
 
-        UpdateIconPath(_context.API.GetCurrentTheme());
+        // Snapshot the hotkey string for the STA closure; the press callback
+        // clones again at press time so it always uses current settings.
+        var settings = _settings.Clone();
+        try
+        {
+            // Register on the dedicated STA UI thread so the message-only HWND has a pump.
+            SnipController.InvokeOnUiThread(() =>
+            {
+                // Queued before a Dispose: registering now would leak a hotkey
+                // service (and possibly a fresh STA) past shutdown.
+                if (_disposed)
+                {
+                    return;
+                }
+
+                try
+                {
+                    var hotkeyService = _hotkeyService;
+                    if (hotkeyService == null)
+                    {
+                        hotkeyService = new GlobalHotkeyService();
+                        _hotkeyService = hotkeyService;
+                    }
+
+                    if (!hotkeyService.TryRegister(
+                            settings.GlobalHotkey,
+                            () =>
+                            {
+                                if (!_disposed)
+                                {
+                                    SnipController.Start(_settings.Clone(), Notify);
+                                }
+                            },
+                            out var error))
+                    {
+                        Notify(Properties.Resources.hotkey_register_failed, error ?? string.Empty);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Exception($"Snip hotkey register failed: {ex.Message}", ex, GetType());
+                    Notify(Properties.Resources.hotkey_register_failed, ex.Message);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            // EnsureUiDispatcher timeout / dispatcher already shut down: do not
+            // let STA bootstrap failure bubble into Init/UpdateSettings.
+            Log.Exception($"Snip hotkey register dispatch failed: {ex.Message}", ex, GetType());
+            Notify(Properties.Resources.hotkey_register_failed, ex.Message);
+        }
+    }
+
+    public void ReloadData()
+    {
+        var context = _context;
+        if (_disposed || context is null)
+        {
+            return;
+        }
+
+        UpdateIconPath(context.API.GetCurrentTheme());
     }
 
     public void Dispose()
@@ -367,6 +517,8 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     {
         if (!_disposed && disposing)
         {
+            CancellationTokenSource lifetimeCts;
+            Task startupTask;
             lock (_lifecycleLock)
             {
                 if (_disposed)
@@ -375,18 +527,30 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                 }
 
                 _disposed = true;
-                _lifetimeCts.Cancel();
+
+                // Capture this generation: a later Init installs a fresh
+                // source/task, and the async retirement below must only ever
+                // cancel/dispose the captured pair.
+                lifetimeCts = _lifetimeCts;
+                startupTask = _startupTask;
+
+                if (_themeSubscribed && _context?.API != null)
+                {
+                    _context.API.ThemeChanged -= OnThemeChanged;
+                }
+
+                _themeSubscribed = false;
             }
 
-            _ = DisposeLifetimeAsync();
+            // DisposeLifetimeAsync cancels synchronously before its first
+            // await, so the startup task observes cancellation immediately.
+            SafeFireAndForget.Run(
+                () => DisposeLifetimeAsync(lifetimeCts, startupTask),
+                "Main.DisposeLifetimeAsync",
+                typeof(Main));
             LocalTranslationApi.Stop();
             SnipSettingsPersister.FlushPending();
             TranslationMemory.Flush();
-
-            if (_context != null && _context.API != null)
-            {
-                _context.API.ThemeChanged -= OnThemeChanged;
-            }
 
             if (_hotkeyService != null)
             {
@@ -432,21 +596,32 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
         }
     }
 
-    private async Task DisposeLifetimeAsync()
+    private static async Task DisposeLifetimeAsync(CancellationTokenSource lifetimeCts, Task startupTask)
     {
         try
         {
-            await _startupTask.ConfigureAwait(false);
+            lifetimeCts.Cancel();
+        }
+        catch (Exception ex)
+        {
+            // A cancellation callback throwing must not skip awaiting the
+            // startup task or disposing the source.
+            Log.Exception($"Snip lifetime cancel failed: {ex.Message}", ex, typeof(Main));
+        }
+
+        try
+        {
+            await startupTask.ConfigureAwait(false);
         }
         finally
         {
-            _lifetimeCts.Dispose();
+            lifetimeCts.Dispose();
         }
     }
 
     private void Notify(string message, string secondary)
     {
-        if (string.IsNullOrEmpty(message))
+        if (_disposed || string.IsNullOrEmpty(message))
         {
             return;
         }
@@ -463,7 +638,11 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
 
     private void OnThemeChanged(Theme oldtheme, Theme newTheme)
     {
-        UpdateIconPath(newTheme);
+        // An event already in flight while Dispose unsubscribed.
+        if (!_disposed)
+        {
+            UpdateIconPath(newTheme);
+        }
     }
 
     private void UpdateIconPath(Theme theme)

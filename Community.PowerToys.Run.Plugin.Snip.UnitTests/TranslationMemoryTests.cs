@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 
 using Community.PowerToys.Run.Plugin.Snip;
 using Community.PowerToys.Run.Plugin.Snip.Models;
@@ -150,5 +151,68 @@ public class TranslationMemoryTests
         TranslationMemory.Flush();
         Assert.IsFalse(File.Exists(_path));
         Assert.IsNull(TranslationMemory.Lookup(["hello"], key, "zh")[0]);
+    }
+
+    [TestMethod]
+    public void Flush_WritesHashedKeysAndEncryptedValuesOnly()
+    {
+        string key = TranslationMemory.BuildProviderKey(_settings);
+        TranslationMemory.Store(["secret source text"], ["秘密译文"], key, "简体中文");
+        TranslationMemory.Flush();
+
+        string file = File.ReadAllText(_path);
+        Assert.IsFalse(file.Contains("secret source text"), "source text must not be recoverable from disk");
+        Assert.IsFalse(file.Contains("秘密译文"), "translation must not be plaintext on disk");
+        StringAssert.Contains(file, "sha256:");
+        StringAssert.Contains(file, "dpapi:tm:v1:");
+
+        TranslationMemory.SetPathForTests(_path);
+        Assert.AreEqual("秘密译文", TranslationMemory.Lookup(["secret source text"], key, "简体中文")[0]);
+    }
+
+    [TestMethod]
+    public void LegacyPlaintextFile_IsMigratedAndRewrittenProtected()
+    {
+        string key = TranslationMemory.BuildProviderKey(_settings);
+        long now = DateTime.UtcNow.Ticks;
+        var legacy = new[]
+        {
+            new
+            {
+                Key = key.Length + "|" + key + "|简体中文|hello",
+                Value = "你好",
+                LastUsedUtcTicks = now,
+            },
+        };
+        File.WriteAllText(_path, JsonSerializer.Serialize(legacy));
+        TranslationMemory.SetPathForTests(_path);
+
+        Assert.AreEqual("你好", TranslationMemory.Lookup(["hello"], key, "简体中文")[0]);
+
+        TranslationMemory.Flush();
+        string file = File.ReadAllText(_path);
+        Assert.IsFalse(file.Contains("hello"), "legacy plaintext key must be hashed after migration");
+        Assert.IsFalse(file.Contains("你好"), "legacy plaintext value must be encrypted after migration");
+    }
+
+    [TestMethod]
+    public void ExpiredLegacyEntries_AreDroppedOnLoad()
+    {
+        string key = TranslationMemory.BuildProviderKey(_settings);
+        long stale = DateTime.UtcNow.AddDays(-31).Ticks;
+        var legacy = new[]
+        {
+            new
+            {
+                Key = key.Length + "|" + key + "|简体中文|old",
+                Value = "旧",
+                LastUsedUtcTicks = stale,
+            },
+        };
+        File.WriteAllText(_path, JsonSerializer.Serialize(legacy));
+        TranslationMemory.SetPathForTests(_path);
+
+        Assert.IsNull(TranslationMemory.Lookup(["old"], key, "简体中文")[0], "entries idle past the TTL must expire");
+        Assert.AreEqual(0, TranslationMemory.Count);
     }
 }

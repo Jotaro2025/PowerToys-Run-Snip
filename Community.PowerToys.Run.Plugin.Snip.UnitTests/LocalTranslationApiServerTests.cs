@@ -150,7 +150,9 @@ public class LocalTranslationApiServerTests
         var health = await SendAsync(server, "GET", "/v1/health");
         Assert.AreEqual(200, health.Status);
         StringAssert.Contains(health.Body, "\"status\":\"ok\"");
-        Assert.AreEqual("*", health.Headers["Access-Control-Allow-Origin"]);
+        Assert.IsFalse(
+            health.Headers.ContainsKey("Access-Control-Allow-Origin"),
+            "empty origin allowlist must not produce CORS * (no Origin header was sent)");
     }
 
     [TestMethod]
@@ -416,13 +418,17 @@ public class LocalTranslationApiServerTests
     {
         await using var server = Start(Echo());
 
+        // Unauthenticated liveness only: no engine/version fingerprint.
         var health = await SendAsync(server, "GET", "/health", authorized: false);
         Assert.AreEqual(200, health.Status);
-        StringAssert.Contains(health.Body, "firefoxnmt");
+        StringAssert.Contains(health.Body, "\"status\":\"ok\"");
+        Assert.IsFalse(health.Body.Contains("firefoxnmt"), "unauthenticated /health must not fingerprint the engine");
 
         var version = await SendAsync(server, "GET", "/version", authorized: false);
-        Assert.AreEqual(200, version.Status);
-        StringAssert.Contains(version.Body, "firefoxnmt");
+        Assert.AreEqual(401, version.Status, "/version requires the token");
+        var versionAuthed = await SendAsync(server, "GET", "/version");
+        Assert.AreEqual(200, versionAuthed.Status);
+        StringAssert.Contains(versionAuthed.Body, "firefoxnmt");
 
         var langs = await SendAsync(server, "GET", "/languages");
         Assert.AreEqual(200, langs.Status);
@@ -432,7 +438,11 @@ public class LocalTranslationApiServerTests
         Assert.AreEqual(200, detect.Status);
         StringAssert.Contains(detect.Body, "zh-Hans");
 
-        var single = await SendAsync(server, "POST", $"/translate?token={Token}", """{"from":"en","to":"zh-Hans","text":"Hello"}""", authorized: false);
+        // Header-only auth: a query-string token is not accepted...
+        var queryToken = await SendAsync(server, "POST", $"/translate?token={Token}", """{"from":"en","to":"zh-Hans","text":"Hello"}""", authorized: false);
+        Assert.AreEqual(401, queryToken.Status, "query-string tokens must not authenticate");
+
+        var single = await SendAsync(server, "POST", "/translate", """{"from":"en","to":"zh-Hans","text":"Hello"}""");
         Assert.AreEqual(200, single.Status);
         StringAssert.Contains(single.Body, "\"result\":\"T:Hello\"");
 
@@ -441,7 +451,7 @@ public class LocalTranslationApiServerTests
         StringAssert.Contains(batch.Body, "T:Hello");
         StringAssert.Contains(batch.Body, "T:World");
 
-        var imme = await SendAsync(server, "POST", $"/imme?token={Token}", """{"source_lang":"en","target_lang":"zh-Hans","text_list":["Hi"]}""", authorized: false);
+        var imme = await SendAsync(server, "POST", "/imme", """{"source_lang":"en","target_lang":"zh-Hans","text_list":["Hi"]}""");
         Assert.AreEqual(200, imme.Status);
         StringAssert.Contains(imme.Body, "T:Hi");
 
@@ -449,7 +459,12 @@ public class LocalTranslationApiServerTests
         Assert.AreEqual(200, kiss.Status);
         StringAssert.Contains(kiss.Body, "T:Hi");
 
-        var deeplx = await SendAsync(server, "POST", $"/deeplx/{Token}/translate", """{"source_lang":"EN","target_lang":"ZH","text":"Hi"}""", authorized: false);
+        // ...and neither is a deeplx path token. The path shape still
+        // routes once the client sends the Authorization header.
+        var deeplxPathToken = await SendAsync(server, "POST", $"/deeplx/{Token}/translate", """{"source_lang":"EN","target_lang":"ZH","text":"Hi"}""", authorized: false);
+        Assert.AreEqual(401, deeplxPathToken.Status, "path tokens must not authenticate");
+
+        var deeplx = await SendAsync(server, "POST", $"/deeplx/{Token}/translate", """{"source_lang":"EN","target_lang":"ZH","text":"Hi"}""");
         Assert.AreEqual(200, deeplx.Status);
         StringAssert.Contains(deeplx.Body, "\"code\":200");
         StringAssert.Contains(deeplx.Body, "T:Hi");
@@ -478,9 +493,8 @@ public class LocalTranslationApiServerTests
             .Select(i => SendAsync(
                 server,
                 "POST",
-                $"/imme?token={Token}",
-                $$"""{"source_lang":"en","target_lang":"zh-Hans","text_list":["Line {{i}}"]}""",
-                authorized: false))
+                "/imme",
+                $$"""{"source_lang":"en","target_lang":"zh-Hans","text_list":["Line {{i}}"]}"""))
             .ToArray();
 
         var replies = await Task.WhenAll(tasks);
@@ -488,6 +502,40 @@ public class LocalTranslationApiServerTests
         {
             Assert.AreEqual(200, reply.Status, reply.Body);
         }
+    }
+
+    [TestMethod]
+    public async Task EmptyOriginAllowlistEchoesOnlyLoopbackOrigins()
+    {
+        using var server = Start(Echo());
+
+        var loopback = await SendAsync(server, "OPTIONS", "/v1/translate", origin: "http://127.0.0.1:5173");
+        Assert.AreEqual(204, loopback.Status);
+        Assert.AreEqual("http://127.0.0.1:5173", loopback.Headers["Access-Control-Allow-Origin"]);
+
+        var localhost = await SendAsync(server, "GET", "/v1/health", origin: "http://localhost:3000");
+        Assert.AreEqual("http://localhost:3000", localhost.Headers["Access-Control-Allow-Origin"]);
+
+        // Arbitrary websites / extensions get no CORS grant by default.
+        var foreign = await SendAsync(server, "OPTIONS", "/v1/translate", origin: "https://evil.example");
+        Assert.AreEqual(403, foreign.Status);
+        Assert.IsFalse(foreign.Headers.ContainsKey("Access-Control-Allow-Origin"));
+
+        var extension = await SendAsync(server, "OPTIONS", "/v1/translate", origin: "chrome-extension://abc");
+        Assert.AreEqual(403, extension.Status, "extension origins must be allowlisted explicitly");
+
+        var foreignActual = await SendAsync(server, "POST", "/v1/translate", TranslateJson("x"), origin: "https://evil.example");
+        Assert.IsFalse(foreignActual.Headers.ContainsKey("Access-Control-Allow-Origin"));
+    }
+
+    [TestMethod]
+    public async Task ExplicitWildcardOriginIsHonored()
+    {
+        using var server = Start(Echo(), ["*"]);
+
+        var preflight = await SendAsync(server, "OPTIONS", "/v1/translate", origin: "https://example.com");
+        Assert.AreEqual(204, preflight.Status);
+        Assert.AreEqual("*", preflight.Headers["Access-Control-Allow-Origin"]);
     }
 
     [TestMethod]

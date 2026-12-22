@@ -32,11 +32,17 @@ public sealed partial class SnipWindow
         // Same as Esc / Cancel. After scroll stop, discard frames only.
         if (_scrollController is { HasTiles: true, IsActive: false })
         {
-            _ = DiscardScrollTilesAsync();
+            SafeFireAndForget.Run(
+                () => DiscardScrollTilesAsync(),
+                "SnipWindow.DiscardScrollTilesAsync",
+                typeof(SnipWindow));
         }
         else if (_scrollController is { IsActive: true })
         {
-            _ = StopScrollCaptureAsync();
+            SafeFireAndForget.Run(
+                () => StopScrollCaptureAsync(),
+                "SnipWindow.StopScrollCaptureAsync",
+                typeof(SnipWindow));
         }
         else
         {
@@ -346,7 +352,10 @@ public sealed partial class SnipWindow
     {
         if (e.Key == Key.Escape && _gifSession != null)
         {
-            _ = StopAndSaveGifAsync();
+            SafeFireAndForget.Run(
+                () => StopAndSaveGifAsync(),
+                "SnipWindow.StopAndSaveGifAsync",
+                typeof(SnipWindow));
             e.Handled = true;
             return;
         }
@@ -355,7 +364,10 @@ public sealed partial class SnipWindow
         {
             if (e.Key == Key.Enter)
             {
-                _ = FinishScrollCaptureAndConfirmAsync();
+                SafeFireAndForget.Run(
+                    () => FinishScrollCaptureAndConfirmAsync(),
+                    "SnipWindow.FinishScrollCaptureAndConfirmAsync",
+                    typeof(SnipWindow));
                 e.Handled = true;
                 return;
             }
@@ -365,12 +377,18 @@ public sealed partial class SnipWindow
                 if (_scrollController.IsActive)
                 {
                     // Stop capturing but keep tiles (toolbar Stop / Esc while rolling).
-                    _ = StopScrollCaptureAsync();
+                    SafeFireAndForget.Run(
+                        () => StopScrollCaptureAsync(),
+                        "SnipWindow.StopScrollCaptureAsync",
+                        typeof(SnipWindow));
                 }
                 else
                 {
                     // After stop: discard scroll frames only — keep selection / snip session.
-                    _ = DiscardScrollTilesAsync();
+                    SafeFireAndForget.Run(
+                        () => DiscardScrollTilesAsync(),
+                        "SnipWindow.DiscardScrollTilesAsync",
+                        typeof(SnipWindow));
                 }
 
                 e.Handled = true;
@@ -387,7 +405,10 @@ public sealed partial class SnipWindow
 
         if (e.Key == Key.Enter)
         {
-            _ = DoConfirmAsync();
+            SafeFireAndForget.Run(
+                () => DoConfirmAsync(),
+                "SnipWindow.DoConfirmAsync",
+                typeof(SnipWindow));
             return;
         }
 
@@ -423,12 +444,18 @@ public sealed partial class SnipWindow
             }
             else if (e.Key == Key.C)
             {
-                _ = DoCopyAsync();
+                SafeFireAndForget.Run(
+                    () => DoCopyAsync(),
+                    "SnipWindow.DoCopyAsync",
+                    typeof(SnipWindow));
                 e.Handled = true;
             }
             else if (e.Key == Key.S)
             {
-                _ = DoSaveAsync();
+                SafeFireAndForget.Run(
+                    () => DoSaveAsync(),
+                    "SnipWindow.DoSaveAsync",
+                    typeof(SnipWindow));
                 e.Handled = true;
             }
         }

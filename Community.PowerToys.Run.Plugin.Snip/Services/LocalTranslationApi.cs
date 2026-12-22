@@ -61,15 +61,21 @@ public static class LocalTranslationApi
 
             StopLocked();
             FirefoxNmtTranslatorCache.ConfigureIdleUnload(settings.FirefoxNmtIdleUnloadMinutes);
+            // Production limits sized for a single local user / browser
+            // extension: 300 requests/min (each up to 200 texts / 20k chars)
+            // is far above page-translation bursts, while 8 concurrent
+            // inferences bound CPU/memory if the token leaks to a local
+            // process. Connections stay above concurrency so keep-alive
+            // clients are not starved by idle sockets.
             var server = new LocalTranslationApiServer(
                 port,
                 token,
                 origins,
                 TranslateWithLocalEngineAsync,
                 TranslateWithMTranOptionsAsync,
-                maxRequestsPerMinute: 2000,
-                maxConcurrentRequests: 32,
-                maxConnections: 64);
+                maxRequestsPerMinute: 300,
+                maxConcurrentRequests: 8,
+                maxConnections: 32);
             server.Start();
             _server = server;
             _serverSignature = signature;

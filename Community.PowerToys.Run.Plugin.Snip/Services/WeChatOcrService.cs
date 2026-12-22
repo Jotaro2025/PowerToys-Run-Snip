@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -102,6 +103,12 @@ public static class WeChatOcrService
             var dataDir = ResolveOcrDataDirectory();
             if (dataDir == null)
             {
+                return;
+            }
+
+            if (!VerifyOcrBinaries(dataDir, out string? verifyError))
+            {
+                Log.Warn($"Snip WeChat OCR prewarm refused: {verifyError}", typeof(WeChatOcrService));
                 return;
             }
 
@@ -479,6 +486,15 @@ public static class WeChatOcrService
             // or after a hard failure. Its WeChatOCR.exe child process stays warm.
             if (_sharedOcr == null)
             {
+                // Verify before every (re)launch: the binaries may live in a
+                // user-writable LocalAppData cache, so existence (or the
+                // download-time nupkg hash) is not proof they are still the
+                // Tencent-signed originals.
+                if (!VerifyOcrBinaries(dataDir, out string? verifyError))
+                {
+                    throw new OcrException(FailedMessage(verifyError ?? "OCR component signature verification failed."));
+                }
+
                 _sharedOcr = new ImageOcr();
             }
 
@@ -521,6 +537,205 @@ public static class WeChatOcrService
             throw new OcrException(FailedMessage(ex.Message), ex);
         }
     }
+
+    /// <summary>Expected Authenticode publisher of WeChatOCR.exe / mmmojo_64.dll.</summary>
+    internal const string ExpectedPublisher = "Tencent";
+
+    /// <summary>
+    /// Cache of successful verifications keyed by full path + length + mtime,
+    /// so re-creating the component does not re-run WinVerifyTrust on
+    /// unchanged files. A replaced file (different size/mtime) re-verifies.
+    /// </summary>
+    private static readonly Dictionary<string, (long Length, long MtimeTicks, string Subject)> VerifiedBinaries = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly object VerifiedBinariesLock = new();
+
+    /// <summary>
+    /// Verifies that <c>WeChatOCR.exe</c> and <c>mmmojo_64.dll</c> in
+    /// <paramref name="dataDirectory"/> carry a valid Authenticode signature
+    /// (WinVerifyTrust chain check, cache-only revocation lookup so it never
+    /// blocks on the network) from the expected publisher. Fail-closed:
+    /// unsigned, tampered or foreign-signed binaries are refused.
+    /// </summary>
+    /// <remarks>
+    /// This complements the download-time nupkg SHA-256 pin in
+    /// <see cref="OcrAssetsDownloader"/>: that hash proves what was
+    /// downloaded, this proves what is about to execute — including the
+    /// plugin-folder copy, which never went through the downloader.
+    /// Residual risk: verify-then-launch is not atomic (TOCTOU), and other
+    /// DLLs the exe may load from the same folder are not checked.
+    /// </remarks>
+    internal static bool VerifyOcrBinaries(string dataDirectory, out string? error)
+    {
+        foreach (string name in new[] { "WeChatOCR.exe", "mmmojo_64.dll" })
+        {
+            string path = Path.Combine(dataDirectory, name);
+            if (!VerifyAuthenticodePublisher(path, ExpectedPublisher, out error))
+            {
+                return false;
+            }
+        }
+
+        error = null;
+        return true;
+    }
+
+    /// <summary>True when <paramref name="subject"/> names the expected publisher.</summary>
+    internal static bool IsExpectedPublisher(string? subject, string expectedPublisher)
+        => !string.IsNullOrEmpty(subject)
+            && subject.Contains(expectedPublisher, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool VerifyAuthenticodePublisher(string path, string expectedPublisher, out string? error)
+    {
+        error = null;
+        if (!OperatingSystem.IsWindows())
+        {
+            error = $"Cannot verify signature of {Path.GetFileName(path)} on this platform.";
+            return false;
+        }
+
+        FileInfo info;
+        try
+        {
+            info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                error = $"OCR component file missing: {path}";
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+        {
+            error = $"Cannot inspect OCR component file {path}: {ex.Message}";
+            return false;
+        }
+
+        lock (VerifiedBinariesLock)
+        {
+            if (VerifiedBinaries.TryGetValue(info.FullName, out var cached)
+                && cached.Length == info.Length
+                && cached.MtimeTicks == info.LastWriteTimeUtc.Ticks)
+            {
+                // Re-match the cached signer subject against the requested
+                // publisher on every call: the cache proves the file is
+                // unchanged and validly signed, not that it was signed by
+                // whoever this caller expects.
+                if (IsExpectedPublisher(cached.Subject, expectedPublisher))
+                {
+                    return true;
+                }
+
+                error = $"{info.Name} is signed by an unexpected publisher ({cached.Subject}); refusing to launch the OCR component.";
+                return false;
+            }
+        }
+
+        if (!WinVerifyTrustFile(path))
+        {
+            error = $"Authenticode verification failed for {info.Name}; refusing to launch the OCR component. "
+                + "Re-download the OCR assets or reinstall the plugin.";
+            Log.Warn($"Snip WeChat OCR signature check failed: {path}", typeof(WeChatOcrService));
+            return false;
+        }
+
+        string? subject;
+        try
+        {
+            using var cert = X509Certificate.CreateFromSignedFile(path);
+            subject = cert.Subject;
+        }
+        catch (Exception ex)
+        {
+            error = $"Cannot read signer certificate of {info.Name}: {ex.Message}";
+            Log.Warn($"Snip WeChat OCR signer read failed for {path}: {ex.Message}", typeof(WeChatOcrService));
+            return false;
+        }
+
+        if (!IsExpectedPublisher(subject, expectedPublisher))
+        {
+            error = $"{info.Name} is signed by an unexpected publisher ({subject}); refusing to launch the OCR component.";
+            Log.Warn($"Snip WeChat OCR unexpected publisher for {path}: {subject}", typeof(WeChatOcrService));
+            return false;
+        }
+
+        lock (VerifiedBinariesLock)
+        {
+            VerifiedBinaries[info.FullName] = (info.Length, info.LastWriteTimeUtc.Ticks, subject!);
+        }
+
+        return true;
+    }
+
+    private static bool WinVerifyTrustFile(string path)
+    {
+        // WINTRUST_ACTION_GENERIC_VERIFY_V2
+        var actionId = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
+        var fileInfo = new WinTrustFileInfo
+        {
+            StructSize = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
+            FilePath = path,
+        };
+        IntPtr fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustFileInfo>());
+        try
+        {
+            Marshal.StructureToPtr(fileInfo, fileInfoPtr, fDeleteOld: false);
+            var data = new WinTrustData
+            {
+                StructSize = (uint)Marshal.SizeOf<WinTrustData>(),
+                UiChoice = 2, // WTD_UI_NONE
+                RevocationChecks = 0, // WTD_REVOKE_NONE (no network)
+                UnionChoice = 1, // WTD_CHOICE_FILE
+                FileInfo = fileInfoPtr,
+                StateAction = 1, // WTD_STATEACTION_VERIFY
+                ProvFlags = 0x00001000, // WTD_CACHE_ONLY_URL_RETRIEVAL
+            };
+            int result = WinVerifyTrust(IntPtr.Zero, ref actionId, ref data);
+
+            // Release the state data allocated by the verify call.
+            data.StateAction = 2; // WTD_STATEACTION_CLOSE
+            _ = WinVerifyTrust(IntPtr.Zero, ref actionId, ref data);
+            return result == 0;
+        }
+        finally
+        {
+            Marshal.DestroyStructure<WinTrustFileInfo>(fileInfoPtr);
+            Marshal.FreeHGlobal(fileInfoPtr);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WinTrustFileInfo
+    {
+        public uint StructSize;
+
+        [MarshalAs(UnmanagedType.LPWStr)]
+        public string FilePath;
+
+        public IntPtr FileHandle;
+
+        public IntPtr KnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WinTrustData
+    {
+        public uint StructSize;
+        public IntPtr PolicyCallbackData;
+        public IntPtr SipClientData;
+        public uint UiChoice;
+        public uint RevocationChecks;
+        public uint UnionChoice;
+        public IntPtr FileInfo;
+        public uint StateAction;
+        public IntPtr StateData;
+        public IntPtr UrlReference;
+        public uint ProvFlags;
+        public uint UiContext;
+        public IntPtr SignatureSettings;
+    }
+
+    [DllImport("wintrust.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int WinVerifyTrust(IntPtr hwnd, ref Guid actionId, ref WinTrustData data);
 
     private static string PluginDirectory
         => Path.GetDirectoryName(typeof(WeChatOcrService).Assembly.Location) ?? AppContext.BaseDirectory;

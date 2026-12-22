@@ -8,6 +8,10 @@ The single source of the version is `Version` in `plugin.json`; pushing a `v<Ver
 
 ## [Unreleased]
 
+### 移除 / Removed
+
+- 移除 HyMT（HyMT2Sharp 本地 GGUF）与腾讯翻译（TMT）引擎：翻译提供商只剩「关闭」与进程内 Firefox NMT（Bergamot / Marian ONNX，离线），本地翻译 API 同样只暴露 Firefox NMT；旧设置中已失效的提供商值自动回退到 Firefox NMT — Removed the HyMT (HyMT2Sharp local GGUF) and Tencent (TMT) translation engines: the only providers left are Off and the in-process Firefox NMT (Bergamot / Marian ONNX, offline), which is also the only engine the local translation API exposes; stale provider values in old settings fall back to Firefox NMT.
+
 ## [1.7.0] - 2026-12-02
 
 ### 修复 / Fixed

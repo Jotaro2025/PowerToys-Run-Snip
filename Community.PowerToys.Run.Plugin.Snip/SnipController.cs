@@ -29,7 +29,17 @@ namespace Community.PowerToys.Run.Plugin.Snip;
 public static class SnipController
 {
     private static readonly object Gate = new object();
-    private static Dispatcher? _uiDispatcher;
+
+    // Written on the snip STA (and cleared by ShutdownUiThread on the caller
+    // thread), read from any thread in EnsureUiDispatcher: volatile so a
+    // freshly started / shut down dispatcher is visible without taking Gate.
+    private static volatile Dispatcher? _uiDispatcher;
+
+    // Guarded by Gate. Tracks an in-flight STA bootstrap so a timed-out
+    // EnsureUiDispatcher retries waiting on the same thread instead of
+    // spawning a second STA whose dispatcher would race the first.
+    private static bool _uiThreadStarted;
+    private static ManualResetEventSlim? _uiDispatcherReady;
 
     /// <summary>
     /// WPF <see cref="System.Windows.Application"/> owned by the snip STA when we created it
@@ -37,13 +47,16 @@ public static class SnipController
     /// Shutdown with <see cref="System.Windows.ShutdownMode.OnExplicitShutdown"/> so we do not
     /// tear down the PowerToys Run host Application.
     /// </summary>
-    private static System.Windows.Application? _snipApplication;
+    private static volatile System.Windows.Application? _snipApplication;
 
-    private static bool _ownsApplication;
+    private static volatile bool _ownsApplication;
 
     /// <summary>True while a snip editor overlay session is running (UI STA).</summary>
-    private static bool _sessionActive;
-    private static TextTranslateWindow? _textTranslateWindow;
+    private static volatile bool _sessionActive;
+
+    // Created/closed on the host dispatcher (or snip STA headless fallback);
+    // read on whichever dispatcher ShowTextTranslateWindowCore runs on.
+    private static volatile TextTranslateWindow? _textTranslateWindow;
 
     /// <summary>
     /// Kicks off a screenshot. Returns immediately; <paramref name="notify"/> is
@@ -52,9 +65,32 @@ public static class SnipController
     public static void Start(SnipSettings settings, Action<string, string> notify, CaptureKind kind = CaptureKind.Region)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
 
-        Dispatcher dispatcher = EnsureUiDispatcher();
-        dispatcher.BeginInvoke(new Action(() => _ = RunGuardedAsync(settings, notify, kind)), DispatcherPriority.Normal);
+        try
+        {
+            Dispatcher dispatcher = EnsureUiDispatcher();
+            dispatcher.BeginInvoke(
+                new Action(() => SafeFireAndForget.Run(
+                    () => RunGuardedAsync(settings, notify, kind),
+                    "SnipController.RunGuardedAsync",
+                    typeof(SnipController))),
+                DispatcherPriority.Normal);
+        }
+        catch (Exception ex)
+        {
+            // STA bootstrap timeout / dispatcher shutting down must not bubble
+            // into Result.Action or the global-hotkey callback in the host.
+            Log.Exception($"Snip start failed: {ex.Message}", ex, typeof(SnipController));
+            try
+            {
+                notify(Properties.Resources.msg_failed, ex.Message);
+            }
+            catch (Exception notifyEx)
+            {
+                Log.Exception($"Snip start failure notification failed: {notifyEx.Message}", notifyEx, typeof(SnipController));
+            }
+        }
     }
 
     /// <summary>
@@ -91,7 +127,9 @@ public static class SnipController
     /// </summary>
     public static void PrewarmUiThread()
     {
-        _ = EnsureUiDispatcher();
+        // Throws TimeoutException if the STA does not come up in time; the
+        // caller (Main startup task) logs it. A later Start retries the wait.
+        EnsureUiDispatcher();
     }
 
     /// <summary>
@@ -136,39 +174,68 @@ public static class SnipController
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        // Prefer the host (PowerToys Run) dispatcher so styles/Freezables share affinity
-        // with Run's mouse input. BeginInvoke so Result.Action can return and Run can hide.
-        var host = System.Windows.Application.Current?.Dispatcher;
-        if (host != null)
+        try
         {
-            host.BeginInvoke(
-                new Action(() => ShowSettingsWindowCore(settings, onSaved, setOwner: true)),
-                DispatcherPriority.Normal);
-            return;
-        }
+            // Prefer the host (PowerToys Run) dispatcher so styles/Freezables share affinity
+            // with Run's mouse input. BeginInvoke so Result.Action can return and Run can hide.
+            var host = System.Windows.Application.Current?.Dispatcher;
+            if (host != null)
+            {
+                host.BeginInvoke(
+                    new Action(() => ShowSettingsWindowCore(settings, onSaved, setOwner: true)),
+                    DispatcherPriority.Normal);
+                return;
+            }
 
-        // Unit tests / headless: no WPF Application — fall back to dedicated STA.
-        InvokeOnUiThread(() => ShowSettingsWindowCore(settings, onSaved, setOwner: false));
+            // Unit tests / headless: no WPF Application — fall back to dedicated STA.
+            InvokeOnUiThread(() => ShowSettingsWindowCore(settings, onSaved, setOwner: false));
+        }
+        catch (Exception ex)
+        {
+            // Dispatcher shutting down / STA bootstrap timeout: log instead of
+            // bubbling into Result.Action in the host process.
+            Log.Exception($"Snip settings window dispatch failed: {ex.Message}", ex, typeof(SnipController));
+        }
     }
 
     private static void ShowSettingsWindowCore(SnipSettings settings, Action onSaved, bool setOwner)
     {
-        UiLanguageHelper.Apply(settings.UiLanguage);
-        var window = new SnipSettingsWindow(settings);
-        if (setOwner)
+        // Construction, ShowDialog and the save callback all run inside a
+        // dispatcher callback: an escape here would be an unhandled Dispatcher
+        // exception in the host, so the whole sequence is guarded.
+        bool saved;
+        try
         {
-            // Only set Owner on the same thread as MainWindow (never cross-dispatcher).
-            var main = System.Windows.Application.Current?.MainWindow;
-            if (main != null && main.Dispatcher.CheckAccess())
+            UiLanguageHelper.Apply(settings.UiLanguage);
+            var window = new SnipSettingsWindow(settings);
+            if (setOwner)
             {
-                window.Owner = main;
+                // Only set Owner on the same thread as MainWindow (never cross-dispatcher).
+                var main = System.Windows.Application.Current?.MainWindow;
+                if (main != null && main.Dispatcher.CheckAccess())
+                {
+                    window.Owner = main;
+                }
             }
+
+            saved = window.ShowDialog() == true;
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip settings window failed: {ex.Message}", ex, typeof(SnipController));
+            return;
         }
 
-        var ok = window.ShowDialog() == true;
-        if (ok)
+        if (saved)
         {
-            onSaved?.Invoke();
+            try
+            {
+                onSaved?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                Log.Exception($"Snip settings onSaved failed: {ex.Message}", ex, typeof(SnipController));
+            }
         }
     }
 
@@ -180,75 +247,193 @@ public static class SnipController
     {
         ArgumentNullException.ThrowIfNull(settings);
 
-        var host = System.Windows.Application.Current?.Dispatcher;
-        if (host != null)
+        try
         {
-            host.BeginInvoke(
-                new Action(() => ShowTextTranslateWindowCore(settings, initialText, setOwner: true)),
-                DispatcherPriority.Normal);
-            return;
-        }
+            var host = System.Windows.Application.Current?.Dispatcher;
+            if (host != null)
+            {
+                host.BeginInvoke(
+                    new Action(() => ShowTextTranslateWindowCore(settings, initialText, setOwner: true)),
+                    DispatcherPriority.Normal);
+                return;
+            }
 
-        InvokeOnUiThread(() => ShowTextTranslateWindowCore(settings, initialText, setOwner: false));
+            InvokeOnUiThread(() => ShowTextTranslateWindowCore(settings, initialText, setOwner: false));
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip text translate window dispatch failed: {ex.Message}", ex, typeof(SnipController));
+        }
     }
 
     private static void ShowTextTranslateWindowCore(SnipSettings settings, string? initialText, bool setOwner)
     {
-        UiLanguageHelper.Apply(settings.UiLanguage);
-        if (_textTranslateWindow != null && _textTranslateWindow.IsLoaded)
+        try
         {
-            if (_textTranslateWindow.WindowState == System.Windows.WindowState.Minimized)
+            UiLanguageHelper.Apply(settings.UiLanguage);
+
+            var existing = _textTranslateWindow;
+            if (existing != null)
             {
-                _textTranslateWindow.WindowState = System.Windows.WindowState.Normal;
+                if (!existing.Dispatcher.CheckAccess())
+                {
+                    // The window was created on the other dispatcher (host vs
+                    // headless STA fallback). Even reading IsLoaded here would
+                    // throw VerifyAccess, so re-check on its own dispatcher.
+                    existing.Dispatcher.BeginInvoke(
+                        new Action(() => ActivateExistingTextTranslateWindow(existing, settings, initialText)),
+                        DispatcherPriority.Normal);
+                    return;
+                }
+
+                if (existing.IsLoaded)
+                {
+                    ActivateExistingTextTranslateWindow(existing, settings, initialText);
+                    return;
+                }
+
+                // Stale reference to a window that never loaded / already
+                // closed without clearing the field: fall through and replace it.
             }
 
-            _textTranslateWindow.Activate();
+            var window = new TextTranslateWindow(settings, initialText);
+            if (setOwner)
+            {
+                var main = System.Windows.Application.Current?.MainWindow;
+                if (main != null && main.Dispatcher.CheckAccess() && main.IsVisible)
+                {
+                    window.Owner = main;
+                }
+            }
+
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_textTranslateWindow, window))
+                {
+                    _textTranslateWindow = null;
+                }
+            };
+            _textTranslateWindow = window;
+            window.Show();
+            window.Activate();
+        }
+        catch (Exception ex)
+        {
+            // A window assigned above but never loaded is replaced on the next
+            // call (the IsLoaded check), so no stale-state cleanup is needed.
+            Log.Exception($"Snip text translate window failed: {ex.Message}", ex, typeof(SnipController));
+        }
+    }
+
+    /// <summary>
+    /// Activates an already-created text translation window. Must run on that
+    /// window's dispatcher; refreshes its settings snapshot so a reused window
+    /// does not keep translating with the settings from its first opening.
+    /// </summary>
+    private static void ActivateExistingTextTranslateWindow(
+        TextTranslateWindow window,
+        SnipSettings settings,
+        string? initialText)
+    {
+        try
+        {
+            if (!window.IsLoaded)
+            {
+                if (ReferenceEquals(_textTranslateWindow, window))
+                {
+                    _textTranslateWindow = null;
+                }
+
+                ShowTextTranslateWindow(settings, initialText);
+                return;
+            }
+
+            window.UpdateSettings(settings);
+            if (window.WindowState == System.Windows.WindowState.Minimized)
+            {
+                window.WindowState = System.Windows.WindowState.Normal;
+            }
+
+            window.Activate();
             if (!string.IsNullOrWhiteSpace(initialText))
             {
-                _textTranslateWindow.SetSourceAndTranslate(initialText);
-            }
-
-            return;
-        }
-
-        var window = new TextTranslateWindow(settings, initialText);
-        if (setOwner)
-        {
-            var main = System.Windows.Application.Current?.MainWindow;
-            if (main != null && main.Dispatcher.CheckAccess() && main.IsVisible)
-            {
-                window.Owner = main;
+                window.SetSourceAndTranslate(initialText);
             }
         }
-
-        window.Closed += (_, _) =>
+        catch (Exception ex)
         {
-            if (ReferenceEquals(_textTranslateWindow, window))
-            {
-                _textTranslateWindow = null;
-            }
-        };
-        _textTranslateWindow = window;
-        window.Show();
-        window.Activate();
+            Log.Exception($"Snip text translate window activate failed: {ex.Message}", ex, typeof(SnipController));
+        }
     }
 
     private static Dispatcher EnsureUiDispatcher()
     {
-        if (_uiDispatcher != null)
+        var existing = _uiDispatcher;
+        if (existing != null && !existing.HasShutdownStarted && !existing.HasShutdownFinished)
         {
-            return _uiDispatcher;
+            return existing;
         }
 
+        ManualResetEventSlim ready;
         lock (Gate)
         {
-            if (_uiDispatcher != null)
+            existing = _uiDispatcher;
+            if (existing != null && !existing.HasShutdownStarted && !existing.HasShutdownFinished)
             {
-                return _uiDispatcher;
+                return existing;
             }
 
-            using var ready = new ManualResetEventSlim(false);
-            var thread = new Thread(() =>
+            if (existing != null)
+            {
+                // Shutdown in progress but ShutdownUiThread / the STA exit
+                // path has not cleared the fields yet: retire this generation
+                // so a fresh STA can start. The old thread's exit cleanup is
+                // identity-guarded and will not clobber the new generation.
+                _uiDispatcher = null;
+                _uiThreadStarted = false;
+                _uiDispatcherReady = null;
+            }
+
+            if (!_uiThreadStarted)
+            {
+                _uiThreadStarted = true;
+
+                // Intentionally never disposed: a caller that times out (or a
+                // retry) may still wait on this event, and disposing it would
+                // make the STA thread's Set() / a waiter's Wait() throw
+                // ObjectDisposedException. One small event per STA generation.
+                ready = new ManualResetEventSlim(false);
+                _uiDispatcherReady = ready;
+                StartUiThread(ready);
+            }
+            else
+            {
+                ready = _uiDispatcherReady!;
+            }
+        }
+
+        // Wait outside Gate so ShutdownUiThread and other Ensure callers are
+        // not blocked behind this bootstrap, and bound the wait: a wedged STA
+        // bootstrap must not hang the host thread (Result.Action / Init)
+        // forever. On timeout the thread keeps starting in the background and
+        // the next call waits on the same event instead of spawning a rival STA.
+        if (!ready.Wait(TimeSpan.FromSeconds(10)))
+        {
+            var timeout = new TimeoutException("Snip UI thread did not become ready within 10 seconds.");
+            Log.Exception($"Snip STA bootstrap timed out: {timeout.Message}", timeout, typeof(SnipController));
+            throw timeout;
+        }
+
+        return _uiDispatcher
+            ?? throw new InvalidOperationException("Snip UI dispatcher shut down during startup.");
+    }
+
+    private static void StartUiThread(ManualResetEventSlim ready)
+    {
+        var thread = new Thread(() =>
+        {
+            Dispatcher? dispatcher = null;
+            try
             {
                 // The PowerToys Run host process may be DPI-unaware; every
                 // GetMonitorInfo/GetDpiForMonitor/cursor coordinate this plugin
@@ -277,7 +462,8 @@ public static class SnipController
                 }
 
                 // Dispatcher.CurrentDispatcher creates this thread's dispatcher.
-                _uiDispatcher = Dispatcher.CurrentDispatcher;
+                dispatcher = Dispatcher.CurrentDispatcher;
+                _uiDispatcher = dispatcher;
 
                 // ThemeManager.OnSystemThemeChanged (PowerToys host) calls
                 // Application.Current.Windows. System theme broadcasts also hit WPF
@@ -291,23 +477,65 @@ public static class SnipController
                 // second — install a Dispatcher unhandled-exception filter for that
                 // known ThemeManager affinity failure instead. GlobalHotkeyService /
                 // SnipWindow are created later via BeginInvoke after ready.Set().
-                TryCreateSnipApplicationOrFilter(_uiDispatcher);
-
+                TryCreateSnipApplicationOrFilter(dispatcher);
+            }
+            catch (Exception ex)
+            {
+                // Never let bootstrap failure escape this thread unhandled, and
+                // always release waiters (finally) so they fail fast instead of
+                // only via the 10-second timeout.
+                Log.Exception($"Snip STA bootstrap failed: {ex.Message}", ex, typeof(SnipController));
+            }
+            finally
+            {
                 ready.Set();
-                Dispatcher.Run();
+            }
 
-                // Dispatcher.Run returned (explicit shutdown). Drop our Application
-                // reference; do not touch the host Application.
+            if (dispatcher == null)
+            {
+                lock (Gate)
+                {
+                    if (ReferenceEquals(_uiDispatcherReady, ready))
+                    {
+                        _uiDispatcherReady = null;
+                        _uiThreadStarted = false;
+                    }
+                }
+
+                return;
+            }
+
+            Dispatcher.Run();
+
+            // Dispatcher.Run returned (explicit shutdown). Drop our Application
+            // reference; do not touch the host Application. Identity guards: a
+            // newer STA generation may already have replaced these fields.
+            bool wasCurrentGeneration;
+            lock (Gate)
+            {
+                wasCurrentGeneration = ReferenceEquals(_uiDispatcher, dispatcher);
+                if (wasCurrentGeneration)
+                {
+                    _uiDispatcher = null;
+                }
+
+                if (ReferenceEquals(_uiDispatcherReady, ready))
+                {
+                    _uiDispatcherReady = null;
+                    _uiThreadStarted = false;
+                }
+            }
+
+            if (wasCurrentGeneration)
+            {
                 _snipApplication = null;
                 _ownsApplication = false;
-            });
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.IsBackground = true;
-            thread.Name = "Snip-UI";
-            thread.Start();
-            ready.Wait();
-            return _uiDispatcher!;
-        }
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Name = "Snip-UI";
+        thread.Start();
     }
 
     /// <summary>
@@ -376,6 +604,8 @@ public static class SnipController
                 if (ReferenceEquals(_uiDispatcher, dispatcher))
                 {
                     _uiDispatcher = null;
+                    _uiDispatcherReady = null;
+                    _uiThreadStarted = false;
                 }
             }
         }

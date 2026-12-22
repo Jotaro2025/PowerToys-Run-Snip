@@ -25,9 +25,13 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
 /// <summary>
 /// Minimal loopback HTTP/1.1 server for the local translation engine. Binds
-/// 127.0.0.1 only, requires a bearer token, validates Host (DNS rebinding),
-/// enforces an origin allowlist, request size limits and rate limits, and
-/// supports HTTP/1.1 Keep-Alive connection reuse with bounded idle timeouts.
+/// 127.0.0.1 only, requires a bearer token in the Authorization header
+/// (never in the URL, where it would leak into logs/history), validates Host
+/// (DNS rebinding), enforces an origin allowlist, request size limits and
+/// rate limits, and supports HTTP/1.1 Keep-Alive connection reuse with
+/// bounded idle timeouts. An empty origin allowlist does not mean CORS "*":
+/// only loopback origins are echoed; other browser origins get no CORS
+/// headers (preflight is refused) and must be allowlisted explicitly.
 /// </summary>
 internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDisposable
 {
@@ -419,6 +423,8 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         string? allowOrigin = ResolveAllowOrigin(origin);
         if (origin != null && _allowedOrigins.Length > 0 && allowOrigin == null)
         {
+            // Explicit allowlist configured: foreign origins are refused
+            // outright, not merely denied CORS headers.
             await WriteJsonAsync(stream, 403, "Forbidden", "{\"error\":\"origin not allowed\"}", null, cancellationToken, keepAlive: false).ConfigureAwait(false);
             return (false, []);
         }
@@ -436,33 +442,22 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             return (keepAlive && preflightOk, bodyPrefix);
         }
 
-        var (path, queryToken) = SplitPathAndQueryToken(target);
+        string path = SplitPath(target);
 
-        if (string.Equals(method, "GET", StringComparison.Ordinal))
-        {
-            if (path.Equals("/health", StringComparison.OrdinalIgnoreCase)
+        if (string.Equals(method, "GET", StringComparison.Ordinal)
+            && (path.Equals("/health", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/__heartbeat__", StringComparison.OrdinalIgnoreCase)
-                || path.Equals("/__lbheartbeat__", StringComparison.OrdinalIgnoreCase))
-            {
-                string json = JsonSerializer.Serialize(
-                    new { status = "ok", engine = "firefoxnmt", port = Port },
-                    JsonOptions);
-                await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken, keepAlive).ConfigureAwait(false);
-                return (keepAlive, bodyPrefix);
-            }
-
-            if (path.Equals("/version", StringComparison.OrdinalIgnoreCase))
-            {
-                string json = JsonSerializer.Serialize(
-                    new { version = PluginVersionString, engine = "firefoxnmt" },
-                    JsonOptions);
-                await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken, keepAlive).ConfigureAwait(false);
-                return (keepAlive, bodyPrefix);
-            }
+                || path.Equals("/__lbheartbeat__", StringComparison.OrdinalIgnoreCase)))
+        {
+            // Unauthenticated liveness only, kept for client health probes:
+            // no engine/port/version fingerprint. Detailed health is
+            // /v1/health and /version below, behind the token.
+            await WriteJsonAsync(stream, 200, "OK", "{\"status\":\"ok\"}", allowOrigin, cancellationToken, keepAlive).ConfigureAwait(false);
+            return (keepAlive, bodyPrefix);
         }
 
-        string? deeplxPathToken = ExtractDeeplxPathToken(path);
-        if (!IsAuthorized(headers, queryToken, deeplxPathToken))
+        bool deeplxTokenPath = IsDeeplxTokenPath(path);
+        if (!IsAuthorized(headers))
         {
             await WriteJsonAsync(stream, 401, "Unauthorized", "{\"error\":\"missing or invalid bearer token\"}", allowOrigin, cancellationToken, keepAlive: false).ConfigureAwait(false);
             return (false, []);
@@ -479,6 +474,15 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
                 return (keepAlive, bodyPrefix);
             }
 
+            if (path.Equals("/version", StringComparison.OrdinalIgnoreCase))
+            {
+                string json = JsonSerializer.Serialize(
+                    new { version = PluginVersionString, engine = "firefoxnmt" },
+                    JsonOptions);
+                await WriteJsonAsync(stream, 200, "OK", json, allowOrigin, cancellationToken, keepAlive).ConfigureAwait(false);
+                return (keepAlive, bodyPrefix);
+            }
+
             if (path.Equals("/languages", StringComparison.OrdinalIgnoreCase))
             {
                 string json = JsonSerializer.Serialize(
@@ -489,7 +493,7 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             }
         }
 
-        if (!string.Equals(method, "POST", StringComparison.Ordinal) || !IsSupportedPostPath(path, deeplxPathToken))
+        if (!string.Equals(method, "POST", StringComparison.Ordinal) || !IsSupportedPostPath(path, deeplxTokenPath))
         {
             await WriteJsonAsync(stream, 404, "Not Found", "{\"error\":\"not found\"}", allowOrigin, cancellationToken, keepAlive: false).ConfigureAwait(false);
             return (false, []);
@@ -580,7 +584,7 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             return (keepAlive, bodyReader.GetRemainingBytes());
         }
 
-        var (parseError, normalizedCall) = ParseRouteTranslateCall(path, deeplxPathToken, body);
+        var (parseError, normalizedCall) = ParseRouteTranslateCall(path, deeplxTokenPath, body);
         if (parseError != null || normalizedCall == null)
         {
             int status = parseError == "too many texts" || parseError == "text too long" || parseError == "texts too large" ? 413 : 400;
@@ -721,29 +725,23 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         }
     }
 
-    private bool IsAuthorized(IReadOnlyDictionary<string, string> headers, string? queryToken, string? pathToken)
+    /// <summary>
+    /// Header-only authentication. Tokens in the query string
+    /// (<c>?token=</c>) or URL path (<c>/deeplx/{token}/translate</c>) are
+    /// deliberately not accepted: URLs leak into logs, history and referers.
+    /// The deeplx path shape still routes (see <see cref="IsDeeplxTokenPath"/>)
+    /// so migrated clients only need to add the header, but the path segment
+    /// is ignored.
+    /// </summary>
+    private bool IsAuthorized(IReadOnlyDictionary<string, string> headers)
     {
         if (_token.Length == 0)
         {
             return false;
         }
 
-        if (headers.TryGetValue("authorization", out var value) && FixedTimeTokenEquals("Bearer " + _token, value.Trim()))
-        {
-            return true;
-        }
-
-        if (!string.IsNullOrEmpty(queryToken) && FixedTimeTokenEquals(_token, queryToken.Trim()))
-        {
-            return true;
-        }
-
-        if (!string.IsNullOrEmpty(pathToken) && FixedTimeTokenEquals(_token, pathToken.Trim()))
-        {
-            return true;
-        }
-
-        return false;
+        return headers.TryGetValue("authorization", out var value)
+            && FixedTimeTokenEquals("Bearer " + _token, value.Trim());
     }
 
     private static bool FixedTimeTokenEquals(string expectedValue, string actualValue)
@@ -753,44 +751,26 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         return actual.Length == expected.Length && CryptographicOperations.FixedTimeEquals(actual, expected);
     }
 
-    private static (string Path, string? QueryToken) SplitPathAndQueryToken(string target)
+    private static string SplitPath(string target)
     {
         int q = target.IndexOf('?', StringComparison.Ordinal);
-        if (q < 0)
-        {
-            return (target, null);
-        }
-
-        string path = target[..q];
-        string query = target[(q + 1)..];
-        foreach (string part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            int eq = part.IndexOf('=', StringComparison.Ordinal);
-            if (eq > 0 && part[..eq].Equals("token", StringComparison.OrdinalIgnoreCase))
-            {
-                return (path, Uri.UnescapeDataString(part[(eq + 1)..]));
-            }
-        }
-
-        return (path, null);
+        return q < 0 ? target : target[..q];
     }
 
-    private static string? ExtractDeeplxPathToken(string path)
+    private static bool IsDeeplxTokenPath(string path)
     {
-        // Matches /deeplx/{token}/translate
+        // Matches the legacy /deeplx/{anything}/translate shape. The middle
+        // segment used to carry the token; it is no longer read (header-only
+        // auth), the shape is kept so existing client URLs still route once
+        // they send Authorization.
         const string prefix = "/deeplx/";
         const string suffix = "/translate";
-        if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+        return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
             && path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
-            && path.Length > prefix.Length + suffix.Length)
-        {
-            return path[prefix.Length..^suffix.Length];
-        }
-
-        return null;
+            && path.Length > prefix.Length + suffix.Length;
     }
 
-    private static bool IsSupportedPostPath(string path, string? deeplxPathToken)
+    private static bool IsSupportedPostPath(string path, bool deeplxTokenPath)
         => path.Equals("/v1/translate", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/translate", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/translate/batch", StringComparison.OrdinalIgnoreCase)
@@ -799,10 +779,10 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             || path.Equals("/kiss", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/deeplx", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/deeplx/translate", StringComparison.OrdinalIgnoreCase)
-            || deeplxPathToken != null
+            || deeplxTokenPath
             || path.Equals("/hcfy", StringComparison.OrdinalIgnoreCase);
 
-    private static (string? Error, RouteTranslateCall? Call) ParseRouteTranslateCall(string path, string? deeplxPathToken, byte[] body)
+    private static (string? Error, RouteTranslateCall? Call) ParseRouteTranslateCall(string path, bool deeplxTokenPath, byte[] body)
     {
         try
         {
@@ -945,7 +925,7 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
 
             if (path.Equals("/deeplx", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/deeplx/translate", StringComparison.OrdinalIgnoreCase)
-                || deeplxPathToken != null)
+                || deeplxTokenPath)
             {
                 var req = JsonSerializer.Deserialize<DeeplxRequest>(body, JsonOptions);
                 if (req == null || req.Text == null || string.IsNullOrWhiteSpace(req.TargetLang))
@@ -1073,20 +1053,33 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             || name.Equals("localhost", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// CORS origin to echo, or null for no CORS headers. With an explicit
+    /// allowlist, exact matches are echoed ("*" only when the user
+    /// configured it themselves). With an empty allowlist, only loopback
+    /// origins are echoed — never "*" — so arbitrary websites cannot read
+    /// responses (or preflight) even though the token remains the real gate;
+    /// browser-extension origins must be allowlisted explicitly.
+    /// </summary>
     private string? ResolveAllowOrigin(string? origin)
     {
-        if (_allowedOrigins.Length == 0)
-        {
-            return "*";
-        }
-
         if (string.IsNullOrEmpty(origin))
         {
             return null;
         }
 
+        if (_allowedOrigins.Length == 0)
+        {
+            return IsLoopbackOrigin(origin) ? origin : null;
+        }
+
         foreach (string allowed in _allowedOrigins)
         {
+            if (allowed == "*")
+            {
+                return "*";
+            }
+
             if (string.Equals(allowed, origin, StringComparison.OrdinalIgnoreCase))
             {
                 return origin;
@@ -1094,5 +1087,18 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         }
 
         return null;
+    }
+
+    private static bool IsLoopbackOrigin(string origin)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return false;
+        }
+
+        return uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.Equals("::1", StringComparison.OrdinalIgnoreCase);
     }
 }
