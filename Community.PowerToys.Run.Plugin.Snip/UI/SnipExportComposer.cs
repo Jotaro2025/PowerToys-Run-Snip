@@ -28,20 +28,27 @@ internal static class SnipExportComposer
     /// <param name="source">Full-resolution source (physical pixels, UI-thread owned).</param>
     /// <param name="annotations">Markup canvas whose items render on top of the crop.</param>
     /// <param name="selection">Selection in logical (DIP) coordinates.</param>
-    /// <param name="dpiScale">DIP→physical scale of the overlay.</param>
+    /// <param name="dpiScale">DIP→source-pixel scale of the overlay.</param>
+    /// <param name="sourceOriginDip">
+    /// Overlay DIP position of the source bitmap's top-left corner. Zero for a
+    /// screen capture (source covers the overlay); the centered image rect's
+    /// origin when editing an existing image. Annotations stay in overlay DIP
+    /// coordinates either way — only the crop window shifts.
+    /// </param>
     public static BitmapSource BuildResultBitmap(
         BitmapSource source,
         AnnotationCanvas annotations,
         Rect selection,
-        double dpiScale)
+        double dpiScale,
+        Point sourceOriginDip = default)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(annotations);
 
         // Selection is in logical (DIP) coords; the source bitmap is physical pixels.
         double dpi = dpiScale;
-        int x = (int)Math.Round(selection.X * dpi);
-        int y = (int)Math.Round(selection.Y * dpi);
+        int x = Math.Max(0, (int)Math.Round((selection.X - sourceOriginDip.X) * dpi));
+        int y = Math.Max(0, (int)Math.Round((selection.Y - sourceOriginDip.Y) * dpi));
         int w = (int)Math.Round(selection.Width * dpi);
         int h = (int)Math.Round(selection.Height * dpi);
         w = Math.Max(1, Math.Min(w, source.PixelWidth - x));

@@ -174,7 +174,7 @@
     <value>Save Screenshot</value>
   </data>
   <data name="save_dialog_filter" xml:space="preserve">
-    <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|BMP (*.bmp)|*.bmp</value>
+    <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp</value>
   </data>
   <data name="tip_ocr" xml:space="preserve">
     <value>Extract text (OCR)</value>
@@ -582,10 +582,10 @@
     <value>Open the Snip settings window (hotkey, translator, about)</value>
   </data>
   <data name="opt_hotkey_label" xml:space="preserve">
-    <value>Global hotkey</value>
+    <value>Region snip hotkey</value>
   </data>
   <data name="opt_hotkey_desc" xml:space="preserve">
-    <value>Start a region snip without typing in Run. Leave empty to disable (default). Example: Ctrl+Shift+S. Works while the plugin is loaded; does not replace the PowerToys Run launcher hotkey.</value>
+    <value>Global hotkey for this action, active while the plugin is loaded. Leave empty to disable (default). Example: Ctrl+Shift+S. The same combination cannot be assigned to two Snip actions; combinations owned by other apps or PowerToys cannot be detected in advance and are reported if registration fails.</value>
   </data>
   <data name="opt_hotkey_placeholder" xml:space="preserve">
     <value>Empty = disabled (e.g. Ctrl+Shift+S)</value>
@@ -633,13 +633,13 @@
     <value>Browse…</value>
   </data>
   <data name="settings_hotkey_hint" xml:space="preserve">
-    <value>Click the box and press a modifier combination (Ctrl / Alt / Shift / Win + key). Empty means disabled so Snip does not steal keys unexpectedly.</value>
+    <value>Click a box and press a modifier combination (Ctrl / Alt / Shift / Win + key); Backspace/Delete or Clear disables that action. Each action is independent and empty means disabled, so Snip does not steal keys unexpectedly.</value>
   </data>
   <data name="settings_hotkey_clear" xml:space="preserve">
     <value>Clear</value>
   </data>
   <data name="settings_hotkey_disabled" xml:space="preserve">
-    <value>Hotkey disabled (default). Set one to start snip without typing snip in Run.</value>
+    <value>All hotkeys disabled (default). Set one to trigger Snip without typing in Run.</value>
   </data>
   <data name="settings_hotkey_current" xml:space="preserve">
     <value>Current: {0}</value>
@@ -1082,5 +1082,215 @@
   </data>
   <data name="settings_local_api_copied_url" xml:space="preserve">
     <value>Endpoint URL copied to clipboard.</value>
+  </data>
+  <data name="cmd_clipboard_title" xml:space="preserve">
+    <value>Edit Clipboard Image</value>
+  </data>
+  <data name="cmd_clipboard_subtitle" xml:space="preserve">
+    <value>Annotate, OCR, translate, pin, copy or save the image on the clipboard (or type "snip paste")</value>
+  </data>
+  <data name="cmd_open_file_title" xml:space="preserve">
+    <value>Open Image File…</value>
+  </data>
+  <data name="cmd_open_file_subtitle" xml:space="preserve">
+    <value>Edit a PNG, JPEG, WebP or BMP file (or type "snip open &lt;path&gt;")</value>
+  </data>
+  <data name="open_image_dialog_title" xml:space="preserve">
+    <value>Open Image</value>
+  </data>
+  <data name="open_image_dialog_filter" xml:space="preserve">
+    <value>Image files (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|All files (*.*)|*.*</value>
+  </data>
+  <data name="msg_no_clipboard_image" xml:space="preserve">
+    <value>No image on the clipboard</value>
+  </data>
+  <data name="msg_image_unsupported" xml:space="preserve">
+    <value>Unsupported image format (PNG, JPEG, WebP or BMP only)</value>
+  </data>
+  <data name="msg_image_too_large" xml:space="preserve">
+    <value>Image is too large to edit</value>
+  </data>
+  <data name="msg_image_unreadable" xml:space="preserve">
+    <value>Could not read the image file</value>
+  </data>
+  <data name="cmd_history_title" xml:space="preserve">
+    <value>Screenshot History</value>
+  </data>
+  <data name="cmd_history_subtitle" xml:space="preserve">
+    <value>Reopen recent screenshots to edit, copy, save, pin or delete (or type "snip history")</value>
+  </data>
+  <data name="opt_history_label" xml:space="preserve">
+    <value>Keep screenshot history</value>
+  </data>
+  <data name="opt_history_desc" xml:space="preserve">
+    <value>Confirmed, saved or copied images are kept locally (most recent 50, up to 200 MB) so they can be reopened and re-edited. Stored DPAPI-encrypted under LocalAppData only, never synced. Turning this off stops new recording; existing history stays until you clear it below.</value>
+  </data>
+  <data name="settings_history_clear" xml:space="preserve">
+    <value>Clear screenshot history</value>
+  </data>
+  <data name="settings_history_cleared" xml:space="preserve">
+    <value>Screenshot history cleared.</value>
+  </data>
+  <data name="settings_history_count" xml:space="preserve">
+    <value>{0} screenshots in history.</value>
+  </data>
+  <data name="history_window_title" xml:space="preserve">
+    <value>Screenshot History</value>
+  </data>
+  <data name="history_empty" xml:space="preserve">
+    <value>No screenshots yet. Confirmed, saved or copied images will appear here.</value>
+  </data>
+  <data name="history_disabled_hint" xml:space="preserve">
+    <value>Screenshot history is turned off in settings; existing entries are kept until cleared.</value>
+  </data>
+  <data name="history_clear_all" xml:space="preserve">
+    <value>Clear all</value>
+  </data>
+  <data name="history_drop_hint" xml:space="preserve">
+    <value>Drop an image file here to edit it</value>
+  </data>
+  <data name="history_action_edit" xml:space="preserve">
+    <value>Edit</value>
+  </data>
+  <data name="history_action_copy" xml:space="preserve">
+    <value>Copy</value>
+  </data>
+  <data name="history_action_save" xml:space="preserve">
+    <value>Save…</value>
+  </data>
+  <data name="history_action_pin" xml:space="preserve">
+    <value>Pin</value>
+  </data>
+  <data name="history_action_delete" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="history_source_capture" xml:space="preserve">
+    <value>Screenshot</value>
+  </data>
+  <data name="history_source_clipboard" xml:space="preserve">
+    <value>Clipboard</value>
+  </data>
+  <data name="history_source_file" xml:space="preserve">
+    <value>File</value>
+  </data>
+  <data name="history_source_history" xml:space="preserve">
+    <value>History</value>
+  </data>
+  <data name="msg_history_entry_unavailable" xml:space="preserve">
+    <value>This history entry is no longer available</value>
+  </data>
+  <data name="cmd_repeat_title" xml:space="preserve">
+    <value>Repeat Last Selection</value>
+  </data>
+  <data name="cmd_repeat_subtitle" xml:space="preserve">
+    <value>Capture the same region as last time, pre-selected (or type "snip repeat")</value>
+  </data>
+  <data name="msg_no_last_selection" xml:space="preserve">
+    <value>No previous selection to repeat yet — starting a region snip</value>
+  </data>
+  <data name="aspect_free" xml:space="preserve">
+    <value>Free</value>
+  </data>
+  <data name="tip_aspect_ratio" xml:space="preserve">
+    <value>Aspect ratio: {0} (click or press R to cycle Free / 16:9 / 4:3 / 1:1; hold Shift while dragging for 1:1)</value>
+  </data>
+  <data name="aspect_locked_hint" xml:space="preserve">
+    <value>{0} locked — drag to select, R to change</value>
+  </data>
+  <data name="opt_hotkey_fullscreen_label" xml:space="preserve">
+    <value>Full-screen hotkey</value>
+  </data>
+  <data name="opt_hotkey_window_label" xml:space="preserve">
+    <value>Active-window hotkey</value>
+  </data>
+  <data name="opt_hotkey_history_label" xml:space="preserve">
+    <value>Screenshot history hotkey</value>
+  </data>
+  <data name="opt_hotkey_clipboard_label" xml:space="preserve">
+    <value>Edit clipboard image hotkey</value>
+  </data>
+  <data name="opt_hotkey_repeat_label" xml:space="preserve">
+    <value>Repeat last selection hotkey</value>
+  </data>
+  <data name="settings_hotkey_conflict" xml:space="preserve">
+    <value>{0} and {1} use the same hotkey ({2}).</value>
+  </data>
+  <data name="settings_hotkey_invalid_action" xml:space="preserve">
+    <value>{0}: {1}</value>
+  </data>
+  <data name="settings_hotkey_external_note" xml:space="preserve">
+    <value>Combinations already used by other apps or PowerToys itself cannot be detected here; if registration fails you will get a notification after saving.</value>
+  </data>
+  <data name="opt_filename_template_label" xml:space="preserve">
+    <value>Save file name template</value>
+  </data>
+  <data name="opt_filename_template_desc" xml:space="preserve">
+    <value>Placeholders: {date} {time} {datetime} {ms} {width} {height} {seq} (or {seq:000}). Empty keeps snapshot_yyyyMMdd_HHmmss_fff. Invalid characters become _; name collisions get the next sequence/suffix and never overwrite.</value>
+  </data>
+  <data name="opt_jpeg_quality_label" xml:space="preserve">
+    <value>JPEG quality (1-100)</value>
+  </data>
+  <data name="opt_jpeg_quality_desc" xml:space="preserve">
+    <value>Quality used when saving as JPEG. Higher is larger and sharper.</value>
+  </data>
+  <data name="settings_section_export" xml:space="preserve">
+    <value>Save &amp; export</value>
+  </data>
+  <data name="settings_filename_preview" xml:space="preserve">
+    <value>Preview: {0}</value>
+  </data>
+  <data name="msg_webp_unavailable" xml:space="preserve">
+    <value>WebP saving is unavailable: no WebP encoder is registered on this system (Windows ships only a WebP decoder). Save as PNG or JPEG instead.</value>
+  </data>
+  <data name="color_picker_title" xml:space="preserve">
+    <value>Custom color</value>
+  </data>
+  <data name="color_picker_ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="color_picker_palette" xml:space="preserve">
+    <value>Palette</value>
+  </data>
+  <data name="color_picker_recent" xml:space="preserve">
+    <value>Recent</value>
+  </data>
+  <data name="tip_custom_color" xml:space="preserve">
+    <value>Custom color...</value>
+  </data>
+  <data name="tip_text_background" xml:space="preserve">
+    <value>Text background</value>
+  </data>
+  <data name="opt_text_bg_label" xml:space="preserve">
+    <value>Text annotation background</value>
+  </data>
+  <data name="opt_text_bg_desc" xml:space="preserve">
+    <value>Draw a rounded background behind text annotations. Toggle it in the toolbar too.</value>
+  </data>
+  <data name="opt_text_bg_color_label" xml:space="preserve">
+    <value>Text background color (#RRGGBB)</value>
+  </data>
+  <data name="opt_text_bg_opacity_label" xml:space="preserve">
+    <value>Text background opacity (%)</value>
+  </data>
+  <data name="settings_section_annotation" xml:space="preserve">
+    <value>Annotation</value>
+  </data>
+  <data name="opt_beautify_label" xml:space="preserve">
+    <value>Beautify exported image</value>
+  </data>
+  <data name="opt_beautify_desc" xml:space="preserve">
+    <value>Add padding, rounded corners and a shadow. Applies to confirm / copy / save (including auto-save and history); OCR, image translate and pinning keep exact pixels.</value>
+  </data>
+  <data name="opt_beautify_padding_label" xml:space="preserve">
+    <value>Beautify padding (px)</value>
+  </data>
+  <data name="opt_beautify_radius_label" xml:space="preserve">
+    <value>Beautify corner radius (px)</value>
+  </data>
+  <data name="opt_beautify_shadow_label" xml:space="preserve">
+    <value>Beautify shadow</value>
+  </data>
+  <data name="opt_beautify_bg_label" xml:space="preserve">
+    <value>Beautify background (#RRGGBB, empty = transparent)</value>
   </data>
 </root>

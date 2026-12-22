@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
@@ -33,12 +34,25 @@ public sealed partial class SnipSettingsWindow : Window
     private readonly SnipSettings _draft;
 
     private TextBox _saveDir = null!;
+    private TextBox _fileNameTemplate = null!;
+    private TextBlock _fileNamePreview = null!;
+    private TextBox _jpegQuality = null!;
+    private CheckBox _textBackground = null!;
+    private TextBox _textBackgroundColor = null!;
+    private TextBox _textBackgroundOpacity = null!;
+    private CheckBox _beautify = null!;
+    private TextBox _beautifyPadding = null!;
+    private TextBox _beautifyRadius = null!;
+    private CheckBox _beautifyShadow = null!;
+    private TextBox _beautifyBackground = null!;
     private CheckBox _copyAfter = null!;
     private CheckBox _autoSave = null!;
+    private CheckBox _historyEnabled = null!;
+    private TextBlock _historyStatus = null!;
     private TextBox _delayMs = null!;
     private TextBox _scrollIntervalMs = null!;
     private TextBox _scrollMaxTiles = null!;
-    private TextBox _hotkeyBox = null!;
+    private readonly Dictionary<HotkeyAction, TextBox> _hotkeyBoxes = new();
     private TextBlock _hotkeyStatus = null!;
     private ComboBox _provider = null!;
     private TextBox _targetLang = null!;

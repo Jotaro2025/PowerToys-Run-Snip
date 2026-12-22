@@ -141,6 +141,11 @@ internal sealed class MagnifierHud
     /// is false (a selection exists and the user is not dragging), only the sample
     /// state updates and the HUD stays hidden.
     /// </summary>
+    /// <param name="sourceOriginDip">
+    /// Overlay DIP position of the source bitmap's top-left corner (zero for a
+    /// capture; the image rect origin when editing an existing image). The HUD
+    /// itself is still placed at <paramref name="dipPoint"/> in overlay coords.
+    /// </param>
     public unsafe void UpdateAt(
         WriteableBitmap source,
         double dpiScale,
@@ -148,7 +153,8 @@ internal sealed class MagnifierHud
         bool showGrid,
         Rect dragSelection,
         bool dragging,
-        Rect monitorArea)
+        Rect monitorArea,
+        Point sourceOriginDip = default)
     {
         if (source == null || _gridBitmap == null || source.IsFrozen || _gridBitmap.IsFrozen)
         {
@@ -163,8 +169,8 @@ internal sealed class MagnifierHud
             return;
         }
 
-        int px = Math.Clamp((int)Math.Round(dipPoint.X * dpiScale), 0, sw - 1);
-        int py = Math.Clamp((int)Math.Round(dipPoint.Y * dpiScale), 0, sh - 1);
+        int px = Math.Clamp((int)Math.Round((dipPoint.X - sourceOriginDip.X) * dpiScale), 0, sw - 1);
+        int py = Math.Clamp((int)Math.Round((dipPoint.Y - sourceOriginDip.Y) * dpiScale), 0, sh - 1);
 
         source.Lock();
         _gridBitmap.Lock();

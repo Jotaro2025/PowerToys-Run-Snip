@@ -139,6 +139,15 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public string ActiveTool { get; set; } = ToolIds.Rect;
 
+    /// <summary>Whether new/edited text annotations capture a rounded background.</summary>
+    public bool TextBackgroundEnabled { get; set; }
+
+    /// <summary>Background color captured by new/edited text annotations.</summary>
+    public Color TextBackgroundColor { get; set; } = Colors.Black;
+
+    /// <summary>Background opacity (0-1) captured by new/edited text annotations.</summary>
+    public double TextBackgroundOpacity { get; set; } = 0.55;
+
     public System.Windows.Media.Imaging.WriteableBitmap? SourceBitmap { get; set; }
 
     /// <summary>Offset of the source bitmap inside this canvas (logical units).</summary>
@@ -503,6 +512,29 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                 break;
             case TextAnnotation t:
                 {
+                    if (t.BackgroundColor is Color background)
+                    {
+                        var ftMeasure = new FormattedText(
+                            t.Text,
+                            CultureInfo.CurrentCulture,
+                            FlowDirection.LeftToRight,
+                            TextTypeface,
+                            t.FontSize,
+                            Brushes.White,
+                            1.0);
+                        var bgRect = new Rect(
+                            t.Origin.X - 4,
+                            t.Origin.Y - 2,
+                            ftMeasure.Width + 8,
+                            ftMeasure.Height + 4);
+                        var bgColor = Color.FromArgb(
+                            (byte)Math.Round(Math.Clamp(t.BackgroundOpacity, 0, 1) * 255),
+                            background.R,
+                            background.G,
+                            background.B);
+                        drawingContext.DrawRoundedRectangle(GetFrozenBrush(bgColor), null, bgRect, 4, 4);
+                    }
+
                     var ft = new FormattedText(
                         t.Text,
                         CultureInfo.CurrentCulture,

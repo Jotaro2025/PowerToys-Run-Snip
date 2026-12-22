@@ -24,10 +24,20 @@ public partial class Main
     private const string OptionCopyAfterCapture = "CopyAfterCapture";
     private const string OptionNotifyOnCopy = "NotifyOnCopy";
     private const string OptionAutoSaveAfterCapture = "AutoSaveAfterCapture";
+    private const string OptionFileNameTemplate = "FileNameTemplate";
+    private const string OptionJpegQuality = "JpegQuality";
+    private const string OptionTextBackgroundEnabled = "TextBackgroundEnabled";
+    private const string OptionTextBackgroundColorHex = "TextBackgroundColorHex";
+    private const string OptionTextBackgroundOpacityPercent = "TextBackgroundOpacityPercent";
+    private const string OptionBeautifyEnabled = "BeautifyEnabled";
+    private const string OptionBeautifyPadding = "BeautifyPadding";
+    private const string OptionBeautifyCornerRadius = "BeautifyCornerRadius";
+    private const string OptionBeautifyShadow = "BeautifyShadow";
+    private const string OptionBeautifyBackgroundColorHex = "BeautifyBackgroundColorHex";
+    private const string OptionHistoryEnabled = "HistoryEnabled";
     private const string OptionCaptureDelayMs = "CaptureDelayMs";
     private const string OptionScrollIntervalMs = "ScrollIntervalMs";
     private const string OptionScrollMaxTiles = "ScrollMaxTiles";
-    private const string OptionGlobalHotkey = "GlobalHotkey";
     private const string OptionTranslatorProvider = "TranslatorProvider";
     private const string OptionOcrBackend = "OcrBackend";
     private const string OptionPrewarmOcrOnCapture = "PrewarmOcrOnCapture";
@@ -82,6 +92,107 @@ public partial class Main
         },
         new PluginAdditionalOption()
         {
+            Key = OptionFileNameTemplate,
+            DisplayLabel = Properties.Resources.opt_filename_template_label,
+            DisplayDescription = Properties.Resources.opt_filename_template_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+            TextValue = _settings.FileNameTemplate,
+            PlaceholderText = Services.FileNameTemplate.DefaultTemplate,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionJpegQuality,
+            DisplayLabel = Properties.Resources.opt_jpeg_quality_label,
+            DisplayDescription = Properties.Resources.opt_jpeg_quality_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+            NumberValue = _settings.JpegQuality,
+            NumberBoxMin = 1,
+            NumberBoxMax = 100,
+            NumberBoxSmallChange = 1,
+            NumberBoxLargeChange = 10,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionTextBackgroundEnabled,
+            DisplayLabel = Properties.Resources.opt_text_bg_label,
+            DisplayDescription = Properties.Resources.opt_text_bg_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+            Value = _settings.TextBackgroundEnabled,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionTextBackgroundColorHex,
+            DisplayLabel = Properties.Resources.opt_text_bg_color_label,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+            TextValue = _settings.TextBackgroundColorHex,
+            PlaceholderText = "#000000",
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionTextBackgroundOpacityPercent,
+            DisplayLabel = Properties.Resources.opt_text_bg_opacity_label,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+            NumberValue = _settings.TextBackgroundOpacityPercent,
+            NumberBoxMin = 0,
+            NumberBoxMax = 100,
+            NumberBoxSmallChange = 5,
+            NumberBoxLargeChange = 10,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionBeautifyEnabled,
+            DisplayLabel = Properties.Resources.opt_beautify_label,
+            DisplayDescription = Properties.Resources.opt_beautify_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+            Value = _settings.BeautifyEnabled,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionBeautifyPadding,
+            DisplayLabel = Properties.Resources.opt_beautify_padding_label,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+            NumberValue = _settings.BeautifyPadding,
+            NumberBoxMin = 0,
+            NumberBoxMax = 256,
+            NumberBoxSmallChange = 4,
+            NumberBoxLargeChange = 16,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionBeautifyCornerRadius,
+            DisplayLabel = Properties.Resources.opt_beautify_radius_label,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+            NumberValue = _settings.BeautifyCornerRadius,
+            NumberBoxMin = 0,
+            NumberBoxMax = 64,
+            NumberBoxSmallChange = 2,
+            NumberBoxLargeChange = 8,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionBeautifyShadow,
+            DisplayLabel = Properties.Resources.opt_beautify_shadow_label,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+            Value = _settings.BeautifyShadow,
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionBeautifyBackgroundColorHex,
+            DisplayLabel = Properties.Resources.opt_beautify_bg_label,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+            TextValue = _settings.BeautifyBackgroundColorHex,
+            PlaceholderText = "#FFFFFF",
+        },
+        new PluginAdditionalOption()
+        {
+            Key = OptionHistoryEnabled,
+            DisplayLabel = Properties.Resources.opt_history_label,
+            DisplayDescription = Properties.Resources.opt_history_desc,
+            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+            Value = _settings.HistoryEnabled,
+        },
+        new PluginAdditionalOption()
+        {
             Key = OptionCaptureDelayMs,
             DisplayLabel = Properties.Resources.opt_delay_label,
             DisplayDescription = Properties.Resources.opt_delay_desc,
@@ -125,15 +236,12 @@ public partial class Main
             TextValue = UiLanguageHelper.ToPersistedValue(_settings.UiLanguage),
             PlaceholderText = "system | en | zh-CN",
         },
-        new PluginAdditionalOption()
-        {
-            Key = OptionGlobalHotkey,
-            DisplayLabel = Properties.Resources.opt_hotkey_label,
-            DisplayDescription = Properties.Resources.opt_hotkey_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.GlobalHotkey,
-            PlaceholderText = Properties.Resources.opt_hotkey_placeholder,
-        },
+        HotkeyOption(HotkeyAction.Region),
+        HotkeyOption(HotkeyAction.FullScreen),
+        HotkeyOption(HotkeyAction.ActiveWindow),
+        HotkeyOption(HotkeyAction.History),
+        HotkeyOption(HotkeyAction.ClipboardEdit),
+        HotkeyOption(HotkeyAction.RepeatLastSelection),
 
         new PluginAdditionalOption()
         {
@@ -296,6 +404,17 @@ public partial class Main
         },
     };
 
+    /// <summary>One global-hotkey textbox option (empty = that action disabled).</summary>
+    private PluginAdditionalOption HotkeyOption(HotkeyAction action) => new PluginAdditionalOption()
+    {
+        Key = HotkeyBindings.OptionKey(action),
+        DisplayLabel = HotkeyBindings.Label(action),
+        DisplayDescription = Properties.Resources.opt_hotkey_desc,
+        PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+        TextValue = HotkeyBindings.Get(_settings, action),
+        PlaceholderText = Properties.Resources.opt_hotkey_placeholder,
+    };
+
     public Control CreateSettingPanel()
     {
         // Prefer Run → Settings command + AdditionalOptions on the PowerToys page.
@@ -315,6 +434,27 @@ public partial class Main
         _settings.CopyAfterCapture = options.FirstOrDefault(x => x.Key == OptionCopyAfterCapture)?.Value ?? true;
         _settings.NotifyOnCopy = options.FirstOrDefault(x => x.Key == OptionNotifyOnCopy)?.Value ?? false;
         _settings.AutoSaveAfterCapture = options.FirstOrDefault(x => x.Key == OptionAutoSaveAfterCapture)?.Value ?? false;
+
+        // Missing options (settings from an older version) keep current values.
+        var fileNameTemplate = options.FirstOrDefault(x => x.Key == OptionFileNameTemplate)?.TextValue;
+        if (fileNameTemplate != null)
+        {
+            _settings.FileNameTemplate = fileNameTemplate.Trim();
+        }
+
+        var jpegQuality = options.FirstOrDefault(x => x.Key == OptionJpegQuality)?.NumberValue;
+        if (jpegQuality.HasValue)
+        {
+            _settings.JpegQuality = (int)Math.Clamp(jpegQuality.Value, 1, 100);
+        }
+
+        // Missing option (settings written by an older version) keeps the
+        // current value, which defaults to on for a fresh install.
+        var historyOpt = options.FirstOrDefault(x => x.Key == OptionHistoryEnabled);
+        if (historyOpt != null)
+        {
+            _settings.HistoryEnabled = historyOpt.Value;
+        }
 
         var delay = options.FirstOrDefault(x => x.Key == OptionCaptureDelayMs)?.NumberValue;
         if (delay.HasValue && delay.Value >= 0)
@@ -344,14 +484,88 @@ public partial class Main
             _settings.LastStrokeColorHex = strokeHex.Trim();
         }
 
+        // Hidden editor-owned option (recent custom colors); absent in
+        // settings from older versions, which simply means none yet.
+        var recentColors = options.FirstOrDefault(x => x.Key == "RecentColors")?.TextValue;
+        if (recentColors != null)
+        {
+            _settings.RecentColors = recentColors;
+        }
+
+        var textBgEnabled = options.FirstOrDefault(x => x.Key == OptionTextBackgroundEnabled);
+        if (textBgEnabled != null)
+        {
+            _settings.TextBackgroundEnabled = textBgEnabled.Value;
+        }
+
+        var textBgColor = options.FirstOrDefault(x => x.Key == OptionTextBackgroundColorHex)?.TextValue;
+        if (!string.IsNullOrWhiteSpace(textBgColor))
+        {
+            _settings.TextBackgroundColorHex = textBgColor.Trim();
+        }
+
+        var textBgOpacity = options.FirstOrDefault(x => x.Key == OptionTextBackgroundOpacityPercent)?.NumberValue;
+        if (textBgOpacity.HasValue)
+        {
+            _settings.TextBackgroundOpacityPercent = (int)Math.Clamp(textBgOpacity.Value, 0, 100);
+        }
+
+        var beautifyEnabled = options.FirstOrDefault(x => x.Key == OptionBeautifyEnabled);
+        if (beautifyEnabled != null)
+        {
+            _settings.BeautifyEnabled = beautifyEnabled.Value;
+        }
+
+        var beautifyPadding = options.FirstOrDefault(x => x.Key == OptionBeautifyPadding)?.NumberValue;
+        if (beautifyPadding.HasValue)
+        {
+            _settings.BeautifyPadding = (int)Math.Clamp(beautifyPadding.Value, 0, 256);
+        }
+
+        var beautifyRadius = options.FirstOrDefault(x => x.Key == OptionBeautifyCornerRadius)?.NumberValue;
+        if (beautifyRadius.HasValue)
+        {
+            _settings.BeautifyCornerRadius = (int)Math.Clamp(beautifyRadius.Value, 0, 64);
+        }
+
+        var beautifyShadow = options.FirstOrDefault(x => x.Key == OptionBeautifyShadow);
+        if (beautifyShadow != null)
+        {
+            _settings.BeautifyShadow = beautifyShadow.Value;
+        }
+
+        var beautifyBg = options.FirstOrDefault(x => x.Key == OptionBeautifyBackgroundColorHex)?.TextValue;
+        if (beautifyBg != null)
+        {
+            _settings.BeautifyBackgroundColorHex = beautifyBg.Trim();
+        }
+
         var strokeWidth = options.FirstOrDefault(x => x.Key == "LastStrokeWidth")?.NumberValue;
         if (strokeWidth.HasValue && strokeWidth.Value > 0)
         {
             _settings.LastStrokeWidth = Math.Clamp(strokeWidth.Value, 1.0, 24.0);
         }
 
-        var hotkey = options.FirstOrDefault(x => x.Key == OptionGlobalHotkey)?.TextValue;
-        _settings.GlobalHotkey = hotkey != null ? HotkeyParser.Normalize(hotkey) : string.Empty;
+        // Hidden option written by the capture flow (repeat last selection);
+        // absent in settings from older versions, which simply means none yet.
+        var lastSelection = options.FirstOrDefault(x => x.Key == "LastSelection")?.TextValue;
+        if (lastSelection != null)
+        {
+            _settings.LastSelection = lastSelection;
+            SnipController.SeedLastSelection(lastSelection);
+        }
+
+        // Missing option (settings written by an older version without the
+        // per-action hotkeys) keeps the current value instead of clearing it;
+        // a present-but-empty option is an explicit disable.
+        foreach (var action in HotkeyBindings.All)
+        {
+            var hotkey = options.FirstOrDefault(x => x.Key == HotkeyBindings.OptionKey(action))?.TextValue;
+            if (hotkey != null)
+            {
+                HotkeyBindings.Set(_settings, action, HotkeyParser.Normalize(hotkey));
+            }
+        }
 
         // PaddleOCR is the only engine: a legacy persisted OcrEngine value
         // is no longer read, and any in-memory legacy value is migrated

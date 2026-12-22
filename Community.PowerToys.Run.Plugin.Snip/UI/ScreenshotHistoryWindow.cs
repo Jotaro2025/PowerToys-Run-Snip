@@ -1,0 +1,404 @@
+// Copyright (c) Microsoft Corporation
+// The Microsoft Corporation licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for more information.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+using Community.PowerToys.Run.Plugin.Snip.Models;
+using Community.PowerToys.Run.Plugin.Snip.Services;
+using Wox.Plugin.Logger;
+
+namespace Community.PowerToys.Run.Plugin.Snip.UI;
+
+/// <summary>
+/// Screenshot-history window: recent confirmed/saved/copied images with
+/// thumbnails, each reopenable in the editor or copyable / savable / pinnable /
+/// deletable without re-capturing. Thumbnails are decrypted in memory only —
+/// no plaintext image files are written for display. Dropping an image file
+/// onto the window opens it in the editor.
+/// </summary>
+public sealed class ScreenshotHistoryWindow : Window
+{
+    private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
+    private readonly SnipSettings _settings;
+    private readonly Action<string, string> _notify;
+    private readonly StackPanel _list = new StackPanel();
+    private readonly TextBlock _status = new TextBlock();
+    private int _refreshGeneration;
+
+    public ScreenshotHistoryWindow(SnipSettings settings, Action<string, string> notify)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+        _settings = settings.Clone();
+        _notify = notify;
+
+        Title = Properties.Resources.history_window_title;
+        Width = 680;
+        Height = 560;
+        MinWidth = 480;
+        MinHeight = 320;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        ShowInTaskbar = true;
+        AllowDrop = true;
+        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+        FontSize = 13;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
+        _theme.ApplyWindowChrome(this);
+
+        var root = new Grid { Margin = new Thickness(14) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var clearAll = _theme.CreateSecondaryButton(Properties.Resources.history_clear_all);
+        clearAll.Click += (_, _) =>
+        {
+            ScreenshotHistoryStore.Default.Clear();
+            SafeFireAndForget.Run(() => RefreshAsync(), "ScreenshotHistoryWindow.RefreshAsync (clear)", typeof(ScreenshotHistoryWindow));
+        };
+        DockPanel.SetDock(clearAll, Dock.Right);
+        header.Children.Add(clearAll);
+        header.Children.Add(new TextBlock
+        {
+            Text = Properties.Resources.history_drop_hint,
+            Foreground = _theme.TextSecondary,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        Grid.SetRow(header, 0);
+        root.Children.Add(header);
+
+        var scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = _list,
+        };
+        Grid.SetRow(scroll, 1);
+        root.Children.Add(scroll);
+
+        _status.Foreground = _theme.TextSecondary;
+        _status.Margin = new Thickness(0, 8, 0, 0);
+        _status.TextWrapping = TextWrapping.Wrap;
+        Grid.SetRow(_status, 2);
+        root.Children.Add(_status);
+
+        Content = root;
+
+        DragOver += OnDragOver;
+        Drop += OnDrop;
+        Loaded += (_, _) =>
+            SafeFireAndForget.Run(() => RefreshAsync(), "ScreenshotHistoryWindow.RefreshAsync (loaded)", typeof(ScreenshotHistoryWindow));
+
+        // Returning from the editor may have recorded a new entry.
+        Activated += (_, _) =>
+            SafeFireAndForget.Run(() => RefreshAsync(), "ScreenshotHistoryWindow.RefreshAsync (activated)", typeof(ScreenshotHistoryWindow));
+    }
+
+    private async Task RefreshAsync()
+    {
+        int generation = ++_refreshGeneration;
+        var rows = await Task.Run(() =>
+        {
+            var store = ScreenshotHistoryStore.Default;
+            return store.List()
+                .Select(entry => (Entry: entry, Thumbnail: DecodeThumbnail(store.GetThumbnailPng(entry.Id))))
+                .ToList();
+        }).ConfigureAwait(true);
+
+        if (generation != _refreshGeneration || !IsLoaded)
+        {
+            return;
+        }
+
+        _list.Children.Clear();
+        if (rows.Count == 0)
+        {
+            _list.Children.Add(new TextBlock
+            {
+                Text = Properties.Resources.history_empty,
+                Foreground = _theme.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 12, 4, 0),
+            });
+        }
+
+        foreach (var (entry, thumbnail) in rows)
+        {
+            _list.Children.Add(BuildRow(entry, thumbnail));
+        }
+
+        _status.Text = _settings.HistoryEnabled
+            ? string.Empty
+            : Properties.Resources.history_disabled_hint;
+    }
+
+    private UIElement BuildRow(ScreenshotHistoryEntry entry, BitmapSource? thumbnail)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var thumbHost = new Border
+        {
+            Background = _theme.SubCardBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Height = 76,
+            Child = new Image
+            {
+                Source = thumbnail,
+                Stretch = Stretch.Uniform,
+                StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        thumbHost.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount == 2)
+            {
+                EditEntry(entry);
+            }
+        };
+        Grid.SetColumn(thumbHost, 0);
+        grid.Children.Add(thumbHost);
+
+        string meta = string.Create(
+            CultureInfo.CurrentCulture,
+            $"{entry.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm} · {entry.PixelWidth}×{entry.PixelHeight} · {FormatSize(entry.ByteSize)} · {OriginLabel(entry.Origin)}");
+        var metaText = new TextBlock
+        {
+            Text = meta,
+            Foreground = _theme.TextPrimary,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 12, 0),
+        };
+        Grid.SetColumn(metaText, 1);
+        grid.Children.Add(metaText);
+
+        var actions = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = 210,
+        };
+        actions.Children.Add(ActionButton(Properties.Resources.history_action_edit, () => EditEntry(entry)));
+        actions.Children.Add(ActionButton(
+            Properties.Resources.history_action_copy,
+            () => SafeFireAndForget.Run(() => CopyEntryAsync(entry), "ScreenshotHistoryWindow.CopyEntryAsync", typeof(ScreenshotHistoryWindow))));
+        actions.Children.Add(ActionButton(
+            Properties.Resources.history_action_save,
+            () => SafeFireAndForget.Run(() => SaveEntryAsync(entry), "ScreenshotHistoryWindow.SaveEntryAsync", typeof(ScreenshotHistoryWindow))));
+        actions.Children.Add(ActionButton(
+            Properties.Resources.history_action_pin,
+            () => SafeFireAndForget.Run(() => PinEntryAsync(entry), "ScreenshotHistoryWindow.PinEntryAsync", typeof(ScreenshotHistoryWindow))));
+        actions.Children.Add(ActionButton(Properties.Resources.history_action_delete, () =>
+        {
+            ScreenshotHistoryStore.Default.Delete(entry.Id);
+            SafeFireAndForget.Run(() => RefreshAsync(), "ScreenshotHistoryWindow.RefreshAsync (delete)", typeof(ScreenshotHistoryWindow));
+        }));
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(actions);
+
+        return new Border
+        {
+            Background = _theme.CardBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8),
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = grid,
+        };
+    }
+
+    private Button ActionButton(string text, Action onClick)
+    {
+        var button = _theme.CreateSecondaryButton(text);
+        button.Margin = new Thickness(0, 0, 6, 6);
+        button.Padding = new Thickness(10, 4, 10, 4);
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private void EditEntry(ScreenshotHistoryEntry entry)
+        => SnipController.StartHistoryEntryEdit(_settings.Clone(), _notify, entry.Id);
+
+    private async Task CopyEntryAsync(ScreenshotHistoryEntry entry)
+    {
+        var (bitmap, png) = await LoadEntryImageAsync(entry).ConfigureAwait(true);
+        if (bitmap == null || png == null)
+        {
+            _notify(Properties.Resources.msg_history_entry_unavailable, string.Empty);
+            return;
+        }
+
+        await ClipboardService.CopyBitmapAsync(bitmap, png).ConfigureAwait(true);
+        _notify(Properties.Resources.msg_copied, string.Empty);
+    }
+
+    private async Task SaveEntryAsync(ScreenshotHistoryEntry entry)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = Properties.Resources.save_dialog_title,
+            DefaultExt = ".png",
+            FileName = ScreenshotFileSaver.BuildFileName(
+                _settings.FileNameTemplate,
+                entry.PixelWidth,
+                entry.PixelHeight),
+            Filter = Properties.Resources.save_dialog_filter,
+            AddExtension = true,
+            OverwritePrompt = true,
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        var (bitmap, png) = await LoadEntryImageAsync(entry).ConfigureAwait(true);
+        if (bitmap == null || png == null)
+        {
+            _notify(Properties.Resources.msg_history_entry_unavailable, string.Empty);
+            return;
+        }
+
+        string path = dialog.FileName;
+        try
+        {
+            if (PngEncoder.FormatFromPath(path) == ImageFileFormat.Png)
+            {
+                await File.WriteAllBytesAsync(path, png).ConfigureAwait(true);
+            }
+            else
+            {
+                await PngEncoder.EncodeToFileAsync(
+                    bitmap,
+                    path,
+                    PngEncoder.FormatFromPath(path),
+                    _settings.JpegQuality).ConfigureAwait(true);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip history save failed: {ex.Message}", ex, GetType());
+            _notify(Properties.Resources.msg_failed, ex.Message);
+            return;
+        }
+
+        _notify(Properties.Resources.msg_saved, path);
+    }
+
+    private async Task PinEntryAsync(ScreenshotHistoryEntry entry)
+    {
+        var (bitmap, _) = await LoadEntryImageAsync(entry).ConfigureAwait(true);
+        if (bitmap == null)
+        {
+            _notify(Properties.Resources.msg_history_entry_unavailable, string.Empty);
+            return;
+        }
+
+        var pin = new PinImageWindow(bitmap, _settings);
+        pin.Show();
+        pin.Activate();
+    }
+
+    /// <summary>Decrypts and decodes the original image off the UI thread.</summary>
+    private static Task<(BitmapSource? Bitmap, byte[]? Png)> LoadEntryImageAsync(ScreenshotHistoryEntry entry)
+        => Task.Run(() =>
+        {
+            byte[]? png = ScreenshotHistoryStore.Default.GetImagePng(entry.Id);
+            if (png == null)
+            {
+                return ((BitmapSource?)null, (byte[]?)null);
+            }
+
+            var (bitmap, _) = ImageFileLoader.DecodeBytes(png);
+            return ((BitmapSource?)bitmap, bitmap == null ? null : png);
+        });
+
+    private static BitmapSource? DecodeThumbnail(byte[]? thumbnailPng)
+    {
+        if (thumbnailPng == null || thumbnailPng.Length == 0)
+        {
+            return null;
+        }
+
+        var (bitmap, _) = ImageFileLoader.DecodeBytes(thumbnailPng);
+        return bitmap;
+    }
+
+    private static string OriginLabel(ImageEditOrigin origin) => origin switch
+    {
+        ImageEditOrigin.Clipboard => Properties.Resources.history_source_clipboard,
+        ImageEditOrigin.File => Properties.Resources.history_source_file,
+        ImageEditOrigin.History => Properties.Resources.history_source_history,
+        _ => Properties.Resources.history_source_capture,
+    };
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return string.Create(CultureInfo.CurrentCulture, $"{bytes} B");
+        }
+
+        if (bytes < 1024 * 1024)
+        {
+            return string.Create(CultureInfo.CurrentCulture, $"{bytes / 1024.0:F0} KB");
+        }
+
+        return string.Create(CultureInfo.CurrentCulture, $"{bytes / (1024.0 * 1024):F1} MB");
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = TryGetDroppedImagePath(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnDrop(object sender, DragEventArgs e)
+    {
+        string? path = TryGetDroppedImagePath(e);
+        if (path != null)
+        {
+            SnipController.StartImageFileEdit(_settings.Clone(), _notify, path);
+        }
+
+        e.Handled = true;
+    }
+
+    private static string? TryGetDroppedImagePath(DragEventArgs e)
+    {
+        try
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)
+                && e.Data.GetData(DataFormats.FileDrop) is string[] files)
+            {
+                return files.FirstOrDefault(ImageFileLoader.IsSupportedExtension);
+            }
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
+        {
+            Log.Warn($"Snip history drop failed: {ex.Message}", typeof(ScreenshotHistoryWindow));
+        }
+
+        return null;
+    }
+}

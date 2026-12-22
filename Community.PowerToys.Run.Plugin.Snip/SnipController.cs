@@ -54,6 +54,11 @@ public static class SnipController
     /// <summary>True while a snip editor overlay session is running (UI STA).</summary>
     private static volatile bool _sessionActive;
 
+    // Last confirmed capture selection for "repeat last selection". Written on
+    // the snip STA after a kept capture, seeded from persisted settings on
+    // whichever thread loads them first; volatile for cross-thread visibility.
+    private static volatile LastSelection? _lastSelection;
+
     // Created/closed on the host dispatcher (or snip STA headless fallback);
     // read on whichever dispatcher ShowTextTranslateWindowCore runs on.
     private static volatile TextTranslateWindow? _textTranslateWindow;
@@ -63,6 +68,56 @@ public static class SnipController
     /// invoked when the action finishes (success or failure).
     /// </summary>
     public static void Start(SnipSettings settings, Action<string, string> notify, CaptureKind kind = CaptureKind.Region)
+        => StartCore(settings, notify, kind, repeatLastSelection: false);
+
+    /// <summary>
+    /// Region capture with the last confirmed selection pre-selected (same
+    /// physical rect, resolved against the current monitors/DPI with safe
+    /// degradation). With nothing to repeat yet, notifies and falls back to a
+    /// plain region capture so the trigger is never dead. Returns immediately.
+    /// </summary>
+    public static void StartRepeatLastSelection(SnipSettings settings, Action<string, string> notify)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+        SeedLastSelection(settings.LastSelection);
+        if (_lastSelection == null)
+        {
+            try
+            {
+                notify(Properties.Resources.msg_no_last_selection, string.Empty);
+            }
+            catch (Exception ex)
+            {
+                Log.Exception($"Snip repeat-selection notice failed: {ex.Message}", ex, typeof(SnipController));
+            }
+
+            StartCore(settings, notify, CaptureKind.Region, repeatLastSelection: false);
+            return;
+        }
+
+        StartCore(settings, notify, CaptureKind.Region, repeatLastSelection: true);
+    }
+
+    /// <summary>
+    /// Seeds the in-memory last selection from its persisted form (settings
+    /// load). Never overwrites a newer in-memory value: the persisted copy
+    /// can lag behind the capture that scheduled its write.
+    /// </summary>
+    public static void SeedLastSelection(string? encoded)
+    {
+        if (_lastSelection == null
+            && LastSelectionResolver.TryDecode(encoded, out var decoded))
+        {
+            _lastSelection = decoded;
+        }
+    }
+
+    private static void StartCore(
+        SnipSettings settings,
+        Action<string, string> notify,
+        CaptureKind kind,
+        bool repeatLastSelection)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(notify);
@@ -72,7 +127,7 @@ public static class SnipController
             Dispatcher dispatcher = EnsureUiDispatcher();
             dispatcher.BeginInvoke(
                 new Action(() => SafeFireAndForget.Run(
-                    () => RunGuardedAsync(settings, notify, kind),
+                    () => RunGuardedAsync(settings, notify, kind, repeatLastSelection),
                     "SnipController.RunGuardedAsync",
                     typeof(SnipController))),
                 DispatcherPriority.Normal);
@@ -100,7 +155,14 @@ public static class SnipController
     /// preview and stack a second overlay on top, which reads as "the selection
     /// shows the whole screenshot window instead of the desktop".
     /// </summary>
-    private static async Task RunGuardedAsync(SnipSettings settings, Action<string, string> notify, CaptureKind kind)
+    private static Task RunGuardedAsync(
+        SnipSettings settings,
+        Action<string, string> notify,
+        CaptureKind kind,
+        bool repeatLastSelection = false)
+        => RunGuardedAsync(() => RunAsync(settings, notify, kind, repeatLastSelection));
+
+    private static async Task RunGuardedAsync(Func<Task> session)
     {
         if (_sessionActive)
         {
@@ -111,13 +173,263 @@ public static class SnipController
         _sessionActive = true;
         try
         {
-            await RunAsync(settings, notify, kind).ConfigureAwait(true);
+            await session().ConfigureAwait(true);
         }
         finally
         {
             _sessionActive = false;
         }
     }
+
+    /// <summary>
+    /// Opens the clipboard image in the same editor as a screenshot (annotate /
+    /// OCR / translate / pin / copy / save). Returns immediately.
+    /// </summary>
+    public static void StartClipboardImageEdit(SnipSettings settings, Action<string, string> notify)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+        StartImageEdit(settings, notify, () => RunClipboardImageEditAsync(settings, notify));
+    }
+
+    /// <summary>
+    /// Opens an image file in the editor. A null/empty <paramref name="path"/>
+    /// shows an Open File dialog first. Returns immediately.
+    /// </summary>
+    public static void StartImageFileEdit(SnipSettings settings, Action<string, string> notify, string? path)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+        StartImageEdit(settings, notify, () => RunImageFileEditAsync(settings, notify, path));
+    }
+
+    /// <summary>
+    /// Reopens a screenshot-history entry in the editor. Returns immediately.
+    /// </summary>
+    public static void StartHistoryEntryEdit(SnipSettings settings, Action<string, string> notify, string entryId)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryId);
+        StartImageEdit(settings, notify, () => RunHistoryEntryEditAsync(settings, notify, entryId));
+    }
+
+    /// <summary>
+    /// Shows the screenshot-history window on PowerToys Run's WPF dispatcher
+    /// (same affinity rule as the settings window). Returns immediately.
+    /// </summary>
+    public static void ShowHistoryWindow(SnipSettings settings, Action<string, string> notify)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+
+        try
+        {
+            var host = System.Windows.Application.Current?.Dispatcher;
+            if (host != null)
+            {
+                host.BeginInvoke(
+                    new Action(() => ShowHistoryWindowCore(settings, notify, setOwner: true)),
+                    DispatcherPriority.Normal);
+                return;
+            }
+
+            InvokeOnUiThread(() => ShowHistoryWindowCore(settings, notify, setOwner: false));
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip history window dispatch failed: {ex.Message}", ex, typeof(SnipController));
+        }
+    }
+
+    private static void ShowHistoryWindowCore(SnipSettings settings, Action<string, string> notify, bool setOwner)
+    {
+        try
+        {
+            UiLanguageHelper.Apply(settings.UiLanguage);
+            var window = new ScreenshotHistoryWindow(settings, notify);
+            if (setOwner)
+            {
+                var main = System.Windows.Application.Current?.MainWindow;
+                if (main != null && main.Dispatcher.CheckAccess() && main.IsVisible)
+                {
+                    window.Owner = main;
+                }
+            }
+
+            window.Show();
+            window.Activate();
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip history window failed: {ex.Message}", ex, typeof(SnipController));
+        }
+    }
+
+    private static async Task RunHistoryEntryEditAsync(SnipSettings settings, Action<string, string> notify, string entryId)
+    {
+        try
+        {
+            // Decrypt + decode off the STA; the frozen bitmap crosses back.
+            var (bitmap, error) = await Task.Run(() =>
+            {
+                byte[]? png = ScreenshotHistoryStore.Default.GetImagePng(entryId);
+                return png == null
+                    ? ((System.Windows.Media.Imaging.WriteableBitmap?)null, ImageLoadError.Unreadable)
+                    : ImageFileLoader.DecodeBytes(png);
+            }).ConfigureAwait(true);
+            if (bitmap == null)
+            {
+                notify(
+                    error == ImageLoadError.Unreadable
+                        ? Properties.Resources.msg_history_entry_unavailable
+                        : ImageLoadErrorMessage(error),
+                    string.Empty);
+                return;
+            }
+
+            await RunImageEditorAsync(bitmap, settings, notify, ImageEditOrigin.History).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip history entry edit failed: {ex.Message}", ex, typeof(SnipController));
+            notify(Properties.Resources.msg_failed, ex.Message);
+        }
+    }
+
+    private static void StartImageEdit(SnipSettings settings, Action<string, string> notify, Func<Task> session)
+    {
+        try
+        {
+            Dispatcher dispatcher = EnsureUiDispatcher();
+            dispatcher.BeginInvoke(
+                new Action(() => SafeFireAndForget.Run(
+                    () => RunGuardedAsync(session),
+                    "SnipController.RunGuardedAsync (image edit)",
+                    typeof(SnipController))),
+                DispatcherPriority.Normal);
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip image edit start failed: {ex.Message}", ex, typeof(SnipController));
+            try
+            {
+                notify(Properties.Resources.msg_failed, ex.Message);
+            }
+            catch (Exception notifyEx)
+            {
+                Log.Exception($"Snip image edit failure notification failed: {notifyEx.Message}", notifyEx, typeof(SnipController));
+            }
+        }
+    }
+
+    private static async Task RunClipboardImageEditAsync(SnipSettings settings, Action<string, string> notify)
+    {
+        try
+        {
+            // Clipboard access must stay on this STA thread.
+            var (bitmap, error, fromFile) = ImageFileLoader.LoadClipboard();
+            if (bitmap == null)
+            {
+                notify(ImageLoadErrorMessage(error), string.Empty);
+                return;
+            }
+
+            await RunImageEditorAsync(
+                bitmap,
+                settings,
+                notify,
+                fromFile ? ImageEditOrigin.File : ImageEditOrigin.Clipboard).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip clipboard image edit failed: {ex.Message}", ex, typeof(SnipController));
+            notify(Properties.Resources.msg_failed, ex.Message);
+        }
+    }
+
+    private static async Task RunImageFileEditAsync(SnipSettings settings, Action<string, string> notify, string? path)
+    {
+        try
+        {
+            string? filePath = ImageFileLoader.NormalizePathArgument(path);
+            if (filePath == null)
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = Properties.Resources.open_image_dialog_title,
+                    Filter = Properties.Resources.open_image_dialog_filter,
+                    CheckFileExists = true,
+                    Multiselect = false,
+                };
+                if (dialog.ShowDialog() != true)
+                {
+                    return;
+                }
+
+                filePath = dialog.FileName;
+            }
+
+            // Decode off the STA; the frozen result crosses back for editing.
+            var (bitmap, error) = await Task.Run(() => ImageFileLoader.LoadFile(filePath)).ConfigureAwait(true);
+            if (bitmap == null)
+            {
+                notify(ImageLoadErrorMessage(error), filePath);
+                return;
+            }
+
+            await RunImageEditorAsync(bitmap, settings, notify, ImageEditOrigin.File).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip image file edit failed: {ex.Message}", ex, typeof(SnipController));
+            notify(Properties.Resources.msg_failed, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Shows an existing image (frozen bitmap from any thread) centered on the
+    /// monitor under the cursor, in the same overlay editor as a capture.
+    /// Must run on the snip STA.
+    /// </summary>
+    internal static async Task RunImageEditorAsync(
+        System.Windows.Media.Imaging.BitmapSource frozenImage,
+        SnipSettings settings,
+        Action<string, string> notify,
+        ImageEditOrigin origin)
+    {
+        var capture = CaptureFactory.Create();
+        Core.ScreenInfo screen = Win32CaptureService.GetScreenAtCursor(capture.GetScreens());
+        double dpi = screen.DpiScale > 0 ? screen.DpiScale : 1.0;
+        var (imageRect, pixelsPerDip) = ImageEditLayout.Compute(
+            frozenImage.PixelWidth,
+            frozenImage.PixelHeight,
+            screen.Bounds.Width / dpi,
+            screen.Bounds.Height / dpi,
+            dpi);
+
+        // Unfrozen working copy owned by this STA (magnifier/mosaic read it).
+        var bitmap = ImageFileLoader.ToEditorBitmap(frozenImage);
+        await RunEditorAsync(
+            bitmap,
+            screen,
+            [],
+            settings,
+            notify,
+            initialSelection: imageRect,
+            origin: origin,
+            imageRect: imageRect,
+            sourcePixelsPerDip: pixelsPerDip).ConfigureAwait(true);
+    }
+
+    internal static string ImageLoadErrorMessage(ImageLoadError error) => error switch
+    {
+        ImageLoadError.NoClipboardImage => Properties.Resources.msg_no_clipboard_image,
+        ImageLoadError.Unsupported => Properties.Resources.msg_image_unsupported,
+        ImageLoadError.TooLarge => Properties.Resources.msg_image_too_large,
+        ImageLoadError.Unreadable => Properties.Resources.msg_image_unreadable,
+        _ => Properties.Resources.msg_failed,
+    };
 
     /// <summary>
     /// Creates the dedicated snip STA (dispatcher + DPI promotion + WPF Application)
@@ -693,7 +1005,11 @@ public static class SnipController
         return false;
     }
 
-    private static async Task RunAsync(SnipSettings settings, Action<string, string> notify, CaptureKind kind)
+    private static async Task RunAsync(
+        SnipSettings settings,
+        Action<string, string> notify,
+        CaptureKind kind,
+        bool repeatLastSelection = false)
     {
         System.Windows.Media.Imaging.WriteableBitmap? bitmap = null;
         try
@@ -767,6 +1083,36 @@ public static class SnipController
                     double dpi = screen.DpiScale > 0 ? screen.DpiScale : 1.0;
                     initialSelection = new System.Windows.Rect(0, 0, screen.Bounds.Width / dpi, screen.Bounds.Height / dpi);
                 }
+                else if (repeatLastSelection)
+                {
+                    // Resolve against the live layout: same monitor reuses the
+                    // physical rect (DPI-only changes included), a resized
+                    // monitor scales proportionally, a removed monitor clamps
+                    // into the desktop. Unavailable = plain region capture.
+                    var resolved = LastSelectionResolver.Resolve(
+                        _lastSelection,
+                        monitors,
+                        out var resolution);
+                    if (resolved.HasValue)
+                    {
+                        double dpi = screen.DpiScale > 0 ? screen.DpiScale : 1.0;
+                        var rect = resolved.Value;
+                        initialSelection = new System.Windows.Rect(
+                            (rect.X - screen.Bounds.X) / dpi,
+                            (rect.Y - screen.Bounds.Y) / dpi,
+                            rect.Width / dpi,
+                            rect.Height / dpi);
+                        Log.Info(
+                            $"Snip repeat last selection: {resolution} -> {rect.Width}x{rect.Height} at {rect.X},{rect.Y}.",
+                            typeof(SnipController));
+                    }
+                    else
+                    {
+                        Log.Info(
+                            "Snip repeat last selection unavailable on current layout; plain region capture.",
+                            typeof(SnipController));
+                    }
+                }
             }
 
             await RunEditorAsync(bitmap, screen, monitors, settings, notify, initialSelection).ConfigureAwait(true);
@@ -784,17 +1130,34 @@ public static class SnipController
         System.Collections.Generic.IReadOnlyList<Core.ScreenInfo> monitors,
         SnipSettings settings,
         Action<string, string> notify,
-        System.Windows.Rect? initialSelection = null)
+        System.Windows.Rect? initialSelection = null,
+        ImageEditOrigin origin = ImageEditOrigin.Capture,
+        System.Windows.Rect? imageRect = null,
+        double sourcePixelsPerDip = 0)
     {
         var defaultStroke = SnipSettings.ParseColorHexOrDefault(
             settings?.LastStrokeColorHex ?? string.Empty,
             System.Windows.Media.Color.FromRgb(238, 32, 77));
         double defaultWidth = settings is { LastStrokeWidth: > 0 } ? settings.LastStrokeWidth : 3.0;
+        bool isImageEdit = imageRect is { Width: > 0, Height: > 0 };
         var request = new EditRequest
         {
             InitialSelection = initialSelection,
             DefaultStroke = defaultStroke,
             DefaultStrokeWidth = defaultWidth,
+
+            // Scroll capture and GIF recording photograph the desktop behind
+            // the overlay; they are meaningless for an existing image.
+            EnableScrollCapture = !isImageEdit,
+            EnableGifRecording = !isImageEdit,
+            ImageRect = isImageEdit ? imageRect : null,
+            SourcePixelsPerDip = sourcePixelsPerDip,
+            RecentColors = RecentColors.Parse(settings?.RecentColors),
+            TextBackgroundEnabled = settings?.TextBackgroundEnabled ?? false,
+            TextBackgroundColor = SnipSettings.ParseColorHexOrDefault(
+                settings?.TextBackgroundColorHex ?? string.Empty,
+                System.Windows.Media.Colors.Black),
+            TextBackgroundOpacityPercent = Math.Clamp(settings?.TextBackgroundOpacityPercent ?? 55, 0, 100),
         };
         var window = new SnipWindow(bitmap, screen, request, settings, monitors);
         window.ShowDialog();
@@ -805,6 +1168,18 @@ public static class SnipController
         if (result == null || result.Outcome == EditOutcome.Cancelled || result.PngBytes == null)
         {
             return;
+        }
+
+        // Confirm / copy / save are the moments the user kept the image; those
+        // (and only those) enter the screenshot history. Cancel, OCR/translate
+        // peeks, pin-only sessions and GIF recordings do not.
+        if (result.Outcome is EditOutcome.Confirmed or EditOutcome.Copied or EditOutcome.Saved)
+        {
+            RecordHistory(settings, result, origin);
+            if (origin == ImageEditOrigin.Capture)
+            {
+                RememberLastSelection(window);
+            }
         }
 
         if (result.Outcome == EditOutcome.Copied)
@@ -835,7 +1210,10 @@ public static class SnipController
             var (ok, path, error) = await ScreenshotFileSaver.SavePngAsync(
                 result.PngBytes,
                 settings.SaveDirectory,
-                SnipSettings.DefaultSaveFolder).ConfigureAwait(true);
+                SnipSettings.DefaultSaveFolder,
+                settings.FileNameTemplate,
+                result.Result?.PixelWidth ?? 0,
+                result.Result?.PixelHeight ?? 0).ConfigureAwait(true);
             if (ok)
             {
                 notify(Properties.Resources.msg_saved, path ?? string.Empty);
@@ -850,6 +1228,66 @@ public static class SnipController
         {
             notify(Properties.Resources.msg_copied, string.Empty);
         }
+    }
+
+    /// <summary>
+    /// Stores a kept capture's selection for "repeat last selection", in
+    /// memory and (debounced) in the hidden LastSelection settings option so
+    /// it survives a restart. Cancelled/image-edit sessions never reach here.
+    /// </summary>
+    private static void RememberLastSelection(SnipWindow window)
+    {
+        var info = window.PhysicalSelectionInfo;
+        if (info == null)
+        {
+            return;
+        }
+
+        _lastSelection = info;
+        SnipSettingsPersister.SchedulePersist(
+        [
+            SnipSettingsPersister.OptionPatch.Text(
+                "LastSelection",
+                LastSelectionResolver.Encode(info)),
+        ]);
+    }
+
+    /// <summary>
+    /// Best-effort history recording off the STA: thumbnail + DPAPI encryption
+    /// + file IO must never delay or fail the capture outcome. The PNG bytes
+    /// are already encoded by the editor; the thumbnail is derived from them
+    /// on the thread pool.
+    /// </summary>
+    private static void RecordHistory(SnipSettings settings, EditResult result, ImageEditOrigin origin)
+    {
+        if (settings == null || !settings.HistoryEnabled
+            || result.PngBytes == null || result.PngBytes.Length == 0
+            || result.Result == null)
+        {
+            return;
+        }
+
+        byte[] png = result.PngBytes;
+        int width = result.Result.PixelWidth;
+        int height = result.Result.PixelHeight;
+        SafeFireAndForget.Run(
+            () => Task.Run(() =>
+            {
+                try
+                {
+                    var (decoded, _) = ImageFileLoader.DecodeBytes(png);
+                    byte[] thumbnail = decoded == null
+                        ? []
+                        : BitmapPreview.EncodeThumbnailPng(decoded);
+                    ScreenshotHistoryStore.Default.Add(png, thumbnail, width, height, origin);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"Snip history recording failed: {ex.Message}", typeof(SnipController));
+                }
+            }),
+            "SnipController.RecordHistory",
+            typeof(SnipController));
     }
 
     /// <summary>Large frames: CopyPixels/DIB build off the UI thread via <see cref="ClipboardService.CopyBitmapAsync"/>.</summary>

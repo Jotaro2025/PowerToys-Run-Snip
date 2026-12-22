@@ -646,7 +646,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             return;
         }
 
-        var pinWindow = new PinImageWindow(bmp);
+        var pinWindow = new PinImageWindow(bmp, _settings);
         pinWindow.Show();
     }
 
@@ -811,7 +811,9 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             {
                 Title = Properties.Resources.tr_save_dialog_title,
                 DefaultExt = ".png",
-                FileName = ScreenshotFileSaver.BuildTranslatedFileName(),
+                FileName = string.IsNullOrWhiteSpace(_settings.FileNameTemplate)
+                    ? ScreenshotFileSaver.BuildTranslatedFileName()
+                    : ScreenshotFileSaver.BuildFileName(_settings.FileNameTemplate, bmp.PixelWidth, bmp.PixelHeight),
                 Filter = Properties.Resources.save_dialog_filter,
                 AddExtension = true,
                 OverwritePrompt = true,
@@ -828,7 +830,11 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             }
 
             // Freeze on UI, encode straight to the file (no Encode→byte[]→WriteAllBytes).
-            await PngEncoder.EncodeToFileAsync(bmp, dialog.FileName);
+            await PngEncoder.EncodeToFileAsync(
+                bmp,
+                dialog.FileName,
+                PngEncoder.FormatFromPath(dialog.FileName),
+                _settings.JpegQuality);
             if (_closed)
             {
                 return;

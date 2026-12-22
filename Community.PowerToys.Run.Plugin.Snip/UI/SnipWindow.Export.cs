@@ -27,7 +27,7 @@ public sealed partial class SnipWindow
         try
         {
             DismissSessionChild(restoreOverlay: false);
-            var built = await BuildAndEncodeAsync().ConfigureAwait(true);
+            var built = await BuildAndEncodeAsync(beautify: true).ConfigureAwait(true);
             if (built == null)
             {
                 return;
@@ -37,7 +37,10 @@ public sealed partial class SnipWindow
             {
                 Title = Properties.Resources.save_dialog_title,
                 DefaultExt = ".png",
-                FileName = ScreenshotFileSaver.BuildFileName(),
+                FileName = ScreenshotFileSaver.BuildFileName(
+                    _settings.FileNameTemplate,
+                    built.Value.Bitmap.PixelWidth,
+                    built.Value.Bitmap.PixelHeight),
                 Filter = Properties.Resources.save_dialog_filter,
                 AddExtension = true,
                 OverwritePrompt = true,
@@ -49,13 +52,28 @@ public sealed partial class SnipWindow
 
             var path = dialog.FileName;
             var format = PngEncoder.FormatFromPath(path);
-            if (format == ImageFileFormat.Png && built.Value.Png != null)
+            try
             {
-                await File.WriteAllBytesAsync(path, built.Value.Png).ConfigureAwait(true);
+                if (format == ImageFileFormat.Png && built.Value.Png != null)
+                {
+                    await File.WriteAllBytesAsync(path, built.Value.Png).ConfigureAwait(true);
+                }
+                else
+                {
+                    await PngEncoder.EncodeToFileAsync(built.Value.Bitmap, path, format, _settings.JpegQuality).ConfigureAwait(true);
+                }
             }
-            else
+            catch (WebPEncoderUnavailableException ex)
             {
-                await PngEncoder.EncodeToFileAsync(built.Value.Bitmap, path, format).ConfigureAwait(true);
+                // No WebP encoder on this system: keep the overlay (and the
+                // annotations) so the user can save as PNG/JPEG instead.
+                Log.Warn($"SnipWindow WebP save unavailable: {ex.Message}", GetType());
+                ShowOverlayMessageBox(
+                    ex.Message,
+                    Properties.Resources.save_dialog_title,
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Warning);
+                return;
             }
 
             Result = new EditResult
@@ -83,7 +101,13 @@ public sealed partial class SnipWindow
     /// thread pool. Full-res source is always used — OCR / translate / save must
     /// not see the overlay preview downsample.
     /// </summary>
-    private async Task<(BitmapSource Bitmap, byte[]? Png)?> BuildAndEncodeAsync(bool includePng = true)
+    /// <param name="includePng">Encode PNG bytes as well as the bitmap.</param>
+    /// <param name="beautify">
+    /// Apply export beautification when enabled. Only final outputs
+    /// (confirm / copy / save, hence auto-save and history) pass true;
+    /// OCR, image translate and pinning keep the exact selection pixels.
+    /// </param>
+    private async Task<(BitmapSource Bitmap, byte[]? Png)?> BuildAndEncodeAsync(bool includePng = true, bool beautify = false)
     {
         if (_disposed || !_hasSelection || _exportBusy)
         {
@@ -104,6 +128,10 @@ public sealed partial class SnipWindow
             }
 
             var bmp = BuildResultBitmap(_selection);
+            if (beautify && _settings.BeautifyEnabled)
+            {
+                bmp = ExportBeautifier.Apply(bmp, BeautifyOptions.FromSettings(_settings));
+            }
 
             // OCR / image translate read the bitmap directly (PaddleOCR), so
             // those callers pass includePng: false. Skipping the encode here

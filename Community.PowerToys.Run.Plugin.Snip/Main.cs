@@ -84,39 +84,125 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             ];
         }
 
-        var commands = new List<Result>
+        // Inline image-edit keywords: "snip paste" / "snip clipboard" edits the
+        // clipboard image, "snip open <path>" edits that file (bare "open"
+        // shows the file dialog). Chinese aliases mirror the translate ones.
+        if (IsClipboardEditKeyword(search))
         {
-            CreateRegionCommand(
-                Properties.Resources.cmd_region_title,
-                Properties.Resources.cmd_region_subtitle),
-            CreateCaptureCommand(
-                Properties.Resources.cmd_window_title,
-                Properties.Resources.cmd_window_subtitle,
-                CaptureKind.ActiveWindow),
-            CreateCaptureCommand(
-                Properties.Resources.cmd_fullscreen_title,
-                Properties.Resources.cmd_fullscreen_subtitle,
-                CaptureKind.FullScreen),
-            CreateTextTranslateCommand(
-                Properties.Resources.cmd_text_translate_title,
-                Properties.Resources.cmd_text_translate_subtitle,
-                initialText: null,
-                score: 0),
-            CreateSettingsCommand(
-                Properties.Resources.cmd_settings_title,
-                Properties.Resources.cmd_settings_subtitle),
+            return [CreateClipboardEditCommand(score: 100)];
+        }
+
+        if (IsHistoryKeyword(search))
+        {
+            return [CreateHistoryCommand(score: 100)];
+        }
+
+        if (IsRepeatKeyword(search))
+        {
+            return [CreateRepeatCommand(score: 100)];
+        }
+
+        string? openPath = ExtractInlineOpenPath(search);
+        if (openPath != null)
+        {
+            return [CreateOpenFileCommand(openPath, score: 100)];
+        }
+
+        var commands = new List<Command>
+        {
+            new(
+                CreateRegionCommand(
+                    Properties.Resources.cmd_region_title,
+                    Properties.Resources.cmd_region_subtitle),
+                ["region", "区域", "截屏", "截图"]),
+            new(
+                CreateCaptureCommand(
+                    Properties.Resources.cmd_window_title,
+                    Properties.Resources.cmd_window_subtitle,
+                    CaptureKind.ActiveWindow),
+                ["window", "窗口"]),
+            new(
+                CreateCaptureCommand(
+                    Properties.Resources.cmd_fullscreen_title,
+                    Properties.Resources.cmd_fullscreen_subtitle,
+                    CaptureKind.FullScreen),
+                ["fullscreen", "full screen", "全屏"]),
+            new(CreateRepeatCommand(score: 0), ["repeat", "last selection", "重复", "上次选区"]),
+            new(
+                CreateTextTranslateCommand(
+                    Properties.Resources.cmd_text_translate_title,
+                    Properties.Resources.cmd_text_translate_subtitle,
+                    initialText: null,
+                    score: 0),
+                ["translate", "翻译", "文本"]),
+            new(CreateHistoryCommand(score: 0), ["history", "recent", "历史", "记录", "最近"]),
+            new(CreateClipboardEditCommand(score: 0), ["clipboard", "paste", "edit", "剪贴板", "粘贴", "编辑"]),
+            new(CreateOpenFileCommand(path: null, score: 0), ["open", "file", "image", "edit", "打开", "文件", "图片", "编辑"]),
+            new(
+                CreateSettingsCommand(
+                    Properties.Resources.cmd_settings_title,
+                    Properties.Resources.cmd_settings_subtitle),
+                ["settings", "设置"]),
         };
 
         if (string.IsNullOrEmpty(search))
         {
-            return commands;
+            return commands.Select(c => c.Result).ToList();
         }
 
-        var filtered = commands
-            .Where(r => r.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
-                        || (r.SubTitle?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false))
+        // Match title/subtitle in the UI language plus hidden keywords, so
+        // e.g. "history"/"paste" still work when the UI is Chinese (and the
+        // Chinese keywords work when the UI is English).
+        return commands
+            .Where(c => c.Result.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
+                        || (c.Result.SubTitle?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
+                        || c.Keywords.Any(k => k.Contains(search, StringComparison.OrdinalIgnoreCase)))
+            .Select(c => c.Result)
             .ToList();
-        return filtered;
+    }
+
+    /// <summary>A Run result plus hidden search keywords (both UI languages).</summary>
+    private sealed record Command(Result Result, string[] Keywords);
+
+    private static bool IsHistoryKeyword(string search)
+        => search.Equals("history", StringComparison.OrdinalIgnoreCase)
+            || search.Equals("历史", StringComparison.Ordinal)
+            || search.Equals("历史记录", StringComparison.Ordinal);
+
+    private static bool IsRepeatKeyword(string search)
+        => search.Equals("repeat", StringComparison.OrdinalIgnoreCase)
+            || search.Equals("重复", StringComparison.Ordinal)
+            || search.Equals("重复上次选区", StringComparison.Ordinal);
+
+    private static bool IsClipboardEditKeyword(string search)
+        => search.Equals("paste", StringComparison.OrdinalIgnoreCase)
+            || search.Equals("clipboard", StringComparison.OrdinalIgnoreCase)
+            || search.Equals("剪贴板", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Extracts the path from <c>open &lt;path&gt;</c> / <c>打开 &lt;path&gt;</c>.
+    /// Returns the (possibly empty) path argument, or null when the search is
+    /// not an open-file command. Bare <c>open</c> yields an empty path, which
+    /// the command turns into a file dialog.
+    /// </summary>
+    private static string? ExtractInlineOpenPath(string search)
+    {
+        if (search.Equals("open", StringComparison.OrdinalIgnoreCase)
+            || search.Equals("打开", StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        string[] prefixes = ["open ", "打开 "];
+        foreach (string prefix in prefixes)
+        {
+            if (search.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return search[prefix.Length..].Trim();
+            }
+        }
+
+        return null;
     }
 
     private static string? ExtractInlineTranslateText(string search)
@@ -271,6 +357,97 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                 if (!_disposed)
                 {
                     OpenSettingsWindow();
+                }
+
+                return true;
+            },
+        };
+    }
+
+    private Result CreateHistoryCommand(int score)
+    {
+        return new Result
+        {
+            Title = Properties.Resources.cmd_history_title,
+            SubTitle = Properties.Resources.cmd_history_subtitle,
+            IcoPath = GetIconPath("Snip"),
+            Score = score,
+            QueryTextDisplay = Properties.Resources.cmd_history_title,
+            ContextData = ActionContextTag,
+            Action = _ =>
+            {
+                if (!_disposed)
+                {
+                    SnipController.ShowHistoryWindow(_settings.Clone(), Notify);
+                }
+
+                return true;
+            },
+        };
+    }
+
+    private Result CreateRepeatCommand(int score)
+    {
+        return new Result
+        {
+            Title = Properties.Resources.cmd_repeat_title,
+            SubTitle = Properties.Resources.cmd_repeat_subtitle,
+            IcoPath = GetIconPath("Snip.Region"),
+            Score = score,
+            QueryTextDisplay = Properties.Resources.cmd_repeat_title,
+            ContextData = ActionContextTag,
+            Action = _ =>
+            {
+                if (!_disposed)
+                {
+                    SnipController.StartRepeatLastSelection(_settings.Clone(), Notify);
+                }
+
+                return true;
+            },
+        };
+    }
+
+    private Result CreateClipboardEditCommand(int score)
+    {
+        return new Result
+        {
+            Title = Properties.Resources.cmd_clipboard_title,
+            SubTitle = Properties.Resources.cmd_clipboard_subtitle,
+            IcoPath = GetIconPath("Snip"),
+            Score = score,
+            QueryTextDisplay = Properties.Resources.cmd_clipboard_title,
+            ContextData = ActionContextTag,
+            Action = _ =>
+            {
+                if (!_disposed)
+                {
+                    SnipController.StartClipboardImageEdit(_settings.Clone(), Notify);
+                }
+
+                return true;
+            },
+        };
+    }
+
+    private Result CreateOpenFileCommand(string? path, int score)
+    {
+        string? normalized = ImageFileLoader.NormalizePathArgument(path);
+        return new Result
+        {
+            Title = normalized == null
+                ? Properties.Resources.cmd_open_file_title
+                : $"{Properties.Resources.cmd_open_file_title} {normalized}",
+            SubTitle = Properties.Resources.cmd_open_file_subtitle,
+            IcoPath = GetIconPath("Snip"),
+            Score = score,
+            QueryTextDisplay = Properties.Resources.cmd_open_file_title,
+            ContextData = ActionContextTag,
+            Action = _ =>
+            {
+                if (!_disposed)
+                {
+                    SnipController.StartImageFileEdit(_settings.Clone(), Notify, normalized);
                 }
 
                 return true;
@@ -444,9 +621,9 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             return;
         }
 
-        // Snapshot the hotkey string for the STA closure; the press callback
-        // clones again at press time so it always uses current settings.
-        var settings = _settings.Clone();
+        // Snapshot the bindings for the STA closure; press callbacks clone
+        // settings again at press time so they always use current values.
+        var bindings = HotkeyBindings.FromSettings(_settings.Clone());
         try
         {
             // Register on the dedicated STA UI thread so the message-only HWND has a pump.
@@ -468,18 +645,20 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                         _hotkeyService = hotkeyService;
                     }
 
-                    if (!hotkeyService.TryRegister(
-                            settings.GlobalHotkey,
-                            () =>
-                            {
-                                if (!_disposed)
-                                {
-                                    SnipController.Start(_settings.Clone(), Notify);
-                                }
-                            },
-                            out var error))
+                    // Per-action registration: format/duplicate problems and
+                    // combinations owned by other apps (undetectable until
+                    // RegisterHotKey runs) fail only their own action.
+                    var failures = hotkeyService.TryRegisterAll(
+                        bindings,
+                        action => () => OnHotkeyAction(action));
+                    if (failures.Count > 0)
                     {
-                        Notify(Properties.Resources.hotkey_register_failed, error ?? string.Empty);
+                        Notify(
+                            Properties.Resources.hotkey_register_failed,
+                            string.Join(
+                                "\n",
+                                failures.Select(f =>
+                                    $"{HotkeyBindings.Label(f.Action)} ({f.Hotkey}): {f.Error}")));
                     }
                 }
                 catch (Exception ex)
@@ -495,6 +674,38 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             // let STA bootstrap failure bubble into Init/UpdateSettings.
             Log.Exception($"Snip hotkey register dispatch failed: {ex.Message}", ex, GetType());
             Notify(Properties.Resources.hotkey_register_failed, ex.Message);
+        }
+    }
+
+    /// <summary>Dispatches one global-hotkey press to its action.</summary>
+    private void OnHotkeyAction(HotkeyAction action)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var settings = _settings.Clone();
+        switch (action)
+        {
+            case HotkeyAction.FullScreen:
+                SnipController.Start(settings, Notify, CaptureKind.FullScreen);
+                break;
+            case HotkeyAction.ActiveWindow:
+                SnipController.Start(settings, Notify, CaptureKind.ActiveWindow);
+                break;
+            case HotkeyAction.History:
+                SnipController.ShowHistoryWindow(settings, Notify);
+                break;
+            case HotkeyAction.ClipboardEdit:
+                SnipController.StartClipboardImageEdit(settings, Notify);
+                break;
+            case HotkeyAction.RepeatLastSelection:
+                SnipController.StartRepeatLastSelection(settings, Notify);
+                break;
+            default:
+                SnipController.Start(settings, Notify, CaptureKind.Region);
+                break;
         }
     }
 

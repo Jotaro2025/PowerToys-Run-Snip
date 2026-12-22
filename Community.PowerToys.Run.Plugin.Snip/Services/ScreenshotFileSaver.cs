@@ -69,14 +69,74 @@ public static class ScreenshotFileSaver
     public static string BuildFileName()
         => string.Format(CultureInfo.InvariantCulture, "{0}_{1:yyyyMMdd_HHmmss_fff}.png", FileNamePrefix, DateTime.Now);
 
+    /// <summary>
+    /// Suggested save-dialog file name from the user's template (empty =
+    /// historical name), sized by the final image dimensions. The sequence
+    /// placeholder previews as 1; auto-save probing picks the real value.
+    /// </summary>
+    public static string BuildFileName(string? template, int width, int height, string extension = ".png")
+    {
+        if (string.IsNullOrWhiteSpace(template))
+        {
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{0}_{1:yyyyMMdd_HHmmss_fff}{2}",
+                FileNamePrefix,
+                DateTime.Now,
+                NormalizeExtension(extension));
+        }
+
+        return FileNameTemplate.Expand(template, DateTime.Now, width, height) + NormalizeExtension(extension);
+    }
+
+    private static string NormalizeExtension(string? extension)
+    {
+        if (string.IsNullOrWhiteSpace(extension))
+        {
+            return ".png";
+        }
+
+        string ext = extension.Trim().ToLowerInvariant();
+        return ext.StartsWith('.') ? ext : "." + ext;
+    }
+
     /// <summary>Suggested PNG file name for a translated image (Save File dialog default).</summary>
     public static string BuildTranslatedFileName()
         => string.Format(CultureInfo.InvariantCulture, "{0}_{1:yyyyMMdd_HHmmss_fff}.png", TranslatedFileNamePrefix, DateTime.Now);
 
     public static string BuildUniquePath(string directory)
+        => BuildUniquePath(directory, template: null, width: 0, height: 0);
+
+    /// <summary>
+    /// First free path in <paramref name="directory"/> for the template:
+    /// with <c>{seq}</c> the smallest free sequence wins; without it a
+    /// <c>_1</c>, <c>_2</c>, ... suffix is appended on collision, so an
+    /// existing file is never overwritten either way.
+    /// </summary>
+    public static string BuildUniquePath(string directory, string? template, int width, int height, string extension = ".png")
     {
-        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
-        var path = Path.Combine(directory, string.Format(CultureInfo.InvariantCulture, "{0}_{1}.png", FileNamePrefix, stamp));
+        string ext = NormalizeExtension(extension);
+        var now = DateTime.Now;
+        if (FileNameTemplate.UsesSequence(template))
+        {
+            for (var seq = 1; seq < 10000; seq++)
+            {
+                var candidate = Path.Combine(directory, FileNameTemplate.Expand(template, now, width, height, seq) + ext);
+                if (!File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            return Path.Combine(
+                directory,
+                string.Format(CultureInfo.InvariantCulture, "{0}_{1:N}{2}", FileNameTemplate.Expand(template, now, width, height), Guid.NewGuid(), ext));
+        }
+
+        string baseName = string.IsNullOrWhiteSpace(template)
+            ? string.Format(CultureInfo.InvariantCulture, "{0}_{1:yyyyMMdd_HHmmss_fff}", FileNamePrefix, now)
+            : FileNameTemplate.Expand(template, now, width, height);
+        var path = Path.Combine(directory, baseName + ext);
         if (!File.Exists(path))
         {
             return path;
@@ -84,18 +144,23 @@ public static class ScreenshotFileSaver
 
         for (var i = 1; i < 1000; i++)
         {
-            path = Path.Combine(directory, string.Format(CultureInfo.InvariantCulture, "{0}_{1}_{2}.png", FileNamePrefix, stamp, i));
+            path = Path.Combine(directory, string.Format(CultureInfo.InvariantCulture, "{0}_{1}{2}", baseName, i, ext));
             if (!File.Exists(path))
             {
                 return path;
             }
         }
 
-        return Path.Combine(directory, string.Format(CultureInfo.InvariantCulture, "{0}_{1}_{2:N}.png", FileNamePrefix, stamp, Guid.NewGuid()));
+        return Path.Combine(directory, string.Format(CultureInfo.InvariantCulture, "{0}_{1:N}{2}", baseName, Guid.NewGuid(), ext));
     }
 
     public static async Task<(bool Ok, string? Path, string? Error)> SavePngAsync(
-        byte[] pngBytes, string configuredDirectory, string fallbackDirectory)
+        byte[] pngBytes,
+        string configuredDirectory,
+        string fallbackDirectory,
+        string? fileNameTemplate = null,
+        int width = 0,
+        int height = 0)
     {
         var directory = ResolveDirectory(configuredDirectory, fallbackDirectory);
         try
@@ -112,7 +177,7 @@ public static class ScreenshotFileSaver
                 }
             }
 
-            var path = BuildUniquePath(directory);
+            var path = BuildUniquePath(directory, fileNameTemplate, width, height);
             await using var fs = new FileStream(
                 path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             await fs.WriteAsync(pngBytes).ConfigureAwait(false);

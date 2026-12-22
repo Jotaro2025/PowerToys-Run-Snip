@@ -44,6 +44,7 @@ public sealed class PinImageWindow : Window
     }
 
     private readonly BitmapSource _bitmap;
+    private readonly SnipSettings? _settings;
     private readonly Image _imageView;
     private readonly ScaleTransform _scale = new(1, 1);
     private readonly MenuItem _clickThroughMenuItem;
@@ -57,9 +58,10 @@ public sealed class PinImageWindow : Window
     private Window? _statusBadge;
     private System.Windows.Threading.DispatcherTimer? _statusBadgeTimer;
 
-    public PinImageWindow(BitmapSource image)
+    public PinImageWindow(BitmapSource image, SnipSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(image);
+        _settings = settings;
 
         Title = Properties.Resources.pin_window_title;
         WindowStyle = WindowStyle.None;
@@ -272,7 +274,10 @@ public sealed class PinImageWindow : Window
             {
                 Title = Properties.Resources.save_dialog_title,
                 DefaultExt = ".png",
-                FileName = ScreenshotFileSaver.BuildFileName(),
+                FileName = ScreenshotFileSaver.BuildFileName(
+                    _settings?.FileNameTemplate,
+                    _bitmap.PixelWidth,
+                    _bitmap.PixelHeight),
                 Filter = Properties.Resources.save_dialog_filter,
                 AddExtension = true,
                 OverwritePrompt = true,
@@ -285,7 +290,7 @@ public sealed class PinImageWindow : Window
 
             string path = dialog.FileName;
             var format = PngEncoder.FormatFromPath(path);
-            await PngEncoder.EncodeToFileAsync(_bitmap, path, format).ConfigureAwait(true);
+            await PngEncoder.EncodeToFileAsync(_bitmap, path, format, _settings?.JpegQuality ?? 92).ConfigureAwait(true);
             ShowTransientBadge(
                 $"{Properties.Resources.pin_saved}: {System.IO.Path.GetFileName(path)}",
                 Color.FromRgb(48, 175, 85));

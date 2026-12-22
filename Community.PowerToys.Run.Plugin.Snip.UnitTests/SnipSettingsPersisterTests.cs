@@ -77,6 +77,8 @@ public class SnipSettingsPersisterTests
         {
             SaveDirectory = @"C:\x",
             GlobalHotkey = "Alt+Shift+S",
+            HistoryHotkey = "Ctrl+Alt+H",
+            LastSelection = "v1|1|2|800|450|0|0|1920|1080|1|DISPLAY1",
             TranslatorProvider = TranslatorProvider.FirefoxNmt,
             CaptureDelayMs = 200,
             CopyAfterCapture = false,
@@ -92,6 +94,11 @@ public class SnipSettingsPersisterTests
 
         var patches = SnipSettingsPersister.BuildPatchesFromSettings(settings);
         Assert.IsTrue(patches.Any(p => p.Key == "GlobalHotkey" && p.TextValue == "Alt+Shift+S"));
+        Assert.IsTrue(patches.Any(p => p.Key == "HistoryHotkey" && p.TextValue == "Ctrl+Alt+H"));
+        Assert.IsTrue(patches.Any(p => p.Key == "RepeatSelectionHotkey" && p.TextValue == string.Empty));
+
+        // Owned by the capture flow; a settings draft must not overwrite it.
+        Assert.IsFalse(patches.Any(p => p.Key == "LastSelection"));
         Assert.IsTrue(patches.Any(p => p.Key == "TranslatorProvider" && p.ComboBoxValue == (int)TranslatorProvider.FirefoxNmt));
         Assert.IsTrue(patches.Any(p => p.Key == "CopyAfterCapture" && p.BoolValue == false));
         Assert.IsTrue(patches.Any(p => p.Key == "CaptureDelayMs" && p.NumberValue == 200));

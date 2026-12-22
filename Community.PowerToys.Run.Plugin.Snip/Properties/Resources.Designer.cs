@@ -2338,5 +2338,635 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         internal static string settings_local_api_copied_token => ResourceManager.GetString("settings_local_api_copied_token", resourceCulture);
 
         internal static string settings_local_api_copied_url => ResourceManager.GetString("settings_local_api_copied_url", resourceCulture);
+        /// <summary>
+        ///   Looks up a localized string similar to Edit Clipboard Image.
+        /// </summary>
+        public static string cmd_clipboard_title {
+            get {
+                return ResourceManager.GetString("cmd_clipboard_title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Annotate, OCR, translate, pin, copy or save the image on the clipboard (or type "snip paste").
+        /// </summary>
+        public static string cmd_clipboard_subtitle {
+            get {
+                return ResourceManager.GetString("cmd_clipboard_subtitle", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Open Image File….
+        /// </summary>
+        public static string cmd_open_file_title {
+            get {
+                return ResourceManager.GetString("cmd_open_file_title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Edit a PNG, JPEG, WebP or BMP file (or type "snip open &lt;path&gt;").
+        /// </summary>
+        public static string cmd_open_file_subtitle {
+            get {
+                return ResourceManager.GetString("cmd_open_file_subtitle", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Open Image.
+        /// </summary>
+        public static string open_image_dialog_title {
+            get {
+                return ResourceManager.GetString("open_image_dialog_title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Image files (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|All files (*.*)|*.*.
+        /// </summary>
+        public static string open_image_dialog_filter {
+            get {
+                return ResourceManager.GetString("open_image_dialog_filter", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to No image on the clipboard.
+        /// </summary>
+        public static string msg_no_clipboard_image {
+            get {
+                return ResourceManager.GetString("msg_no_clipboard_image", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Unsupported image format (PNG, JPEG, WebP or BMP only).
+        /// </summary>
+        public static string msg_image_unsupported {
+            get {
+                return ResourceManager.GetString("msg_image_unsupported", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Image is too large to edit.
+        /// </summary>
+        public static string msg_image_too_large {
+            get {
+                return ResourceManager.GetString("msg_image_too_large", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Could not read the image file.
+        /// </summary>
+        public static string msg_image_unreadable {
+            get {
+                return ResourceManager.GetString("msg_image_unreadable", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Screenshot History.
+        /// </summary>
+        public static string cmd_history_title {
+            get {
+                return ResourceManager.GetString("cmd_history_title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Reopen recent screenshots to edit, copy, save, pin or delete (or type "snip history").
+        /// </summary>
+        public static string cmd_history_subtitle {
+            get {
+                return ResourceManager.GetString("cmd_history_subtitle", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Keep screenshot history.
+        /// </summary>
+        public static string opt_history_label {
+            get {
+                return ResourceManager.GetString("opt_history_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Confirmed, saved or copied images are kept locally (most recent 50, up to 200 MB) so they can be reopened and re-edited. Stored DPAPI-encrypted under LocalAppData only, never synced. Turning this off stops new recording; existing history stays until you clear it below..
+        /// </summary>
+        public static string opt_history_desc {
+            get {
+                return ResourceManager.GetString("opt_history_desc", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Clear screenshot history.
+        /// </summary>
+        public static string settings_history_clear {
+            get {
+                return ResourceManager.GetString("settings_history_clear", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Screenshot history cleared..
+        /// </summary>
+        public static string settings_history_cleared {
+            get {
+                return ResourceManager.GetString("settings_history_cleared", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to {0} screenshots in history..
+        /// </summary>
+        public static string settings_history_count {
+            get {
+                return ResourceManager.GetString("settings_history_count", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Screenshot History.
+        /// </summary>
+        public static string history_window_title {
+            get {
+                return ResourceManager.GetString("history_window_title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to No screenshots yet. Confirmed, saved or copied images will appear here..
+        /// </summary>
+        public static string history_empty {
+            get {
+                return ResourceManager.GetString("history_empty", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Screenshot history is turned off in settings; existing entries are kept until cleared..
+        /// </summary>
+        public static string history_disabled_hint {
+            get {
+                return ResourceManager.GetString("history_disabled_hint", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Clear all.
+        /// </summary>
+        public static string history_clear_all {
+            get {
+                return ResourceManager.GetString("history_clear_all", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Drop an image file here to edit it.
+        /// </summary>
+        public static string history_drop_hint {
+            get {
+                return ResourceManager.GetString("history_drop_hint", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Edit.
+        /// </summary>
+        public static string history_action_edit {
+            get {
+                return ResourceManager.GetString("history_action_edit", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Copy.
+        /// </summary>
+        public static string history_action_copy {
+            get {
+                return ResourceManager.GetString("history_action_copy", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Save….
+        /// </summary>
+        public static string history_action_save {
+            get {
+                return ResourceManager.GetString("history_action_save", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Pin.
+        /// </summary>
+        public static string history_action_pin {
+            get {
+                return ResourceManager.GetString("history_action_pin", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Delete.
+        /// </summary>
+        public static string history_action_delete {
+            get {
+                return ResourceManager.GetString("history_action_delete", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Screenshot.
+        /// </summary>
+        public static string history_source_capture {
+            get {
+                return ResourceManager.GetString("history_source_capture", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Clipboard.
+        /// </summary>
+        public static string history_source_clipboard {
+            get {
+                return ResourceManager.GetString("history_source_clipboard", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to File.
+        /// </summary>
+        public static string history_source_file {
+            get {
+                return ResourceManager.GetString("history_source_file", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to History.
+        /// </summary>
+        public static string history_source_history {
+            get {
+                return ResourceManager.GetString("history_source_history", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to This history entry is no longer available.
+        /// </summary>
+        public static string msg_history_entry_unavailable {
+            get {
+                return ResourceManager.GetString("msg_history_entry_unavailable", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Repeat Last Selection.
+        /// </summary>
+        public static string cmd_repeat_title {
+            get {
+                return ResourceManager.GetString("cmd_repeat_title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Capture the same region as last time, pre-selected (or type "snip repeat").
+        /// </summary>
+        public static string cmd_repeat_subtitle {
+            get {
+                return ResourceManager.GetString("cmd_repeat_subtitle", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to No previous selection to repeat yet — starting a region snip.
+        /// </summary>
+        public static string msg_no_last_selection {
+            get {
+                return ResourceManager.GetString("msg_no_last_selection", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Free.
+        /// </summary>
+        public static string aspect_free {
+            get {
+                return ResourceManager.GetString("aspect_free", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Aspect ratio: {0} (click or press R to cycle Free / 16:9 / 4:3 / 1:1; hold Shift while dragging for 1:1).
+        /// </summary>
+        public static string tip_aspect_ratio {
+            get {
+                return ResourceManager.GetString("tip_aspect_ratio", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to {0} locked — drag to select, R to change.
+        /// </summary>
+        public static string aspect_locked_hint {
+            get {
+                return ResourceManager.GetString("aspect_locked_hint", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Full-screen hotkey.
+        /// </summary>
+        public static string opt_hotkey_fullscreen_label {
+            get {
+                return ResourceManager.GetString("opt_hotkey_fullscreen_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Active-window hotkey.
+        /// </summary>
+        public static string opt_hotkey_window_label {
+            get {
+                return ResourceManager.GetString("opt_hotkey_window_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Screenshot history hotkey.
+        /// </summary>
+        public static string opt_hotkey_history_label {
+            get {
+                return ResourceManager.GetString("opt_hotkey_history_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Edit clipboard image hotkey.
+        /// </summary>
+        public static string opt_hotkey_clipboard_label {
+            get {
+                return ResourceManager.GetString("opt_hotkey_clipboard_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Repeat last selection hotkey.
+        /// </summary>
+        public static string opt_hotkey_repeat_label {
+            get {
+                return ResourceManager.GetString("opt_hotkey_repeat_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to {0} and {1} use the same hotkey ({2})..
+        /// </summary>
+        public static string settings_hotkey_conflict {
+            get {
+                return ResourceManager.GetString("settings_hotkey_conflict", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to {0}: {1}.
+        /// </summary>
+        public static string settings_hotkey_invalid_action {
+            get {
+                return ResourceManager.GetString("settings_hotkey_invalid_action", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Combinations already used by other apps or PowerToys itself cannot be detected here; if registration fails you will get a notification after saving..
+        /// </summary>
+        public static string settings_hotkey_external_note {
+            get {
+                return ResourceManager.GetString("settings_hotkey_external_note", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Save file name template.
+        /// </summary>
+        public static string opt_filename_template_label {
+            get {
+                return ResourceManager.GetString("opt_filename_template_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Placeholders: {date} {time} {datetime} {ms} {width} {height} {seq} (or {seq:000}). Empty keeps snapshot_yyyyMMdd_HHmmss_fff. Invalid characters become _; name collisions get the next sequence/suffix and never overwrite..
+        /// </summary>
+        public static string opt_filename_template_desc {
+            get {
+                return ResourceManager.GetString("opt_filename_template_desc", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to JPEG quality (1-100).
+        /// </summary>
+        public static string opt_jpeg_quality_label {
+            get {
+                return ResourceManager.GetString("opt_jpeg_quality_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Quality used when saving as JPEG. Higher is larger and sharper..
+        /// </summary>
+        public static string opt_jpeg_quality_desc {
+            get {
+                return ResourceManager.GetString("opt_jpeg_quality_desc", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Save &amp; export.
+        /// </summary>
+        public static string settings_section_export {
+            get {
+                return ResourceManager.GetString("settings_section_export", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Preview: {0}.
+        /// </summary>
+        public static string settings_filename_preview {
+            get {
+                return ResourceManager.GetString("settings_filename_preview", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to WebP saving is unavailable: no WebP encoder is registered on this system (Windows ships only a WebP decoder). Save as PNG or JPEG instead..
+        /// </summary>
+        public static string msg_webp_unavailable {
+            get {
+                return ResourceManager.GetString("msg_webp_unavailable", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Custom color.
+        /// </summary>
+        public static string color_picker_title {
+            get {
+                return ResourceManager.GetString("color_picker_title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to OK.
+        /// </summary>
+        public static string color_picker_ok {
+            get {
+                return ResourceManager.GetString("color_picker_ok", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Palette.
+        /// </summary>
+        public static string color_picker_palette {
+            get {
+                return ResourceManager.GetString("color_picker_palette", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Recent.
+        /// </summary>
+        public static string color_picker_recent {
+            get {
+                return ResourceManager.GetString("color_picker_recent", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Custom color....
+        /// </summary>
+        public static string tip_custom_color {
+            get {
+                return ResourceManager.GetString("tip_custom_color", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Text background.
+        /// </summary>
+        public static string tip_text_background {
+            get {
+                return ResourceManager.GetString("tip_text_background", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Text annotation background.
+        /// </summary>
+        public static string opt_text_bg_label {
+            get {
+                return ResourceManager.GetString("opt_text_bg_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Draw a rounded background behind text annotations. Toggle it in the toolbar too..
+        /// </summary>
+        public static string opt_text_bg_desc {
+            get {
+                return ResourceManager.GetString("opt_text_bg_desc", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Text background color (#RRGGBB).
+        /// </summary>
+        public static string opt_text_bg_color_label {
+            get {
+                return ResourceManager.GetString("opt_text_bg_color_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Text background opacity (%).
+        /// </summary>
+        public static string opt_text_bg_opacity_label {
+            get {
+                return ResourceManager.GetString("opt_text_bg_opacity_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Annotation.
+        /// </summary>
+        public static string settings_section_annotation {
+            get {
+                return ResourceManager.GetString("settings_section_annotation", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Beautify exported image.
+        /// </summary>
+        public static string opt_beautify_label {
+            get {
+                return ResourceManager.GetString("opt_beautify_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Add padding, rounded corners and a shadow. Applies to confirm / copy / save (including auto-save and history); OCR, image translate and pinning keep exact pixels..
+        /// </summary>
+        public static string opt_beautify_desc {
+            get {
+                return ResourceManager.GetString("opt_beautify_desc", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Beautify padding (px).
+        /// </summary>
+        public static string opt_beautify_padding_label {
+            get {
+                return ResourceManager.GetString("opt_beautify_padding_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Beautify corner radius (px).
+        /// </summary>
+        public static string opt_beautify_radius_label {
+            get {
+                return ResourceManager.GetString("opt_beautify_radius_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Beautify shadow.
+        /// </summary>
+        public static string opt_beautify_shadow_label {
+            get {
+                return ResourceManager.GetString("opt_beautify_shadow_label", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Beautify background (#RRGGBB, empty = transparent).
+        /// </summary>
+        public static string opt_beautify_bg_label {
+            get {
+                return ResourceManager.GetString("opt_beautify_bg_label", resourceCulture);
+            }
+        }
+
     }
 }
