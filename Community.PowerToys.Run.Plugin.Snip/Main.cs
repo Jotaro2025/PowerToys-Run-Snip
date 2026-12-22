@@ -369,7 +369,10 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
         {
             try
             {
-                await OcrAssetsDownloader.RecoverCacheAsync(lifetimeToken).ConfigureAwait(false);
+                // One-time removal of the legacy downloaded OCR component
+                // cache; PaddleOCR needs no downloaded assets. Best-effort
+                // and already on this background startup task.
+                SnipSettingsPersister.CleanupLegacyOcrAssets();
                 await Task.Delay(TimeSpan.FromSeconds(8), lifetimeToken).ConfigureAwait(false);
                 lock (_lifecycleLock)
                 {
@@ -427,7 +430,6 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
 
             UiLanguageHelper.Apply(_settings.UiLanguage);
             FirefoxNmtTranslatorCache.ConfigureIdleUnload(_settings.FirefoxNmtIdleUnloadMinutes);
-            WeChatOcrService.ConfigureIdleRecycle(_settings.FirefoxNmtIdleUnloadMinutes);
             SnipVerbose.ScrollLogging = _settings.VerboseScrollLogging;
             ApplyHotkeyRegistration();
             UpdateChecker.MaybeStart(_settings.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
@@ -587,9 +589,6 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
 
             // Release process-wide cached model weights if loaded; otherwise process exit cleans up.
             FirefoxNmtTranslatorCache.Unload();
-
-            // Kill the warm WeChatOCR.exe child process started by the shared OCR component.
-            WeChatOcrService.ShutdownOcr();
 
             // Release the PaddleOCR models held by the shared inference pipeline.
             SimdPaddleOcrService.ShutdownOcr();

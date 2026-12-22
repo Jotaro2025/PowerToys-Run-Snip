@@ -50,23 +50,6 @@ public sealed partial class SnipSettingsWindow
         _scrollIntervalMs = NumberBox();
         _scrollMaxTiles = NumberBox();
 
-        _ocrEngine = CreateCombo();
-        _ocrEngine.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_engine_auto, Tag = OcrEngineKind.Auto });
-        _ocrEngine.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_engine_wechat, Tag = OcrEngineKind.WeChat });
-        _ocrEngine.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_engine_windows, Tag = OcrEngineKind.Windows });
-        _ocrEngine.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_engine_paddle, Tag = OcrEngineKind.SimdPaddle });
-
-        _windowsOcrLang = CreateCombo();
-        _windowsOcrLang.Items.Add(new ComboBoxItem
-        {
-            Content = Properties.Resources.opt_windows_ocr_lang_auto,
-            Tag = "auto",
-        });
-        foreach (var tag in WindowsOcrService.GetInstalledLanguageTags())
-        {
-            _windowsOcrLang.Items.Add(new ComboBoxItem { Content = tag, Tag = tag });
-        }
-
         _ocrBackend = CreateCombo();
         _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_auto, Tag = OcrBackendKind.Auto });
         _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_cpu, Tag = OcrBackendKind.Cpu });
@@ -94,13 +77,9 @@ public sealed partial class SnipSettingsWindow
                 SettingsRow("\uE74C", Properties.Resources.opt_scroll_maxtiles_label, _scrollMaxTiles, Properties.Resources.opt_scroll_maxtiles_desc)),
             SectionHeader(Properties.Resources.settings_section_ocr),
             SettingsCard(
-                SettingsRow("\uE8C1", Properties.Resources.opt_ocr_engine_label, _ocrEngine, Properties.Resources.opt_ocr_engine_desc)),
-            SettingsCard(
                 SettingsRow("\uE7F4", Properties.Resources.opt_ocr_backend_label, _ocrBackend, Properties.Resources.opt_ocr_backend_desc)),
             SettingsCard(
-                SettingsRow("\uE945", Properties.Resources.opt_prewarm_ocr_label, _prewarmOcr, Properties.Resources.opt_prewarm_ocr_desc)),
-            SettingsCard(
-                SettingsRow("\uF2B7", Properties.Resources.opt_windows_ocr_lang_label, _windowsOcrLang, Properties.Resources.opt_windows_ocr_lang_desc)));
+                SettingsRow("\uE945", Properties.Resources.opt_prewarm_ocr_label, _prewarmOcr, Properties.Resources.opt_prewarm_ocr_desc)));
     }
 
     private UIElement BuildHotkeyTab()
@@ -741,17 +720,8 @@ public sealed partial class SnipSettingsWindow
         linkBlock.Inlines.Add(new System.Windows.Documents.Run(Properties.Resources.settings_about_github + ": "));
         linkBlock.Inlines.Add(link);
 
-        var note = new TextBlock
-        {
-            Text = Properties.Resources.settings_about_ocr_note,
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 12,
-            Foreground = _theme.TextSecondary,
-            Margin = new Thickness(0, 0, 0, 4),
-        };
-
         return TabPage(
             SectionHeader(Properties.Resources.settings_section_about),
-            SettingsCard(header, linkBlock, note));
+            SettingsCard(header, linkBlock));
     }
 }

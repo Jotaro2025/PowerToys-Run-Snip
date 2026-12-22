@@ -20,7 +20,7 @@ using Community.PowerToys.Run.Plugin.Snip.Models;
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
 /// <summary>
-/// WeChat-style image translate rendering. For each OCR region it builds a glyph mask
+/// Image translate rendering. For each OCR region it builds a glyph mask
 /// (local background plane / interior median), erases only the glyph pixels (Telea-like
 /// inpaint or exact plane fill), then paints the translation in the sampled original
 /// color with wrapping + adaptive font size. Axis-aligned lines are grouped into

@@ -15,11 +15,8 @@ This plugin targets / depends on the official host and references the following 
 | **[microsoft/PowerToys](https://github.com/microsoft/PowerToys)** | PowerToys Run plugin host; references shipped assemblies such as `Wox.Plugin` | MIT |
 | **[LdotJdot/TDS](https://github.com/LdotJdot/TDS)** ([`TDSAot/ScreenShot/`](https://github.com/LdotJdot/TDS/tree/main/TDSAot/ScreenShot)) | Region screenshot capture, overlay, annotation, and **scroll-capture stitching** ideas; this repo is a pure C#/WPF reimplementation for PowerToys Run | Does **not** depend on the TDS binary; does **not** modify PowerToys |
 | **[Sdcb/SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR)** ([NuGet](https://www.nuget.org/packages/Sdcb.SimdPaddleOCR)) | Built-in offline OCR (pure C# PP-OCRv6 inference with embedded ChineseV6Tiny models, zero native dependencies) | Apache-2.0 |
-| **[WeChatOcr](https://github.com/ZGGSONG/WeChatOcr)** ([NuGet](https://www.nuget.org/packages/WeChatOcr/)) | Optional OCR for text extraction / image translation | Package reference only; package states “Study only, do not use for commercial purposes”; OCR binaries from the WeChat ecosystem |
 | **Mozilla Firefox Translations / Bergamot** (via [ONNX Runtime](https://github.com/microsoft/onnxruntime) & [ZstdSharp.Port](https://github.com/oleg-st/ZstdSharp)) | Default in-process offline neural machine translation (Firefox NMT); language packs download on demand from Mozilla Remote Settings with SHA-256 verification | Models download on demand and are **not bundled** |
 | New code in this repo | Plugin itself | [MIT](LICENSE) |
-
-> **Study-only note:** WeChatOcr is documented for learning / research. Evaluate compliance and alternatives before commercial use (or use the built-in PaddleOCR / Windows OCR engines).
 
 ## Features
 
@@ -54,7 +51,7 @@ Settings, OCR, image translate, text translate, and download dialogs all share a
 ## Requirements
 
 - [PowerToys](https://github.com/microsoft/PowerToys) **≥ 0.100** (.NET 10 host)
-- **x64** or **ARM64** PowerToys: the WeChat OCR native component is x64-only; ARM64 (or when selected) uses the built-in **PaddleOCR** or **Windows OCR**
+- **x64** or **ARM64** PowerToys: the built-in **PaddleOCR** (pure C#, embedded models) runs offline on both architectures
 - Windows 10 1903+ / Windows 11 (WPF plugin)
 
 ## Capture backends
@@ -74,22 +71,20 @@ Download the installer matching your **Windows architecture** from [Releases](ht
 
 | File | Arch | Contents |
 |---|---|---|
-| `Snip-Setup-<ver>-x64-slim.exe` | x64 | Slim build (includes PaddleOCR & Firefox NMT runtime); `wco_data` downloads on first WeChat OCR use |
-| `Snip-Setup-<ver>-x64-full.exe` | x64 | slim + bundled `wco_data` (~61 MB) for offline WeChat OCR |
-| `Snip-Setup-<ver>-arm64-slim.exe` | ARM64 | Same as x64-slim |
-| `Snip-Setup-<ver>-arm64-full.exe` | ARM64 | Same as x64-full; WeChat OCR is x64-only so slim is recommended on ARM64 |
+| `Snip-Setup-<ver>-x64.exe` | x64 | Includes PaddleOCR & Firefox NMT runtime |
+| `Snip-Setup-<ver>-arm64.exe` | ARM64 | Same as x64 |
 
 - **Prerequisite: PowerToys ≥ 0.100 must be installed** (the first .NET 10 host; this plugin targets `net10.0-windows`). Setup checks PowerToys presence and version; if missing or too old it points to [PowerToys Releases](https://github.com/microsoft/PowerToys/releases) / `winget install Microsoft.PowerToys` and exits.
 - **Per-user, no admin rights (no UAC)**; installs to `%LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip\`.
 - If PowerToys is running, setup asks before closing `PowerToys.exe` / `PowerToys.PowerLauncher` and restarts it from the same path afterwards (only if it was running). Uninstall does the same.
 - The x64 and ARM64 installers are separate; setup refuses to run on the wrong architecture.
-- **Upgrade**: run the newer installer directly. Old plugin files are removed before copying (slim and full can replace each other). Settings and downloaded data (`%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\` and `%LOCALAPPDATA%\firefoxnmt\models\`) are never deleted.
+- **Upgrade**: run the newer installer directly. Old plugin files are removed before copying. Settings and downloaded data (`%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\` and `%LOCALAPPDATA%\firefoxnmt\models\`) are never deleted.
 - **Uninstall**: remove *Snip for PowerToys Run* from Settings → Apps. Data is kept by default; uninstall asks whether to delete it too (default *No*). For a silent uninstall pass `/DELETEDATA` to delete it.
 - **Firefox NMT language packs are not bundled in any installer**: packs download on demand into `%LOCALAPPDATA%\firefoxnmt\models\` on first translation (or can be pre-downloaded in the settings window).
 
 ### Option 2: extract the zip manually
 
-1. Download `Snip-<ver>.zip` (slim, recommended) or `Snip-<ver>-full.zip` from [Releases](https://github.com/Jotaro2025/PowerToys-Run-Snip/releases)
+1. Download `Snip-<ver>.zip` from [Releases](https://github.com/Jotaro2025/PowerToys-Run-Snip/releases)
 2. Place the extracted `Snip\` folder at:
 
 ```
@@ -109,8 +104,6 @@ Snip\
 ├── Images\…
 ├── Sdcb.SimdPaddleOCR*.dll                                     # built-in offline PaddleOCR (with models)
 ├── Microsoft.ML.OnnxRuntime.dll, ZstdSharp.dll, …              # in-process Firefox NMT runtime
-├── WeChatOcr.dll, Google.Protobuf.dll, Newtonsoft.Json.dll     # WeChat OCR managed deps (both packs)
-├── wco_data\…                                                  # full pack only; slim downloads on first WeChat OCR
 └── zh-CN\….resources.dll
 ```
 
@@ -144,10 +137,10 @@ PowerToys Settings → PowerToys Run → Snip **AdditionalOptions** also work. M
 | Scroll interval / max tiles | Default 200 ms / 200 tiles |
 | UI language | `system` / `en` / `zh-CN` |
 | Global hotkey | e.g. `Ctrl+Shift+S`; empty disables |
-| OCR engine / PaddleOCR backend / Preload OCR / Windows OCR language | See “Text extraction (OCR)” below |
+| PaddleOCR backend / Preload OCR | See “Text extraction (OCR)” below |
 | Translation engine | `Firefox NMT (local offline, default)` / `Off` |
 | Target language / Source language | Default target `简体中文`, source `auto` |
-| Firefox NMT model folder / Offline mode / Idle unload (min) / Unload now | See “Translation” below; idle unload defaults to 10 min (also recycles `WeChatOCR.exe`) |
+| Firefox NMT model folder / Offline mode / Idle unload (min) / Unload now | See “Translation” below; idle unload defaults to 10 min |
 | Translation memory / Preload translation model | Both on by default |
 | Local translation API (enable / port / token / allowed origins) | Off by default, port `17853`; token stored with Windows DPAPI (leaving empty on save in PowerToys settings keeps the existing token) |
 | Check for plugin updates | Off by default; one quiet GitHub Releases lookup comparing latest tag to `plugin.json` |
@@ -155,22 +148,17 @@ PowerToys Settings → PowerToys Run → Snip **AdditionalOptions** also work. M
 
 ## Text extraction (OCR)
 
-Three local engines feed both Text extraction and Image translation. Small selections (short edge < 128 px) are upscaled 2× before recognition and mapped back to source coordinates. Setting **OCR engine**:
+OCR runs locally via the built-in **PaddleOCR**, feeding both Text extraction and Image translation. Small selections (short edge < 128 px) are upscaled 2× before recognition and mapped back to source coordinates.
 
-| Option | Behavior |
+| Engine | Behavior |
 |---|---|
-| **Auto** (default) | x64 with the WeChat OCR component present (full pack or downloaded) → WeChat OCR; otherwise → Windows OCR (no download prompt) |
-| **WeChat OCR** | Always WeChat OCR; the slim pack prompts to download the component on first use |
-| **Windows OCR** | Always the built-in `Windows.Media.Ocr` (language configurable via `auto` or BCP-47 tag) |
 | **PaddleOCR (built-in offline)** | Pure C# PP-OCRv6 with embedded models, no download, x64 and ARM64 |
-
-ARM64 PowerToys uses PaddleOCR or Windows OCR (WeChat OCR ships x64 native binaries only).
 
 The OCR result window scans **QR codes (including recursive multi-QR)** and **Code-128B barcodes** in parallel with OCR, and supports exporting line results with geometry as a **Markdown table** or **JSON** (`Ctrl+E`).
 
 ### PaddleOCR compute backend (AMD / NVIDIA / Intel GPU acceleration)
 
-When PaddleOCR is selected, **PaddleOCR compute backend** is available:
+The **PaddleOCR compute backend** is configurable:
 
 | Option | Behavior |
 |---|---|
@@ -180,30 +168,14 @@ When PaddleOCR is selected, **PaddleOCR compute backend** is available:
 
 Measured on a Ryzen 9 9900X + Radeon RX 9070, 3440×1440 screen with 60 text lines: CPU ~550 ms, Vulkan / Auto ~60 ms — about **8–9×** with identical output. Note that Vulkan loads the graphics driver and third-party Vulkan layers inside the PowerToys Run host process, so CPU stays the default and Vulkan is opt-in.
 
-Setting **Preload OCR when snipping** (on by default): after the overlay’s first frame, the effective engine starts in the background (PaddleOCR CPU model load / WeChatOCR.exe child process / Windows OCR recognizer). **Vulkan/Auto GPU backends are not prewarmed during capture** (they load on first recognition) to avoid racing the overlay’s D3D composition.
-
-### WeChat OCR
-
-Uses the [WeChatOcr](https://www.nuget.org/packages/WeChatOcr/) NuGet package (see Acknowledgments). **WeChat app install is not required**.
-
-- **Slim pack (default `Snip-<ver>.zip`)**: no `wco_data`; first WeChat OCR use prompts to download into `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\wco_data\` (download dialog can be minimized to the background)
-- **Full pack**: ships `wco_data\` for offline OCR (~61 MB larger)
-- **Download sources**: prefers [nuget.org](https://www.nuget.org/) flat container with fallback to [Azure CN mirror](https://nuget.cdn.azure.cn/); every source must pass the pinned SHA-256 (`OcrAssetsDownloader.ExpectedSha256`)
-- **x64 only**; screenshots are passed as an uncompressed **BMP** temp file to `WeChatOCR.exe` (wrapper analysis: [`docs/wechatocr-optimization.md`](docs/wechatocr-optimization.md)); the child process is recycled by the idle-unload timer
-
-### Windows OCR
-
-- Built into Windows, no download, native on x64 and ARM64; Chinese accuracy is usually below WeChat OCR / PaddleOCR, and it does not return rotated quads
-- Needs an installed OCR language: Settings → Time & language → Language & region → add the language and ensure its “Optical character recognition” feature is installed, or run in an elevated PowerShell `Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0"` and restart PowerToys
-- Configurable via **Windows OCR language** (`auto` follows the Windows language list, or pick a specific BCP-47 tag such as `zh-Hans-CN`, `en-US`)
-- Very tall scroll captures are recognized in strips
+Setting **Preload OCR when snipping** (on by default): after the overlay’s first frame, the PaddleOCR CPU model loads in the background. **Vulkan/Auto GPU backends are not prewarmed during capture** (they load on first recognition) to avoid racing the overlay’s D3D composition.
 
 ## Translation (Image / Text / Local API)
 
 The plugin ships with **Firefox NMT** (Mozilla Bergamot / Marian ONNX) as the default built-in offline translator — no cloud API key required, with parallel ONNX inference and English-pivot multi-language support.
 
 - **On-demand language packs**: automatically downloaded from Mozilla Remote Settings with SHA-256 verification and converted locally to ONNX, cached in `%LOCALAPPDATA%\firefoxnmt\models\` by default (custom folder, offline-only mode, and pack management are available in Settings)
-- **Idle unload**: ONNX sessions and `WeChatOCR.exe` share the idle-unload timer (default 10 minutes, `0` disables); you can also unload manually from Settings
+- **Idle unload**: ONNX sessions unload after the idle-unload timer (default 10 minutes, `0` disables); you can also unload manually from Settings
 - **Preload translation model** (on by default): when the image-translate window opens, installed ONNX sessions prewarm in the background in parallel with OCR
 - **Translation memory** (on by default): exact source→translation pairs are cached per engine + model + target language in `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\translation-memory.json` (LRU, up to 5000 entries); disable or clear in Settings
 
@@ -264,8 +236,6 @@ For local development, use the deploy script (Release build, stop PowerToys, mir
 
 ```powershell
 .\scripts\deploy-local.ps1
-# Slim deploy (without wco_data):
-.\scripts\deploy-local.ps1 -ExcludeWeChatOcr
 ```
 
 Built with the same rule set as PowerToys (StyleCop + .NET analyzers, nullable reference types enabled, warnings as errors).
@@ -287,8 +257,7 @@ The version comes from `Version` in `plugin.json`; see [CHANGELOG.md](CHANGELOG.
 
 The script Release-builds, stages to `artifacts/staging/Snip/` (skips `.pdb`), self-checks key files, and produces:
 
-- **`Snip-<Version>-slim.zip`** / **`Snip-<Version>.zip` (default, recommended)**: no `wco_data`; WeChat OCR downloads on demand
-- **`Snip-<Version>-full.zip`**: includes `wco_data` for offline WeChat OCR
+- **`Snip-<Version>.zip`**
 
 ### Installers (Inno Setup)
 
@@ -296,12 +265,12 @@ Requires [Inno Setup](https://jrsoftware.org/isinfo.php) **6.5+** (`choco instal
 
 ```powershell
 .\build\build-installer.ps1 -PowerToysInstallDir "D:\PowerToys"
-# One arch / variant only: -Architectures x64 -Variants slim; explicit ISCC: -IsccPath "C:\...\ISCC.exe"
+# One arch only: -Architectures x64; explicit ISCC: -IsccPath "C:\...\ISCC.exe"
 ```
 
-The script builds `win-x64` and `win-arm64`, stages the slim and full layouts, then compiles the four installers from `installer/Snip.iss` into `artifacts/installer/`. The version comes from `plugin.json` and is passed as `ISCC /DAppVersion=…`. On Linux ISCC can run under wine (pass the Windows-side path as `-IsccPath`).
+The script builds `win-x64` and `win-arm64`, stages each layout, then compiles the two installers from `installer/Snip.iss` into `artifacts/installer/`. The version comes from `plugin.json` and is passed as `ISCC /DAppVersion=…`. On Linux ISCC can run under wine (pass the Windows-side path as `-IsccPath`).
 
-CI (`.github/workflows/installer.yml`) builds the four installers and the zips on Windows and uploads them as artifacts; pushing a `v*` tag also attaches them to the GitHub Release.
+CI (`.github/workflows/installer.yml`) builds the two installers and the zip on Windows and uploads them as artifacts; pushing a `v*` tag also attaches them to the GitHub Release.
 
 Windows manual checklist: [docs/windows-e2e-checklist.md](docs/windows-e2e-checklist.md).
 

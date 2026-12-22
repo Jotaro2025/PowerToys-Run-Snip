@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 
+using Community.PowerToys.Run.Plugin.Snip.Models;
 using Wox.Plugin.Logger;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
@@ -27,6 +28,7 @@ internal static class SnipSettingsPersister
     private static readonly object QueueSync = new();
     private static readonly Dictionary<string, Dictionary<string, OptionPatch>> Pending = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Timer SaveTimer = new(static _ => FlushPending(), null, Timeout.Infinite, Timeout.Infinite);
+    private static int _legacyOcrCleanupStarted;
 
     /// <summary>Coalesces frequent UI patches; the latest value for each key wins.</summary>
     public static void SchedulePersist(IEnumerable<OptionPatch> patches, string? settingsFilePath = null)
@@ -128,6 +130,59 @@ internal static class SnipSettingsPersister
         "settings.json");
 
     /// <summary>
+    /// LocalAppData cache that held the downloaded legacy OCR component
+    /// (<c>%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\wco_data</c>).
+    /// Only referenced now to delete it; PaddleOCR ships embedded models.
+    /// </summary>
+    public static string LegacyOcrCacheDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "PowerToys",
+        "RunPlugins",
+        "Community.PowerToys.Run.Plugin.Snip",
+        "wco_data");
+
+    /// <summary>
+    /// One-time, best-effort removal of the legacy OCR component cache
+    /// (<see cref="LegacyOcrCacheDirectory"/> plus its staging / interrupted
+    /// download siblings) left behind by versions that downloaded it.
+    /// Runs at most once per process for the default path; when the cache is
+    /// already gone this is a single existence check. Failures (e.g. a
+    /// still-running legacy OCR process locking files) are logged and never
+    /// block startup — the next launch retries because the directory remains.
+    /// Callers must run this off the UI thread.
+    /// </summary>
+    public static void CleanupLegacyOcrAssets(string? cacheDirectory = null)
+    {
+        if (cacheDirectory == null
+            && Interlocked.Exchange(ref _legacyOcrCleanupStarted, 1) != 0)
+        {
+            return;
+        }
+
+        string directory = cacheDirectory ?? LegacyOcrCacheDirectory;
+        try
+        {
+            TryDeleteDirectory(directory);
+            TryDeleteDirectory(directory + ".staging");
+            TryDelete(directory + ".staging.ready");
+
+            string? parent = Path.GetDirectoryName(directory);
+            if (parent != null && Directory.Exists(parent))
+            {
+                string pattern = Path.GetFileName(directory) + ".wechatocr-*.nupkg.downloading";
+                foreach (string leftover in Directory.EnumerateFiles(parent, pattern))
+                {
+                    TryDelete(leftover);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Snip legacy OCR asset cleanup failed: {ex.Message}", typeof(SnipSettingsPersister));
+        }
+    }
+
+    /// <summary>
     /// Writes all <paramref name="patches"/> into the plugin's AdditionalOptions.
     /// </summary>
     /// <returns>True when the PowerToys settings.json patch succeeded.</returns>
@@ -146,10 +201,32 @@ internal static class SnipSettingsPersister
         }
     }
 
+    /// <summary>
+    /// Maps a legacy persisted <see cref="SnipSettings.OcrEngine"/> value
+    /// (Auto / WeChat / Windows, from before PaddleOCR became the only
+    /// engine) to <see cref="OcrEngineKind.SimdPaddle"/>. Returns true when
+    /// the value changed. Safe to call on every settings load / save.
+    /// </summary>
+    public static bool MigrateLegacyOcrEngine(SnipSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (settings.OcrEngine == OcrEngineKind.SimdPaddle)
+        {
+            return false;
+        }
+
+        settings.OcrEngine = OcrEngineKind.SimdPaddle;
+        return true;
+    }
+
     /// <summary>Builds patches covering every field of <paramref name="settings"/>.</summary>
     public static IReadOnlyList<OptionPatch> BuildPatchesFromSettings(SnipSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+
+        // Persist the migrated value too, so a legacy 0/1/2 in settings.json
+        // is overwritten with SimdPaddle (3) on the next save.
+        MigrateLegacyOcrEngine(settings);
         return
         [
             OptionPatch.Text("SaveDirectory", settings.SaveDirectory ?? string.Empty),
@@ -162,7 +239,6 @@ internal static class SnipSettingsPersister
             OptionPatch.ComboBox("OcrEngine", (int)settings.OcrEngine),
             OptionPatch.ComboBox("OcrBackend", (int)settings.OcrBackend),
             OptionPatch.Bool("PrewarmOcrOnCapture", settings.PrewarmOcrOnCapture),
-            OptionPatch.Text("WindowsOcrLanguage", string.IsNullOrWhiteSpace(settings.WindowsOcrLanguage) ? "auto" : settings.WindowsOcrLanguage),
             OptionPatch.ComboBox("TranslatorProvider", (int)settings.TranslatorProvider),
             OptionPatch.Text("TargetLanguage", settings.TargetLanguage ?? string.Empty),
             OptionPatch.Bool("TranslationCacheEnabled", settings.TranslationCacheEnabled),
@@ -396,6 +472,24 @@ internal static class SnipSettingsPersister
         }
 
         return null;
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path))
+            {
+                return;
+            }
+
+            Directory.Delete(path, recursive: true);
+            Log.Info($"Snip legacy OCR assets removed: {path}", typeof(SnipSettingsPersister));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Snip legacy OCR asset cleanup could not delete {path}: {ex.Message}", typeof(SnipSettingsPersister));
+        }
     }
 
     private static void TryDelete(string path)

@@ -6,7 +6,7 @@
 
 - [ ] 已用 `scripts/pack-release.ps1`（或 `pack-release.sh`）打出 zip，并解压到  
       `%LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip\`
-- [ ] 已知所用包类型：**slim**（默认 `Snip-<ver>.zip` / `*-slim.zip`）或 **full**（`*-full.zip`）
+- [ ] 所用包为单包 `Snip-<ver>.zip`（无 slim / full 变体）
 - [ ] 已重启 PowerToys；PowerToys Run 中输入 `snip` 能看到区域截屏一条命令
 - [ ] 插件设置里按需配置保存目录、翻译引擎
 
@@ -19,15 +19,12 @@
 
 ## OCR（文字提取）
 
-- [ ] **slim**：首次「文字提取」弹出下载确认 → 进度框能完成 → 之后识别正常；取消下载时有明确「需安装 OCR」提示
-- [ ] **full**：插件目录存在 `wco_data\WeChatOCR.exe`，无需下载即可识别
+- [ ] 首次「文字提取」直接识别（内置 PaddleOCR，模型内嵌）：不弹任何下载确认，断网可用
 - [ ] 工具栏「文字提取」能识别选区内文字
 - [ ] 结果窗口可编辑/复制；无文字时有提示
-- [ ] 设置「OCR 引擎」= 自动：full / 已下载时走微信 OCR；slim 未下载时直接走 Windows OCR（不弹下载）
-- [ ] 设置「OCR 引擎」= Windows OCR：文字提取与图片翻译均可用；中文语言包未装时提示添加「光学字符识别」语言的步骤
-- [ ] 设置「OCR 引擎」= 微信 OCR：slim 未下载时弹下载确认
-- [ ] ARM64 PowerToys：任何设置下都走 Windows OCR，文字提取与图片翻译可用
-- [ ] 超长滚动截图（高于 10000 px）用 Windows OCR 识别：无重复行、无明显漏行
+- [ ] 设置中无 OCR 引擎 / Windows OCR 语言选项；旧设置残留的引擎值不影响识别
+- [ ] ARM64 PowerToys：PaddleOCR 文字提取与图片翻译可用
+- [ ] 超长滚动截图（高于 10000 px）OCR 识别：无重复行、无明显漏行
 
 ## 图片翻译 — HTTP
 
@@ -132,15 +129,9 @@
 - [ ] **跨机 / 跨用户失败**：把本机 `settings.json` 拷到另一台 Windows 或另一用户后启动：日志有解密失败警告；API Key 需重新填写；其它设置仍可读
 - [ ] 清空专用设置窗口中的 API Key 并保存后，密钥被清除；附加选项留空再保存时**保留**已有密钥（不误清空）
 
-## OCR nupkg SHA-256
-
-- [ ] slim 包首次 OCR：从 **nuget.org** 下载 `wechatocr` nupkg，SHA-256 与代码内 `OcrAssetsDownloader.ExpectedSha256` 一致后解压到 `wco_data`
-- [ ] 人为破坏缓存文件或用错误字节替换 nupkg：下载/校验失败，组件不被使用（拒绝哈希不匹配包）
-- [ ] （可选）断网或拦 nuget.org、仅放行 `nuget.cdn.azure.cn`：应回退到 azure.cn 镜像；**仅当镜像字节与 nuget.org 钉死哈希一致时**才通过；哈希不同则拒绝并提示失败
-
 ## 安装程序（Inno Setup）
 
-使用 `build/build-installer.ps1` 或 Release 中的 `Snip-Setup-<ver>-<arch>-<slim|full>.exe`。
+使用 `build/build-installer.ps1` 或 Release 中的 `Snip-Setup-<ver>-<arch>.exe`。
 
 - [ ] **未装 PowerToys**：运行安装程序 → 中英双语提示（含 Releases 链接与 `winget install Microsoft.PowerToys`）后退出，不写任何文件
 - [ ] **PowerToys < 0.100**：提示版本过旧并退出；**≥ 0.100**（用户版 `%LOCALAPPDATA%\PowerToys` 与机器版 `%ProgramFiles%\PowerToys` 各测一次）：正常进入安装
@@ -148,12 +139,12 @@
 - [ ] **PowerToys 正在运行**：弹出关闭确认；选「确定」→ `PowerToys.exe` / `PowerToys.PowerLauncher` 被关闭 → 安装完成后从原路径自动重启，托盘图标与 Run 热键恢复
 - [ ] 关闭确认选「取消」：安装中止，PowerToys 保持运行
 - [ ] **PowerToys 未运行**：安装完成后不会自动启动 PowerToys
-- [ ] 安装后 PowerToys Run 输入 `snip` 可见命令；**full** 首次 OCR 不触发下载，**slim** 按需下载
-- [ ] **升级**：在插件目录放一个多余文件（如 `Stale.dll`）后安装新版本 → 该文件被清除；先装 full 再装 slim → `wco_data\` 被移除
+- [ ] 安装后 PowerToys Run 输入 `snip` 可见命令；首次 OCR 不触发下载（内置 PaddleOCR）
+- [ ] **升级**：在插件目录放一个多余文件（如 `Stale.dll`）后安装新版本 → 该文件被清除；从旧版（含 `wco_data\`）升级 → `wco_data\` 被移除
 - [ ] 升级 / 重装后 `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\`（OCR 缓存、HyMT 模型）与 PowerToys Run 设置保留
 - [ ] **卸载**（设置 → 应用 → *Snip for PowerToys Run*）：PowerToys 运行时同样询问关闭并在结束后重启；插件目录被删除
 - [ ] 卸载时询问是否删除数据：默认「否」→ 数据目录保留；选「是」→ 数据目录被删除
 - [ ] 静默卸载 `unins000.exe /VERYSILENT` 保留数据；加 `/DELETEDATA` 删除数据
-- [ ] **架构**：x64 机器运行 arm64 安装包被拒绝；ARM64 机器运行 x64 安装包被拒绝；ARM64 安装包显示 ARM64 提示
+- [ ] **架构**：x64 机器运行 arm64 安装包被拒绝；ARM64 机器运行 x64 安装包被拒绝
 - [ ] 中文系统下安装向导为简体中文，英文系统为英文
 - [ ] 资源管理器中插件 DLL「详细信息 → 文件版本」与 `plugin.json` 的 Version 一致

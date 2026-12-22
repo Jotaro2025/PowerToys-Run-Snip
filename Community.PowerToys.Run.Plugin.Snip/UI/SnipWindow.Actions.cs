@@ -130,14 +130,8 @@ public sealed partial class SnipWindow
                 return;
             }
 
-            if (!EnsureOcrAssetsReady())
-            {
-                return;
-            }
-
-            // Only Windows OCR needs the encoded PNG (it decodes internally);
-            // PaddleOCR reads the bitmap and WeChat OCR now writes a BMP.
-            var built = await BuildAndEncodeAsync(includePng: OcrService.ResolveEngine(_settings) == OcrEngineKind.Windows)
+            // PaddleOCR reads the bitmap directly; skip the PNG encode.
+            var built = await BuildAndEncodeAsync(includePng: false)
                 .ConfigureAwait(true);
             if (built == null)
             {
@@ -168,11 +162,6 @@ public sealed partial class SnipWindow
                 return;
             }
 
-            if (!EnsureOcrAssetsReady())
-            {
-                return;
-            }
-
             var error = TranslatorFactory.Validate(_settings);
             if (error != null)
             {
@@ -184,9 +173,8 @@ public sealed partial class SnipWindow
                 return;
             }
 
-            // Windows OCR needs the encoded PNG; PaddleOCR reads the bitmap and WeChat OCR writes a BMP.
-            bool needPng = OcrService.ResolveEngine(_settings) == OcrEngineKind.Windows;
-            var built = await BuildAndEncodeAsync(includePng: needPng)
+            // PaddleOCR reads the bitmap directly; skip the PNG encode.
+            var built = await BuildAndEncodeAsync(includePng: false)
                 .ConfigureAwait(true);
             if (built == null)
             {
@@ -205,52 +193,9 @@ public sealed partial class SnipWindow
     }
 
     /// <summary>
-    /// Ensures WeChat OCR assets are present (plugin <c>wco_data</c> or LocalAppData
-    /// cache). Slim packages prompt to download ~61 MB from the WeChatOcr NuGet package.
-    /// </summary>
-    private bool EnsureOcrAssetsReady()
-    {
-        // Windows OCR (explicit, Auto without WeChat assets, or any non-x64 process) needs no download.
-        if (OcrService.ResolveEngine(_settings) != OcrEngineKind.WeChat
-            || WeChatOcrService.IsOcrComponentAvailable())
-        {
-            return true;
-        }
-
-        var answer = ShowOverlayMessageBox(
-            Properties.Resources.ocr_download_prompt,
-            Properties.Resources.tip_ocr,
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-        if (answer != MessageBoxResult.Yes)
-        {
-            ShowOverlayMessageBox(
-                Properties.Resources.ocr_err_need_install,
-                Properties.Resources.tip_ocr,
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return false;
-        }
-
-        var (ok, path, downloadError) = RunWithOverlayNotTopmost(
-            () => OcrAssetsDownloadDialog.ShowDialogAndDownload(owner: this));
-        if (!ok || string.IsNullOrWhiteSpace(path))
-        {
-            ShowOverlayMessageBox(
-                downloadError ?? Properties.Resources.ocr_err_download_network,
-                Properties.Resources.ocr_download_title,
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return false;
-        }
-
-        return WeChatOcrService.IsOcrComponentAvailable();
-    }
-
-    /// <summary>
     /// Shows a MessageBox owned by this overlay while briefly clearing
     /// <see cref="Window.Topmost"/> so the dialog is not hidden behind the
-    /// fullscreen snip window (slim OCR / HyMT download prompts).
+    /// fullscreen snip window.
     /// </summary>
     private MessageBoxResult ShowOverlayMessageBox(
         string message,
@@ -263,25 +208,6 @@ public sealed partial class SnipWindow
         {
             Topmost = false;
             return MessageBox.Show(this, message, caption, button, icon);
-        }
-        finally
-        {
-            Topmost = wasTopmost;
-        }
-    }
-
-    /// <summary>
-    /// Runs <paramref name="action"/> with overlay Topmost cleared so owned
-    /// modal download dialogs stay visible above the snip chrome.
-    /// </summary>
-    private T RunWithOverlayNotTopmost<T>(Func<T> action)
-    {
-        ArgumentNullException.ThrowIfNull(action);
-        var wasTopmost = Topmost;
-        try
-        {
-            Topmost = false;
-            return action();
         }
         finally
         {

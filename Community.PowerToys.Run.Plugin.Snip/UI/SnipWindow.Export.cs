@@ -105,9 +105,9 @@ public sealed partial class SnipWindow
 
             var bmp = BuildResultBitmap(_selection);
 
-            // PaddleOCR reads the bitmap directly; only the WeChat engine needs the
-            // encoded PNG (it writes a temp file). Skipping the encode here saves
-            // ~50–200 ms and one full-frame copy per capture.
+            // OCR / image translate read the bitmap directly (PaddleOCR), so
+            // those callers pass includePng: false. Skipping the encode here
+            // saves ~50–200 ms and one full-frame copy per capture.
             var png = includePng
                 ? await PngEncoder.EncodeAsync(bmp).ConfigureAwait(true)
                 : null;

@@ -10,6 +10,7 @@ The single source of the version is `Version` in `plugin.json`; pushing a `v<Ver
 
 ### 移除 / Removed
 
+- 移除微信 OCR（WeChatOcr / `wco_data`）与 Windows OCR（`Windows.Media.Ocr`）引擎：文字提取与图片翻译只剩内置离线 PaddleOCR（纯 C# PP-OCRv6、模型内嵌，x64 / ARM64 均可用），不再有 OCR 组件下载与 Windows OCR 语言设置；旧设置中的 OCR 引擎选项不再生效。发布包随之合并为单包：每架构一个安装程序 `Snip-Setup-<版本>-<架构>.exe` 与一个 `Snip-<版本>.zip`，slim / full 双变体取消 — Removed the WeChat OCR (WeChatOcr / `wco_data`) and Windows OCR (`Windows.Media.Ocr`) engines: text extraction and image translation now use only the built-in offline PaddleOCR (pure C# PP-OCRv6 with embedded models, x64 and ARM64), with no OCR component download and no Windows OCR language setting; the OCR engine option in old settings no longer has any effect. Packages are merged accordingly: one installer per architecture (`Snip-Setup-<version>-<arch>.exe`) and one `Snip-<version>.zip`; the slim/full variants are gone.
 - 移除 HyMT（HyMT2Sharp 本地 GGUF）与腾讯翻译（TMT）引擎：翻译提供商只剩「关闭」与进程内 Firefox NMT（Bergamot / Marian ONNX，离线），本地翻译 API 同样只暴露 Firefox NMT；旧设置中已失效的提供商值自动回退到 Firefox NMT — Removed the HyMT (HyMT2Sharp local GGUF) and Tencent (TMT) translation engines: the only providers left are Off and the in-process Firefox NMT (Bergamot / Marian ONNX, offline), which is also the only engine the local translation API exposes; stale provider values in old settings fall back to Firefox NMT.
 
 ## [1.7.0] - 2026-12-02

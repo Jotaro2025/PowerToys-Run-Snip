@@ -6,13 +6,12 @@
 .DESCRIPTION
   For each architecture (win-x64, win-arm64):
     1. dotnet build -c Release -p:RuntimeIdentifier=<rid> into artifacts/installer/build/<arch>
-    2. stage artifacts/installer/stage/<arch>-full/Snip  (no *.pdb, with wco_data)
-       stage artifacts/installer/stage/<arch>-slim/Snip  (no *.pdb, without wco_data — same as the slim zip)
-    3. ISCC installer/Snip.iss for both variants
+    2. stage artifacts/installer/stage/<arch>/Snip  (no *.pdb)
+    3. ISCC installer/Snip.iss
 
   Output (artifacts/installer):
-    Snip-Setup-<version>-x64-slim.exe    Snip-Setup-<version>-x64-full.exe
-    Snip-Setup-<version>-arm64-slim.exe  Snip-Setup-<version>-arm64-full.exe
+    Snip-Setup-<version>-x64.exe
+    Snip-Setup-<version>-arm64.exe
 
   The version is read from Community.PowerToys.Run.Plugin.Snip/plugin.json (the csproj has no
   <Version>) and passed to ISCC as /DAppVersion.
@@ -29,9 +28,6 @@
 .PARAMETER Architectures
   Subset of x64, arm64. Default: both.
 
-.PARAMETER Variants
-  Subset of slim, full. Default: both.
-
 .PARAMETER OutputDir
   Default: <repo>/artifacts/installer
 
@@ -44,8 +40,6 @@ param(
     [string] $IsccPath = "",
     [ValidateSet("x64", "arm64")]
     [string[]] $Architectures = @("x64", "arm64"),
-    [ValidateSet("slim", "full")]
-    [string[]] $Variants = @("slim", "full"),
     [string] $Configuration = "Release",
     [string] $OutputDir = "",
     [switch] $SkipBuild
@@ -68,7 +62,7 @@ $Version = [string](Get-Content -Raw -Path $PluginJsonPath | ConvertFrom-Json).V
 if ($Version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
     throw "plugin.json Version '$Version' is not a numeric x.y.z version"
 }
-Write-Host "==> Snip $Version — architectures: $($Architectures -join ', '); variants: $($Variants -join ', ')"
+Write-Host "==> Snip $Version — architectures: $($Architectures -join ', ')"
 
 function Find-Iscc {
     if ($IsccPath) {
@@ -124,7 +118,7 @@ function Assert-Exists([string] $Root, [string] $RelativePath) {
     }
 }
 
-function Copy-Stage([string] $From, [string] $To, [bool] $IncludeOcr, [string] $Arch) {
+function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
     if (Test-Path $To) {
         Remove-Item -Recurse -Force $To
     }
@@ -135,14 +129,11 @@ function Copy-Stage([string] $From, [string] $To, [bool] $IncludeOcr, [string] $
     # instead of being silently shipped (stale/foreign files) or silently
     # dropped (a new dependency content file) — review the file, then extend
     # the whitelist deliberately. Satellite-assembly culture folders
-    # (zh-CN, ...) are matched by pattern; wco_data is the WeChat OCR payload.
-    $allowedDirs = @("Images", "wco_data", "runtimes")
+    # (zh-CN, ...) are matched by pattern.
+    $allowedDirs = @("Images", "runtimes")
     $allowedFilePatterns = @("*.dll", "*.json")
     Get-ChildItem -Path $From -Force | ForEach-Object {
         if ($_.Name -like "*.pdb") {
-            return
-        }
-        if (-not $IncludeOcr -and $_.Name -eq "wco_data") {
             return
         }
         $allowed = $false
@@ -172,7 +163,6 @@ function Copy-Stage([string] $From, [string] $To, [bool] $IncludeOcr, [string] $
             "Community.PowerToys.Run.Plugin.Snip.deps.json",
             "Images/Snip.dark.png",
             "Images/Snip.light.png",
-            "WeChatOcr.dll",
             "Microsoft.ML.OnnxRuntime.dll",
             "ZstdSharp.dll",
             "zh-CN/Community.PowerToys.Run.Plugin.Snip.resources.dll")) {
@@ -196,21 +186,12 @@ function Copy-Stage([string] $From, [string] $To, [bool] $IncludeOcr, [string] $
     }
 
     # Removed engines must not sneak back in via a stale build directory
-    # (-SkipBuild reuse): HyMT / Tencent translators are gone.
-    foreach ($stale in @("Sdcb.HyMT2Sharp.dll")) {
+    # (-SkipBuild reuse): HyMT / Tencent translators and WeChat OCR are gone.
+    # (A stale wco_data folder already fails the staging whitelist above.)
+    foreach ($stale in @("Sdcb.HyMT2Sharp.dll", "WeChatOcr.dll")) {
         if (Test-Path (Join-Path $To $stale)) {
             throw "Self-check failed: $To still contains removed dependency $stale (stale build output?)"
         }
-    }
-    if ($IncludeOcr) {
-        Assert-Exists $To "wco_data/WeChatOCR.exe"
-        $n = @(Get-ChildItem -Path (Join-Path $To "wco_data") -Recurse -File).Count
-        if ($n -lt 3) {
-            throw "Self-check failed: wco_data looks incomplete ($n files)"
-        }
-    }
-    elseif (Test-Path (Join-Path $To "wco_data")) {
-        throw "Self-check failed: slim stage still contains wco_data"
     }
     $staged = Get-Content -Raw -Path (Join-Path $To "plugin.json") | ConvertFrom-Json
     if ($staged.Version -ne $Version) {
@@ -263,29 +244,26 @@ foreach ($arch in $Architectures) {
         throw "Build output not found: $buildOut"
     }
 
-    foreach ($variant in $Variants) {
-        $stage = Join-Path $StageRoot "$arch-$variant/Snip"
-        Write-Host "==> Stage $arch-$variant"
-        Copy-Stage $buildOut $stage ($variant -eq "full") $arch
+    $stage = Join-Path $StageRoot "$arch/Snip"
+    Write-Host "==> Stage $arch"
+    Copy-Stage $buildOut $stage $arch
 
-        Write-Host "==> ISCC $arch-$variant"
-        Invoke-Iscc @(
-            "/Q",
-            "/DAppVersion=$Version",
-            "/DArch=$arch",
-            "/DVariant=$variant",
-            "/DStageDir=$(ConvertTo-IsccPath $stage)",
-            "/DOutputDir=$(ConvertTo-IsccPath $OutputDir)",
-            (ConvertTo-IsccPath $IssPath)
-        )
-        $exe = Join-Path $OutputDir "Snip-Setup-$Version-$arch-$variant.exe"
-        if (-not (Test-Path $exe)) {
-            throw "Expected installer not produced: $exe"
-        }
-        $size = (Get-Item $exe).Length
-        Write-Host ("  -> {0} ({1:N1} MB)" -f $exe, ($size / 1MB))
-        $results += $exe
+    Write-Host "==> ISCC $arch"
+    Invoke-Iscc @(
+        "/Q",
+        "/DAppVersion=$Version",
+        "/DArch=$arch",
+        "/DStageDir=$(ConvertTo-IsccPath $stage)",
+        "/DOutputDir=$(ConvertTo-IsccPath $OutputDir)",
+        (ConvertTo-IsccPath $IssPath)
+    )
+    $exe = Join-Path $OutputDir "Snip-Setup-$Version-$arch.exe"
+    if (-not (Test-Path $exe)) {
+        throw "Expected installer not produced: $exe"
     }
+    $size = (Get-Item $exe).Length
+    Write-Host ("  -> {0} ({1:N1} MB)" -f $exe, ($size / 1MB))
+    $results += $exe
 }
 
 Write-Host "==> Done ($($results.Count) installers)"

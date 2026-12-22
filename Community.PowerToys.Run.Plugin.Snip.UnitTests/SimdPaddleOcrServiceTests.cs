@@ -143,15 +143,21 @@ public class SimdPaddleOcrServiceTests
     }
 
     [TestMethod]
-    public async Task RecognizeForTranslateAsync_RejectsNonPaddleOcrEngines()
+    [DataRow(0)] // legacy Auto
+    [DataRow(1)] // legacy WeChat
+    [DataRow(2)] // legacy Windows
+    public async Task RecognizeForTranslateAsync_IgnoresLegacyEngineSetting(int legacyValue)
     {
-        var wechatSettings = new SnipSettings { OcrEngine = OcrEngineKind.WeChat };
-        await Assert.ThrowsExactlyAsync<OcrException>(
-            () => OcrService.RecognizeForTranslateAsync(null, Array.Empty<byte>(), wechatSettings));
+        // PaddleOCR is the only engine: a not-yet-migrated legacy OcrEngine
+        // value (cast to avoid naming the obsolete enum members) must not
+        // reject image-translate OCR anymore.
+        byte[] png = RenderOnStaThread();
+        var settings = new SnipSettings { OcrEngine = (OcrEngineKind)legacyValue };
 
-        var windowsSettings = new SnipSettings { OcrEngine = OcrEngineKind.Windows };
-        await Assert.ThrowsExactlyAsync<OcrException>(
-            () => OcrService.RecognizeForTranslateAsync(null, Array.Empty<byte>(), windowsSettings));
+        var lines = await OcrService.RecognizeForTranslateAsync(null, png, settings);
+
+        Assert.IsNotEmpty(lines, "expected at least one recognized line");
+        StringAssert.Contains(string.Join(" ", lines.Select(l => l.Text)), "1234");
     }
 
     [TestMethod]

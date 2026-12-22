@@ -20,7 +20,7 @@ using Wox.Plugin.Logger;
 namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 /// <summary>
-/// WeChat-style "extract text" window: the captured region on the left, the
+/// "Extract text" window: the captured region on the left, the
 /// recognized (editable, selectable) text on the right, plus copy actions.
 /// Runs the OCR when it opens and shows a busy state until the text arrives.
 /// </summary>
@@ -45,7 +45,6 @@ public sealed class OcrResultWindow : Window, IDisposable
     private readonly Button _copyAllButton;
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
     private readonly SnipSettings _settings;
-    private readonly int _sourceHeight;
     private Uri? _detectedHttpUri;
     private string? _detectedCodeText;
     private bool _closed;
@@ -65,7 +64,6 @@ public sealed class OcrResultWindow : Window, IDisposable
         _image = image.IsFrozen ? image : BitmapPreview.MaterializeFrozen(image);
         _png = png;
         _settings = settings?.Clone() ?? new SnipSettings();
-        _sourceHeight = _image.PixelHeight;
 
         Title = Properties.Resources.ocr_window_title;
         Width = 760;
@@ -268,7 +266,7 @@ public sealed class OcrResultWindow : Window, IDisposable
 
     private async Task RecognizeAsync()
     {
-        SetBusy(OcrService.IsBusy(_settings)
+        SetBusy(OcrService.IsBusy
             ? Properties.Resources.ocr_busy_waiting
             : Properties.Resources.ocr_busy);
 
@@ -320,7 +318,6 @@ public sealed class OcrResultWindow : Window, IDisposable
             _textBox.IsEnabled = true;
             _overlay.Visibility = Visibility.Collapsed;
             UpdateCopyButtons();
-            ApplyTallImageStatusHint();
             _textBox.Focus();
         }
         catch (OperationCanceledException)
@@ -346,7 +343,7 @@ public sealed class OcrResultWindow : Window, IDisposable
             }
 
             Log.Exception($"Snip text extraction failed: {ex.Message}", ex, GetType());
-            ShowMessage(WeChatOcrService.FailedMessage(ex.Message), isError: true);
+            ShowMessage(SimdPaddleOcrService.FailedMessage(ex.Message), isError: true);
         }
         finally
         {
@@ -388,24 +385,6 @@ public sealed class OcrResultWindow : Window, IDisposable
             Log.Warn($"Snip QR/barcode scan skipped: {ex.Message}", typeof(OcrResultWindow));
             return Array.Empty<QrAndBarcodeScanner.ScanResult>();
         }
-    }
-
-    private void ApplyTallImageStatusHint()
-    {
-        string? tip = WindowsOcrService.ConsumeTallImageHint();
-        if (tip == null
-            && OcrService.ResolveEngine(_settings) == Models.OcrEngineKind.WeChat)
-        {
-            tip = WindowsOcrService.TryBuildTallPreferWindowsHint(_sourceHeight);
-        }
-
-        if (string.IsNullOrEmpty(tip) || _status == null)
-        {
-            return;
-        }
-
-        _status.Foreground = _theme.WarningText;
-        _status.Text = tip;
     }
 
     private void SetBusy(string message)
@@ -503,7 +482,7 @@ public sealed class OcrResultWindow : Window, IDisposable
 
     /// <summary>
     /// Shows a status message that clears after 2 seconds so a stale
-    /// "Copied" does not linger next to later tall-image hints.
+    /// "Copied" does not linger next to later status hints.
     /// </summary>
     private void ShowTransientStatus(string message, Color color)
     {

@@ -69,10 +69,8 @@ public sealed partial class SnipSettingsWindow : Window
     private Button _fnmtRefreshPacksBtn = null!;
     private TextBlock _fnmtPackStatus = null!;
     private ComboBox _uiLanguage = null!;
-    private ComboBox _ocrEngine = null!;
     private ComboBox _ocrBackend = null!;
     private CheckBox _prewarmOcr = null!;
-    private ComboBox _windowsOcrLang = null!;
     private TabControl _tabs = null!;
     private bool _suppressLanguageChanged;
     private FluentSettingsTheme _theme = FluentSettingsTheme.Detect();

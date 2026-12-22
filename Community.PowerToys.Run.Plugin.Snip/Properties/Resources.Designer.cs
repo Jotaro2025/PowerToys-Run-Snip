@@ -559,24 +559,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Text extraction needs the x64 build of PowerToys (the bundled OCR component is x64 only)..
-        /// </summary>
-        public static string ocr_err_arch {
-            get {
-                return ResourceManager.GetString("ocr_err_arch", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to The OCR component did not respond in time. Please try again..
-        /// </summary>
-        public static string ocr_err_timeout {
-            get {
-                return ResourceManager.GetString("ocr_err_timeout", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   Looks up a localized string similar to Text extraction failed:.
         /// </summary>
         public static string ocr_err_failed {
@@ -586,168 +568,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         }
 
 
-        /// <summary>
-        ///   Looks up a localized string similar to OCR assets are not installed….
-        /// </summary>
-        public static string ocr_err_need_install {
-            get {
-                return ResourceManager.GetString("ocr_err_need_install", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Download OCR component.
-        /// </summary>
-        public static string ocr_download_title {
-            get {
-                return ResourceManager.GetString("ocr_download_title", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Downloading the WeChatOcr package….
-        /// </summary>
-        public static string ocr_download_body {
-            get {
-                return ResourceManager.GetString("ocr_download_body", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Text extraction needs the OCR component….
-        /// </summary>
-        public static string ocr_download_prompt {
-            get {
-                return ResourceManager.GetString("ocr_download_prompt", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Starting OCR download….
-        /// </summary>
-        public static string ocr_download_starting {
-            get {
-                return ResourceManager.GetString("ocr_download_starting", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to [{2}] Downloaded {0} MB / {1} MB.
-        /// </summary>
-        public static string ocr_download_progress {
-            get {
-                return ResourceManager.GetString("ocr_download_progress", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to [{1}] Downloaded {0} MB….
-        /// </summary>
-        public static string ocr_download_progress_unknown {
-            get {
-                return ResourceManager.GetString("ocr_download_progress_unknown", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to [{0}] Extracting OCR assets….
-        /// </summary>
-        public static string ocr_download_extracting {
-            get {
-                return ResourceManager.GetString("ocr_download_extracting", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to OCR component ready.
-        /// </summary>
-        public static string ocr_download_done {
-            get {
-                return ResourceManager.GetString("ocr_download_done", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Cancel.
-        /// </summary>
-        public static string ocr_download_cancel {
-            get {
-                return ResourceManager.GetString("ocr_download_cancel", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to OCR download failed (network error):.
-        /// </summary>
-        public static string ocr_err_download_network {
-            get {
-                return ResourceManager.GetString("ocr_err_download_network", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to OCR download cancelled.
-        /// </summary>
-        public static string ocr_err_download_cancelled {
-            get {
-                return ResourceManager.GetString("ocr_err_download_cancelled", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to OCR download failed from all sources….
-        /// </summary>
-        public static string ocr_err_download_all_sources {
-            get {
-                return ResourceManager.GetString("ocr_err_download_all_sources", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to OCR package from {0} failed the SHA-256 check (got {1}, expected {2}); the download was discarded..
-        /// </summary>
-        public static string ocr_err_download_sha_mismatch {
-            get {
-                return ResourceManager.GetString("ocr_err_download_sha_mismatch", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Windows OCR has no recognition language installed. Open Settings → Time &amp; language → Language &amp; region, add "Chinese (Simplified, China)" (or the language you need) and make sure its "Optical character recognition" feature is installed. Or run in an elevated PowerShell: Add-WindowsCapability -Online -Name "Language.OCR~~~zh-CN~0.0.1.0". Then restart PowerToys..
-        /// </summary>
-        public static string ocr_err_windows_no_language {
-            get {
-                return ResourceManager.GetString("ocr_err_windows_no_language", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Alternatively, set the OCR engine to "WeChat OCR" in Snip settings (first use downloads ~61 MB)..
-        /// </summary>
-        public static string ocr_hint_switch_wechat {
-            get {
-                return ResourceManager.GetString("ocr_hint_switch_wechat", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to prefer Windows OCR for tall images.
-        /// </summary>
-        public static string ocr_hint_tall_prefer_windows {
-            get {
-                return ResourceManager.GetString("ocr_hint_tall_prefer_windows", resourceCulture);
-            }
-        }
-
-
-        /// <summary>
-        ///   Looks up a localized string similar to tall OCR truncate hint.
-        /// </summary>
-        public static string ocr_hint_tall_truncated {
-            get {
-                return ResourceManager.GetString("ocr_hint_tall_truncated", resourceCulture);
-            }
-        }
 
         /// <summary>
         ///   Looks up a localized string similar to Image translate.
@@ -1116,87 +936,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to OCR engine.
-        /// </summary>
-        public static string opt_ocr_engine_label {
-            get {
-                return ResourceManager.GetString("opt_ocr_engine_label", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Auto: WeChat OCR on x64 when its component is installed (full package or already downloaded), otherwise Windows OCR. ARM64 always uses Windows OCR (WeChat OCR is x64-only)..
-        /// </summary>
-        public static string opt_ocr_engine_desc {
-            get {
-                return ResourceManager.GetString("opt_ocr_engine_desc", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Windows OCR language.
-        /// </summary>
-        public static string opt_windows_ocr_lang_label {
-            get {
-                return ResourceManager.GetString("opt_windows_ocr_lang_label", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Auto uses the Windows language order, then Simplified Chinese if installed. Pick a specific installed OCR language to force it..
-        /// </summary>
-        public static string opt_windows_ocr_lang_desc {
-            get {
-                return ResourceManager.GetString("opt_windows_ocr_lang_desc", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Auto.
-        /// </summary>
-        public static string opt_windows_ocr_lang_auto {
-            get {
-                return ResourceManager.GetString("opt_windows_ocr_lang_auto", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Auto.
-        /// </summary>
-        public static string opt_ocr_engine_auto {
-            get {
-                return ResourceManager.GetString("opt_ocr_engine_auto", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to WeChat OCR.
-        /// </summary>
-        public static string opt_ocr_engine_wechat {
-            get {
-                return ResourceManager.GetString("opt_ocr_engine_wechat", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to Windows OCR (built-in).
-        /// </summary>
-        public static string opt_ocr_engine_windows {
-            get {
-                return ResourceManager.GetString("opt_ocr_engine_windows", resourceCulture);
-            }
-        }
-
-        /// <summary>
-        ///   Looks up a localized string similar to PaddleOCR (built-in offline).
-        /// </summary>
-        public static string opt_ocr_engine_paddle {
-            get {
-                return ResourceManager.GetString("opt_ocr_engine_paddle", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   Looks up a localized string similar to PaddleOCR compute backend.
         /// </summary>
         public static string opt_ocr_backend_label {
@@ -1206,7 +945,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Only used when the OCR engine is PaddleOCR..
+        ///   Looks up a localized string similar to Auto uses the GPU only when it benchmarks faster than the CPU..
         /// </summary>
         public static string opt_ocr_backend_desc {
             get {
@@ -1251,7 +990,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to Starts the OCR engine when the snip overlay opens.
+        ///   Looks up a localized string similar to Starts PaddleOCR in the background after the snip overlay's first frame.
         /// </summary>
         public static string opt_prewarm_ocr_desc {
             get {
@@ -2041,15 +1780,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         }
 
         /// <summary>
-        ///   Looks up a localized string similar to The WeChatOcr NuGet package (and its bundled OCR componen….
-        /// </summary>
-        public static string settings_about_ocr_note {
-            get {
-                return ResourceManager.GetString("settings_about_ocr_note", resourceCulture);
-            }
-        }
-
-        /// <summary>
         ///   Looks up a localized string similar to Failed to register Snip global hotkey.
         /// </summary>
         public static string hotkey_register_failed {
@@ -2490,8 +2220,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
         internal static string gif_encoding => ResourceManager.GetString("gif_encoding", resourceCulture);
 
         internal static string settings_save_failed => ResourceManager.GetString("settings_save_failed", resourceCulture);
-
-        internal static string tr_err_paddle_ocr_required => ResourceManager.GetString("tr_err_paddle_ocr_required", resourceCulture);
 
         internal static string opt_tr_provider_bilibili => ResourceManager.GetString("opt_tr_provider_bilibili", resourceCulture);
 

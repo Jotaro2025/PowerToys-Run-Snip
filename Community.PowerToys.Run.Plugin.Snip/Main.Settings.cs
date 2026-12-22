@@ -29,10 +29,8 @@ public partial class Main
     private const string OptionScrollMaxTiles = "ScrollMaxTiles";
     private const string OptionGlobalHotkey = "GlobalHotkey";
     private const string OptionTranslatorProvider = "TranslatorProvider";
-    private const string OptionOcrEngine = "OcrEngine";
     private const string OptionOcrBackend = "OcrBackend";
     private const string OptionPrewarmOcrOnCapture = "PrewarmOcrOnCapture";
-    private const string OptionWindowsOcrLanguage = "WindowsOcrLanguage";
     private const string OptionTargetLanguage = "TargetLanguage";
     private const string OptionTranslationCacheEnabled = "TranslationCacheEnabled";
     private const string OptionPrewarmTranslatorOnTranslate = "PrewarmTranslatorOnTranslate";
@@ -139,21 +137,6 @@ public partial class Main
 
         new PluginAdditionalOption()
         {
-            Key = OptionOcrEngine,
-            DisplayLabel = Properties.Resources.opt_ocr_engine_label,
-            DisplayDescription = Properties.Resources.opt_ocr_engine_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Combobox,
-            ComboBoxValue = (int)_settings.OcrEngine,
-            ComboBoxItems =
-            [
-                new KeyValuePair<string, string>(Properties.Resources.opt_ocr_engine_auto, "0"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_ocr_engine_wechat, "1"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_ocr_engine_windows, "2"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_ocr_engine_paddle, "3"),
-            ],
-        },
-        new PluginAdditionalOption()
-        {
             Key = OptionOcrBackend,
             DisplayLabel = Properties.Resources.opt_ocr_backend_label,
             DisplayDescription = Properties.Resources.opt_ocr_backend_desc,
@@ -174,16 +157,6 @@ public partial class Main
             PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
             Value = _settings.PrewarmOcrOnCapture,
         },
-        new PluginAdditionalOption()
-        {
-            Key = OptionWindowsOcrLanguage,
-            DisplayLabel = Properties.Resources.opt_windows_ocr_lang_label,
-            DisplayDescription = Properties.Resources.opt_windows_ocr_lang_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = string.IsNullOrWhiteSpace(_settings.WindowsOcrLanguage) ? "auto" : _settings.WindowsOcrLanguage,
-            PlaceholderText = "auto | zh-Hans-CN | en-US",
-        },
-
         new PluginAdditionalOption()
         {
             Key = OptionTranslatorProvider,
@@ -380,11 +353,11 @@ public partial class Main
         var hotkey = options.FirstOrDefault(x => x.Key == OptionGlobalHotkey)?.TextValue;
         _settings.GlobalHotkey = hotkey != null ? HotkeyParser.Normalize(hotkey) : string.Empty;
 
-        var ocrOpt = options.FirstOrDefault(x => x.Key == OptionOcrEngine);
-        if (ocrOpt != null && Enum.IsDefined(typeof(OcrEngineKind), ocrOpt.ComboBoxValue))
-        {
-            _settings.OcrEngine = (OcrEngineKind)ocrOpt.ComboBoxValue;
-        }
+        // PaddleOCR is the only engine: a legacy persisted OcrEngine value
+        // is no longer read, and any in-memory legacy value is migrated
+        // here. The next settings save persists SimdPaddle over the old
+        // entry (see BuildPatchesFromSettings).
+        SnipSettingsPersister.MigrateLegacyOcrEngine(_settings);
 
         var ocrBackendOpt = options.FirstOrDefault(x => x.Key == OptionOcrBackend);
         if (ocrBackendOpt != null
@@ -397,12 +370,6 @@ public partial class Main
         if (prewarmOcrOpt != null)
         {
             _settings.PrewarmOcrOnCapture = prewarmOcrOpt.Value;
-        }
-
-        var ocrLang = options.FirstOrDefault(x => x.Key == OptionWindowsOcrLanguage)?.TextValue?.Trim();
-        if (!string.IsNullOrEmpty(ocrLang))
-        {
-            _settings.WindowsOcrLanguage = ocrLang;
         }
 
         var providerOpt = options.FirstOrDefault(x => x.Key == OptionTranslatorProvider);
@@ -488,7 +455,6 @@ public partial class Main
         }
 
         FirefoxNmtTranslatorCache.ConfigureIdleUnload(_settings.FirefoxNmtIdleUnloadMinutes);
-        WeChatOcrService.ConfigureIdleRecycle(_settings.FirefoxNmtIdleUnloadMinutes);
         var unloadFnmt = options.FirstOrDefault(x => x.Key == OptionUnloadFirefoxNmt);
         if (unloadFnmt is { Value: true })
         {

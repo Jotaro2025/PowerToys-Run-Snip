@@ -39,10 +39,8 @@ public sealed partial class SnipSettingsWindow
             ? Properties.Resources.settings_hotkey_disabled
             : Properties.Resources.settings_hotkey_current.Replace("{0}", hotkey, StringComparison.Ordinal);
 
-        SelectOcrEngine(_draft.OcrEngine);
         SelectOcrBackend(_draft.OcrBackend);
         _prewarmOcr.IsChecked = _draft.PrewarmOcrOnCapture;
-        SelectWindowsOcrLanguage(_draft.WindowsOcrLanguage);
         SelectProvider(_draft.TranslatorProvider);
         _targetLang.Text = _draft.TargetLanguage ?? string.Empty;
         _translationCache.IsChecked = _draft.TranslationCacheEnabled;
@@ -137,10 +135,11 @@ public sealed partial class SnipSettingsWindow
 
         _draft.ScrollMaxTiles = Math.Clamp(scrollMax, 10, 500);
         _draft.GlobalHotkey = HotkeyParser.Normalize(hotkeyText);
-        _draft.OcrEngine = SelectedOcrEngine();
+        // PaddleOCR is the only engine; persist the migrated value so a
+        // legacy engine setting is overwritten on save.
+        _draft.OcrEngine = OcrEngineKind.SimdPaddle;
         _draft.OcrBackend = SelectedOcrBackend();
         _draft.PrewarmOcrOnCapture = _prewarmOcr.IsChecked == true;
-        _draft.WindowsOcrLanguage = SelectedWindowsOcrLanguage();
         _draft.TranslatorProvider = SelectedProvider();
         _draft.TargetLanguage = string.IsNullOrWhiteSpace(_targetLang.Text) ? "简体中文" : _targetLang.Text.Trim();
         _draft.TranslationCacheEnabled = _translationCache.IsChecked == true;
@@ -288,52 +287,6 @@ public sealed partial class SnipSettingsWindow
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
-
-    private void SelectWindowsOcrLanguage(string tag)
-    {
-        var want = string.IsNullOrWhiteSpace(tag) ? "auto" : tag.Trim();
-        for (int i = 0; i < _windowsOcrLang.Items.Count; i++)
-        {
-            if (_windowsOcrLang.Items[i] is ComboBoxItem item
-                && item.Tag is string t
-                && t.Equals(want, StringComparison.OrdinalIgnoreCase))
-            {
-                _windowsOcrLang.SelectedIndex = i;
-                return;
-            }
-        }
-
-        // Saved tag not installed anymore — keep Auto, but surface the raw tag as an extra item.
-        if (!want.Equals("auto", StringComparison.OrdinalIgnoreCase))
-        {
-            _windowsOcrLang.Items.Add(new ComboBoxItem { Content = want + " (?)", Tag = want });
-            _windowsOcrLang.SelectedIndex = _windowsOcrLang.Items.Count - 1;
-            return;
-        }
-
-        _windowsOcrLang.SelectedIndex = 0;
-    }
-
-    private string SelectedWindowsOcrLanguage()
-        => _windowsOcrLang?.SelectedItem is ComboBoxItem item && item.Tag is string t && !string.IsNullOrWhiteSpace(t)
-            ? t
-            : "auto";
-
-    private void SelectOcrEngine(OcrEngineKind engine)
-    {
-        _ocrEngine.SelectedIndex = 0;
-        for (var i = 0; i < _ocrEngine.Items.Count; i++)
-        {
-            if (_ocrEngine.Items[i] is ComboBoxItem item && item.Tag is OcrEngineKind k && k == engine)
-            {
-                _ocrEngine.SelectedIndex = i;
-                return;
-            }
-        }
-    }
-
-    private OcrEngineKind SelectedOcrEngine()
-        => _ocrEngine?.SelectedItem is ComboBoxItem item && item.Tag is OcrEngineKind k ? k : OcrEngineKind.Auto;
 
     private void SelectOcrBackend(OcrBackendKind backend)
     {

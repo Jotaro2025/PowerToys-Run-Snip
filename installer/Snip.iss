@@ -1,11 +1,10 @@
 ﻿; Snip — PowerToys Run plugin installer (Inno Setup 6.5+).
 ;
-; One script, four packages, selected with ISCC /D defines:
+; One script, two packages (one per architecture), selected with ISCC /D defines:
 ;   /DAppVersion=1.4.0   plugin.json version (passed by build\build-installer.ps1)
 ;   /DArch=x64|arm64     target OS architecture (separate AppId per arch)
-;   /DVariant=slim|full  slim = no wco_data (OCR downloads on demand); full = bundled wco_data
 ;   /DStageDir=<path>    staged plugin folder (contents of Snip\)
-;   /DOutputDir=<path>   where Snip-Setup-<ver>-<arch>-<variant>.exe is written
+;   /DOutputDir=<path>   where Snip-Setup-<ver>-<arch>.exe is written
 ;
 ; Install target (PowerToys doc "Installing and upgrading third-party PowerToys Run plugins"):
 ;   %LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip
@@ -22,9 +21,6 @@
 #endif
 #ifndef Arch
   #define Arch "x64"
-#endif
-#ifndef Variant
-  #define Variant "slim"
 #endif
 #ifndef StageDir
   #error StageDir is required: /DStageDir=<staged Snip folder>
@@ -50,34 +46,25 @@
   #error Arch must be x64 or arm64
 #endif
 
-#if Variant != "slim" && Variant != "full"
-  #error Variant must be slim or full
-#endif
-
 #if !FileExists(AddBackslash(StageDir) + PluginAssembly)
   #error StageDir does not contain the plugin assembly
 #endif
 #if !FileExists(AddBackslash(StageDir) + "plugin.json")
   #error StageDir does not contain plugin.json
 #endif
-#if Variant == "full"
-  #if !FileExists(AddBackslash(StageDir) + "wco_data\WeChatOCR.exe")
-    #error Full variant requires wco_data\WeChatOCR.exe in StageDir
-  #endif
-#endif
 
 [Setup]
 AppId={#AppGuid}
 AppName=Snip for PowerToys Run
 AppVersion={#AppVersion}
-AppVerName=Snip {#AppVersion} ({#Arch}, {#Variant})
+AppVerName=Snip {#AppVersion} ({#Arch})
 AppPublisher=Jotaro2025
 AppPublisherURL=https://github.com/Jotaro2025/PowerToys-Run-Snip
 AppSupportURL=https://github.com/Jotaro2025/PowerToys-Run-Snip/issues
 AppUpdatesURL=https://github.com/Jotaro2025/PowerToys-Run-Snip/releases
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName=Snip for PowerToys Run
-VersionInfoDescription=Snip PowerToys Run plugin installer ({#Arch}, {#Variant})
+VersionInfoDescription=Snip PowerToys Run plugin installer ({#Arch})
 DefaultDirName={localappdata}\Microsoft\PowerToys\PowerToys Run\Plugins\{#PluginFolder}
 DisableDirPage=yes
 UsePreviousAppDir=no
@@ -91,7 +78,7 @@ ArchitecturesInstallIn64BitMode={#ArchIdent}
 CloseApplications=no
 RestartApplications=no
 OutputDir={#OutputDir}
-OutputBaseFilename=Snip-Setup-{#AppVersion}-{#Arch}-{#Variant}
+OutputBaseFilename=Snip-Setup-{#AppVersion}-{#Arch}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -113,8 +100,6 @@ english.UninstRunningPrompt=PowerToys is running and must be closed to remove th
 chinesesimplified.UninstRunningPrompt=PowerToys 正在运行，卸载插件前需要先关闭。%n%n现在关闭 PowerToys 吗？完成后会自动重新启动。
 english.DeleteDataPrompt=Also delete Snip data?%n%n%1%n%nThis includes downloaded OCR files and HyMT translation models. Choose No to keep them (recommended if you plan to reinstall).
 chinesesimplified.DeleteDataPrompt=是否同时删除 Snip 数据？%n%n%1%n%n其中包括已下载的 OCR 文件和 HyMT 翻译模型。选「否」则保留（打算重新安装时推荐）。
-english.Arm64OcrNote=Note for ARM64: WeChat OCR ships only x64 native code, so text extraction and image translate use the built-in Windows OCR instead. It needs an OCR language: Settings → Time & language → Language & region → add Chinese (Simplified) (or your language) with the "Optical character recognition" feature. The slim installer is enough on ARM64.
-chinesesimplified.Arm64OcrNote=ARM64 提示：微信 OCR 只有 x64 原生组件，因此文字提取与图片翻译将改用系统自带的 Windows OCR。需要已安装 OCR 语言：「设置 → 时间和语言 → 语言和区域」添加「中文(简体)」（或所需语言）并安装其「光学字符识别」功能。ARM64 上使用 slim 安装包即可。
 
 [InstallDelete]
 ; Upgrade: wipe the previous plugin folder first so stale DLLs never linger.
@@ -123,11 +108,7 @@ chinesesimplified.Arm64OcrNote=ARM64 提示：微信 OCR 只有 x64 原生组件
 Type: filesandordirs; Name: "{app}\*"
 
 [Files]
-#if Variant == "slim"
-Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,\wco_data"; Flags: ignoreversion recursesubdirs createallsubdirs
-#else
 Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
-#endif
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -401,9 +382,6 @@ begin
     Result := False;
     Exit;
   end;
-#if Arch == "arm64"
-  SuppressibleMsgBox(CustomMessage('Arm64OcrNote'), mbInformation, MB_OK, IDOK);
-#endif
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
