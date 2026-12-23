@@ -129,7 +129,7 @@
 - [ ] **命名模板序号**：模板设为 `shot_{seq}` 且保存目录已有 `shot_1.png`、`shot_2.png`：设置页预览显示 `shot_1.png`（预览固定 seq=1），自动保存实际落盘为 `shot_3.png`；模板写 `{sequence}` 或 `{seq:0000000}` 时按字面量保存、重名走 `_1` 后缀，不会误判为序号模板
 - [ ] **并发保存不覆盖**：快速连续自动保存多张（或两个 PowerToys 实例/进程同时保存同一模板）：每张落盘文件名互不相同，无「文件已存在」类失败
 - [ ] **WebP 内置编码**：原生 Windows（无任何 WebP 扩展）保存 WebP 成功，浏览器/看图软件可打开且透明区域保留；另存 TIFF/GIF 成功；打开 HEIC（iPhone 照片，方向摆正）、GIF、TIFF、ICO、CUR、QOI、Netpbm、JPEG 2000、JBIG2 文件可编辑；AVIF 文件明确提示不支持
-- [ ] **快捷键冲突说明**：Run 结果列表中 `Ctrl+Shift+S` 打开设置；把某全局动作也设为 `Ctrl+Shift+S` 后该组合触发全局动作（Run 内加速键被截获）——设置页示例组合已避开此键
+- [ ] **快捷键冲突说明**：Run 结果列表中 `Ctrl+Shift+S` 打开设置；把某全局动作设为 `Ctrl+Shift+S` 时设置页实时报错并阻止保存（保留组合说明双语）；手改 settings.json 后注册被拦并通知，Run 内加速键仍可打开设置；示例组合为 Ctrl+Alt+A
 - [ ] **打包自检**：`pack-release.ps1` / `pack-release.sh` / `build-installer.ps1` 输出含 `Sdcb.SimdPaddleOCR.dll`、ChineseV6Tiny 模型程序集与 `Sdcb.SimdCodecs*.dll` 的自检行；zip 内含 `deps.json` 与 `runtimes/win-x64/native/onnxruntime.dll` + `runtimes/win-arm64/native/onnxruntime.dll` 两份原生库；故意删掉 staging 中任一 Sdcb 程序集再打包应失败
 - [ ] **发布校验**：Release 资产含 `SHA256SUMS`，在下载目录执行 `sha256sum --check SHA256SUMS` 全部 OK；`gh attestation verify Snip-<ver>.zip --repo Jotaro2025/PowerToys-Run-Snip` 通过
 
@@ -149,6 +149,10 @@
 - [ ] **卸载**（设置 → 应用 → *Snip for PowerToys Run*）：PowerToys 运行时同样询问关闭并在结束后重启；插件目录被删除
 - [ ] 卸载时询问是否删除数据：默认「否」→ 数据目录保留；选「是」→ 数据目录被删除
 - [ ] 静默卸载 `unins000.exe /VERYSILENT` 保留数据；加 `/DELETEDATA` 删除数据
+- [ ] **静默不强杀**：PowerToys 运行时 `Snip-Setup-<ver>-<arch>.exe /VERYSILENT` 直接退出、PowerToys 保持运行且插件未被改动；加 `/CLOSEPOWERTOYS` 则关闭并在完成后重启 PowerToys
+- [ ] **升级回滚**：升级中途取消/断电模拟（或令复制失败）→ 旧版插件目录恢复、无 `.snip-backup` 残留；成功升级后同样无 `.snip-backup` 残留
+- [ ] **自定义宽高比**：右键比例芯片输入 `21:9` → 芯片显示 21:9，拖拽/手柄缩放/方向键改大小保持比例；输入非法值（`0:9`、`100:1`）不能确认；`R` 循环含自定义一档
+- [ ] **历史搜索**：历史窗搜索框输入日期片段/尺寸/`今天`/`剪贴板` 只显示匹配项，无匹配显示提示，清空恢复全部
 - [ ] **架构**：x64 机器运行 arm64 安装包被拒绝；ARM64 机器运行 x64 安装包被拒绝
 - [ ] 中文系统下安装向导为简体中文，英文系统为英文
 - [ ] 资源管理器中插件 DLL「详细信息 → 文件版本」与 `plugin.json` 的 Version 一致

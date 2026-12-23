@@ -20,12 +20,20 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// <summary>Bounded GIF capture with measured frame delays and a separate pending-save state.</summary>
 internal sealed class GifRecordingSession : IDisposable
 {
-    private const int IntervalMs = 80;
-    private const int MaxFrames = 300;
+    // Defaults match the previous hard-coded values; the settings window
+    // can override each within the clamped ranges below.
+    internal const int DefaultIntervalMs = 80;
+    internal const int DefaultMaxFrames = 300;
+    internal const int DefaultMaxDimension = 960;
+    internal const int MinIntervalMs = 20;
+    internal const int MaxIntervalMs = 1000;
+    internal const int MinMaxDimension = 240;
+    internal const int MaxMaxDimension = 2560;
+    internal const int MinMaxFrames = 10;
+    internal const int MaxMaxFrames = 600;
     private const long MinBudgetBytes = 24L * 1024 * 1024;
     private const long MaxBudgetBytes = 256L * 1024 * 1024;
     private const int TargetFrames = 80;
-    private const int MaxOutputDimension = 960;
 
     private readonly Int32Rect _physicalRect;
     private readonly ICaptureService _capture;
@@ -39,6 +47,7 @@ internal sealed class GifRecordingSession : IDisposable
     private readonly int _width;
     private readonly int _height;
     private readonly int _maxFrames;
+    private readonly int _intervalMs;
     private Task _loop = Task.CompletedTask;
     private Task _encoding = Task.CompletedTask;
     private bool _started;
@@ -47,7 +56,12 @@ internal sealed class GifRecordingSession : IDisposable
     private long _retainedBytes;
     private int _frameCount;
 
-    public GifRecordingSession(Int32Rect physicalRect, ICaptureService capture, int maxFrames = MaxFrames)
+    public GifRecordingSession(
+        Int32Rect physicalRect,
+        ICaptureService capture,
+        int maxFrames = DefaultMaxFrames,
+        int intervalMs = DefaultIntervalMs,
+        int maxDimension = DefaultMaxDimension)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(physicalRect.Width);
@@ -55,17 +69,28 @@ internal sealed class GifRecordingSession : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThan(maxFrames, 2);
         _physicalRect = physicalRect;
         _capture = capture;
-        _maxFrames = maxFrames;
+
+        // Clamp rather than throw: values come from user settings, and a
+        // hand-edited settings.json must not break recording.
+        // The settings layer enforces the 10-frame floor; the session
+        // itself only needs a sane bound (tests record 2-frame GIFs).
+        _maxFrames = Math.Clamp(maxFrames, 2, MaxMaxFrames);
+        _intervalMs = Math.Clamp(intervalMs, MinIntervalMs, MaxIntervalMs);
+        int dimension = Math.Clamp(maxDimension, MinMaxDimension, MaxMaxDimension);
         _token = _cts.Token;
         _lifetimeToken = _lifetime.Token;
-        double scale = Math.Min(1.0, MaxOutputDimension / (double)Math.Max(physicalRect.Width, physicalRect.Height));
+        double scale = Math.Min(1.0, dimension / (double)Math.Max(physicalRect.Width, physicalRect.Height));
         _width = Math.Max(1, (int)Math.Round(physicalRect.Width * scale));
         _height = Math.Max(1, (int)Math.Round(physicalRect.Height * scale));
         long sourceBytes = checked((long)physicalRect.Width * physicalRect.Height * 4);
         BudgetBytes = Math.Clamp(sourceBytes * TargetFrames, MinBudgetBytes, MaxBudgetBytes);
     }
 
-    public static TimeSpan Interval => TimeSpan.FromMilliseconds(IntervalMs);
+    public static TimeSpan Interval => TimeSpan.FromMilliseconds(DefaultIntervalMs);
+
+    internal int IntervalMs => _intervalMs;
+
+    internal int MaxFrames => _maxFrames;
 
     public bool IsRunning => _started && !_token.IsCancellationRequested && !_loop.IsCompleted;
 
@@ -158,7 +183,7 @@ internal sealed class GifRecordingSession : IDisposable
 
                         previousFrameMs = now;
                         _frames.Add(pixels);
-                        _delays.Add(IntervalMs);
+                        _delays.Add(_intervalMs);
                         _retainedBytes += pixels.Length;
                         Interlocked.Increment(ref _frameCount);
                     }
@@ -172,7 +197,7 @@ internal sealed class GifRecordingSession : IDisposable
                     Log.Warn($"Snip GIF frame capture failed: {ex.Message}", typeof(GifRecordingSession));
                 }
 
-                int remaining = (int)Math.Max(0, IntervalMs - (clock.ElapsedMilliseconds - captureStart));
+                int remaining = (int)Math.Max(0, _intervalMs - (clock.ElapsedMilliseconds - captureStart));
                 await Task.Delay(remaining, _token).ConfigureAwait(false);
             }
         }

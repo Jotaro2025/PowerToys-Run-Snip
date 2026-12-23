@@ -29,6 +29,10 @@ public sealed partial class SnipWindow
     // -----------------------------------------------------------------------------------
     private void Cancel()
     {
+        // Invalidate any in-flight export first: after Esc its late
+        // completion must not write the clipboard/file or replace the
+        // Cancelled result set below.
+        _exportGuard.Invalidate();
         DismissSessionChild(restoreOverlay: false);
         CancelGifSessionDiscard();
         try
@@ -49,10 +53,9 @@ public sealed partial class SnipWindow
     }
 
     /// <summary>
-    /// Renders the selection plus annotations into a fresh bitmap whose size
-    /// equals the selection's size in physical pixels.
-    /// With no annotations, returns a <see cref="CroppedBitmap"/> only (no
-    /// <see cref="RenderTargetBitmap"/> round-trip).
+    /// Renders the selection plus annotations into a fresh frozen bitmap
+    /// whose size equals the selection's size in physical pixels, materialized
+    /// once so beautify/PNG/clipboard reuse it without cloning the source.
     /// </summary>
     private BitmapSource BuildResultBitmap(Rect selection)
         => SnipExportComposer.BuildResultBitmap(
@@ -64,11 +67,17 @@ public sealed partial class SnipWindow
 
     private async Task DoConfirmAsync()
     {
+        if (!TryBeginExport(out int generation))
+        {
+            return;
+        }
+
         try
         {
             DismissSessionChild(restoreOverlay: false);
-            var built = await BuildAndEncodeAsync(beautify: true).ConfigureAwait(true);
-            if (built == null)
+            var built = await BuildAndEncodeAsync(beautify: true, heldGeneration: generation)
+                .ConfigureAwait(true);
+            if (built == null || !IsExportCurrent(generation))
             {
                 return;
             }
@@ -82,29 +91,52 @@ public sealed partial class SnipWindow
                 PngBytes = built.Value.Png,
                 UnbeautifiedPngBytes = built.Value.UnbeautifiedPng,
             };
-            Close();
         }
         catch (Exception ex)
         {
             // Keep the overlay (and annotations) so the user can retry or
-            // cancel; BuildAndEncodeAsync already closes on its own failures.
+            // cancel; BuildAndEncodeAsync already reports its own failures.
             Log.Exception($"SnipWindow DoConfirmAsync failed: {ex.Message}", ex, GetType());
+            return;
         }
+        finally
+        {
+            EndExport(generation);
+        }
+
+        Close();
     }
 
     private async Task DoCopyAsync()
     {
+        if (!TryBeginExport(out int generation))
+        {
+            return;
+        }
+
         try
         {
             DismissSessionChild(restoreOverlay: false);
-            var built = await BuildAndEncodeAsync(beautify: true).ConfigureAwait(true);
-            if (built == null)
+            var built = await BuildAndEncodeAsync(beautify: true, heldGeneration: generation)
+                .ConfigureAwait(true);
+            if (built == null || !IsExportCurrent(generation))
             {
                 return;
             }
 
-            // CopyPixels / DIB build off the UI thread for large frames.
-            bool copied = await ClipboardService.CopyBitmapAsync(built.Value.Bitmap, built.Value.Png).ConfigureAwait(true);
+            // CopyPixels / DIB build off the UI thread for large frames. The
+            // guard token is checked again inside CopyBitmapAsync right
+            // before the clipboard is written, so an Esc cancel during the
+            // build cannot leave the image on the clipboard.
+            bool copied = await ClipboardService.CopyBitmapAsync(
+                built.Value.Bitmap,
+                built.Value.Png,
+                _exportGuard.Token(generation)).ConfigureAwait(true);
+            if (!IsExportCurrent(generation))
+            {
+                return;
+            }
+
             if (!copied)
             {
                 // Clipboard held by another app past the retry window:
@@ -128,10 +160,24 @@ public sealed partial class SnipWindow
                 UnbeautifiedPngBytes = built.Value.UnbeautifiedPng,
             };
         }
+        catch (OperationCanceledException)
+        {
+            // Esc/close cancelled the copy before the clipboard write.
+            return;
+        }
         catch (Exception ex)
         {
             Log.Exception($"SnipWindow DoCopyAsync failed: {ex.Message}", ex, GetType());
+            if (!IsExportCurrent(generation))
+            {
+                return;
+            }
+
             Result ??= new EditResult { Outcome = EditOutcome.Cancelled };
+        }
+        finally
+        {
+            EndExport(generation);
         }
 
         Close();
@@ -145,7 +191,7 @@ public sealed partial class SnipWindow
     {
         try
         {
-            if (!_hasSelection || _sessionChild != null || _exportBusy)
+            if (!_hasSelection || _sessionChild != null || ExportBusy)
             {
                 return;
             }
@@ -154,6 +200,11 @@ public sealed partial class SnipWindow
             var built = await BuildAndEncodeAsync(includePng: false)
                 .ConfigureAwait(true);
             if (built == null)
+            {
+                return;
+            }
+
+            if (_disposed)
             {
                 return;
             }
@@ -177,7 +228,7 @@ public sealed partial class SnipWindow
     {
         try
         {
-            if (!_hasSelection || _sessionChild != null || _exportBusy)
+            if (!_hasSelection || _sessionChild != null || ExportBusy)
             {
                 return;
             }
@@ -197,6 +248,11 @@ public sealed partial class SnipWindow
             var built = await BuildAndEncodeAsync(includePng: false)
                 .ConfigureAwait(true);
             if (built == null)
+            {
+                return;
+            }
+
+            if (_disposed)
             {
                 return;
             }
@@ -241,15 +297,18 @@ public sealed partial class SnipWindow
     /// </summary>
     private async Task DoPinAsync()
     {
-        if (!_hasSelection || _sessionChild != null || _exportBusy)
+        if (!_hasSelection || _sessionChild != null || ExportBusy)
         {
             return;
         }
 
+        PinImageWindow? pin = null;
         try
         {
-            var built = await BuildAndEncodeAsync().ConfigureAwait(true);
-            if (built == null)
+            // Pinning shows the bitmap directly; encoding a PNG here would
+            // be a full extra encode whose bytes nobody reads.
+            var built = await BuildAndEncodeAsync(includePng: false).ConfigureAwait(true);
+            if (built == null || _disposed)
             {
                 return;
             }
@@ -257,7 +316,7 @@ public sealed partial class SnipWindow
             // Drop overlay topmost briefly so the new pin is not covered, then
             // re-assert both; pin stays alive independently of the snip session.
             Topmost = false;
-            var pin = new PinImageWindow(built.Value.Bitmap, _settings);
+            pin = new PinImageWindow(built.Value.Bitmap, _settings);
             pin.Show();
             pin.Activate();
             Topmost = true;
@@ -268,6 +327,15 @@ public sealed partial class SnipWindow
         {
             Topmost = true;
             Log.Exception($"SnipWindow DoPinAsync failed: {ex.Message}", ex, GetType());
+            try
+            {
+                // Release the pin-budget registration of a half-shown pin.
+                pin?.Close();
+            }
+            catch (Exception)
+            {
+                // Keep the original failure.
+            }
         }
     }
 

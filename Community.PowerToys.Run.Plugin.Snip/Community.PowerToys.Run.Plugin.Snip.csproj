@@ -22,10 +22,10 @@
     <GenerateSatelliteAssembliesForCore>true</GenerateSatelliteAssembliesForCore>
     <NeutralLanguage>en-US</NeutralLanguage>
     <!--
-      NuGet lock file: the first restore generates packages.lock.json next
-      to this project; commit it so transitive versions are pinned and
-      reviewed. Once the lock files are committed, CI can add
-      -p:RestoreLockedMode=true to fail on drift instead of re-resolving.
+      NuGet lock file: packages.lock.json next to this project is committed
+      so transitive versions are pinned and reviewed. CI restores with
+      RestoreLockedMode=true and fails on drift instead of re-resolving;
+      after changing dependencies, re-restore locally and commit the lock.
     -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
 

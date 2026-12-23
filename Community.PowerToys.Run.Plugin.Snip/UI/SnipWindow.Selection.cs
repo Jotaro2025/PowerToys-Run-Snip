@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -29,6 +29,22 @@ public sealed partial class SnipWindow
     // -----------------------------------------------------------------------------------
     private void OnPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
+        // Right-click mirrors Esc: while inline text editing (or the help
+        // panel) is open it dismisses that first, not the whole session.
+        if (_annoCanvas.IsInlineTextEditing)
+        {
+            _annoCanvas.CancelInlineText(restoreFocus: true);
+            e.Handled = true;
+            return;
+        }
+
+        if (IsShortcutHelpOpen)
+        {
+            HideShortcutHelp();
+            e.Handled = true;
+            return;
+        }
+
         // Same as Esc / Cancel. After scroll stop, discard frames only.
         if (_scrollController is { HasTiles: true, IsActive: false })
         {
@@ -117,7 +133,7 @@ public sealed partial class SnipWindow
         _lastHoverDipPoint = p;
         _hoveredSnapDipRect = null;
         var mode = EffectiveAspectRatio;
-        _selection = SelectionGeometry.ConstrainDrag(_dragStartPoint, p, mode, SelectionBounds);
+        _selection = SelectionGeometry.ConstrainDrag(_dragStartPoint, p, EffectiveAspectRatioValue, SelectionBounds);
         if (!_imageRect.IsEmpty && mode == AspectRatioMode.Free)
         {
             // A crop of an existing image can never extend past the image.
@@ -246,7 +262,7 @@ public sealed partial class SnipWindow
             handle,
             dx,
             dy,
-            mode,
+            EffectiveAspectRatioValue,
             SelectionBounds);
         if (!_imageRect.IsEmpty && mode == AspectRatioMode.Free)
         {
@@ -267,7 +283,7 @@ public sealed partial class SnipWindow
             _selection = SelectionGeometry.ConstrainDrag(
                 _dragStartPoint,
                 _lastHoverDipPoint,
-                mode,
+                EffectiveAspectRatioValue,
                 SelectionBounds);
             if (!_imageRect.IsEmpty && mode == AspectRatioMode.Free)
             {
@@ -437,6 +453,51 @@ public sealed partial class SnipWindow
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
+        // P0 gate: this tunnel handler runs before the inline text box, so
+        // without this check Enter confirmed the whole image, Esc cancelled
+        // the session, Delete deleted the selected annotation and
+        // Ctrl+C/Z/Y/S copied/undid/redid/saved the image while the user
+        // was typing. While editing, Enter commits the text, Esc cancels
+        // the edit, and every other key belongs to the text box (returning
+        // unhandled lets it receive caret/copy/undo keystrokes).
+        var gate = EditorShortcuts.GateFor(
+            e.Key,
+            Keyboard.Modifiers,
+            _annoCanvas.IsInlineTextEditing,
+            Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase);
+        if (gate == EditorKeyGate.CommitInlineText)
+        {
+            _annoCanvas.CommitInlineText(restoreFocus: true);
+            e.Handled = true;
+            return;
+        }
+
+        if (gate == EditorKeyGate.CancelInlineText)
+        {
+            _annoCanvas.CancelInlineText(restoreFocus: true);
+            e.Handled = true;
+            return;
+        }
+
+        if (gate == EditorKeyGate.SuppressWindowShortcuts)
+        {
+            return;
+        }
+
+        // Help panel is modal to the keyboard: close keys dismiss it,
+        // everything else is swallowed so Enter cannot confirm underneath.
+        if (IsShortcutHelpOpen)
+        {
+            if (e.Key is Key.Escape or Key.Enter or Key.F1
+                || EditorShortcuts.Resolve(e.Key, Keyboard.Modifiers).Kind == EditorShortcutKind.Help)
+            {
+                HideShortcutHelp();
+            }
+
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Escape && _gifSession != null)
         {
             SafeFireAndForget.Run(
@@ -492,14 +553,23 @@ public sealed partial class SnipWindow
 
         if (e.Key == Key.Enter)
         {
+            // A keyboard-focused toolbar button activates on Enter (its
+            // own KeyDown); confirming the image here would make every
+            // toolbar button unreachable by keyboard.
+            if (Keyboard.FocusedElement is ToolbarButton)
+            {
+                return;
+            }
+
             SafeFireAndForget.Run(
                 () => DoConfirmAsync(),
                 "SnipWindow.DoConfirmAsync",
                 typeof(SnipWindow));
+            e.Handled = true;
             return;
         }
 
-        if (e.Key == Key.Delete)
+        if (e.Key == Key.Delete && !IsInteractiveControlFocus(Keyboard.FocusedElement))
         {
             _annoCanvas.DeleteSelected();
             e.Handled = true;
@@ -527,7 +597,7 @@ public sealed partial class SnipWindow
                 dx,
                 dy,
                 resize,
-                _toolbar.AspectRatio,
+                _toolbar.AspectRatioValue,
                 SelectionBounds);
             UpdateSelectionVisuals();
             e.Handled = true;
@@ -601,6 +671,11 @@ public sealed partial class SnipWindow
             }
         }
 
+        if (TryHandleEditorShortcut(e))
+        {
+            return;
+        }
+
         if (!_hasSelection && !_dragCreating
             && (e.Key == Key.Tab || e.Key == Key.LeftCtrl || e.Key == Key.RightCtrl))
         {
@@ -610,6 +685,97 @@ public sealed partial class SnipWindow
                 e.Handled = true;
             }
         }
+    }
+
+    /// <summary>
+    /// Dispatches the editor shortcuts mapped by <see cref="EditorShortcuts"/>
+    /// (tools, colors, width, font size, OCR/QR/translate/pin, scroll/GIF,
+    /// help). Suppressed while a drag is in flight or scroll/GIF capture is
+    /// running — the toolbar groups for those actions are hidden then, and
+    /// switching tools mid-drag would corrupt the drag bookkeeping. Action
+    /// shortcuts additionally need a selection, like their toolbar buttons.
+    /// </summary>
+    private bool TryHandleEditorShortcut(KeyEventArgs e)
+    {
+        var shortcut = EditorShortcuts.Resolve(e.Key, Keyboard.Modifiers);
+        if (shortcut.Kind == EditorShortcutKind.None
+            || _dragCreating
+            || _dragMovingHandle
+            || _annoCanvas.IsDragInProgress
+            || _scrollController is { IsActive: true } or { HasTiles: true }
+            || _gifSession != null)
+        {
+            return false;
+        }
+
+        switch (shortcut.Kind)
+        {
+            case EditorShortcutKind.Help:
+                ToggleShortcutHelp();
+                break;
+            case EditorShortcutKind.Tool when shortcut.ToolId != null:
+                _toolbar.SetActiveTool(shortcut.ToolId);
+                break;
+            case EditorShortcutKind.Color:
+                _toolbar.SelectColorByIndex(shortcut.ColorIndex);
+                break;
+            case EditorShortcutKind.CustomColor:
+                _toolbar.OpenCustomColorPicker();
+                break;
+            case EditorShortcutKind.StrokeWidthPrevious:
+                _toolbar.CycleStrokeWidth(-1);
+                break;
+            case EditorShortcutKind.StrokeWidthNext:
+                _toolbar.CycleStrokeWidth(1);
+                break;
+            case EditorShortcutKind.FontSizeSmaller:
+                _annoCanvas.AdjustFontSize(-1);
+                break;
+            case EditorShortcutKind.FontSizeLarger:
+                _annoCanvas.AdjustFontSize(1);
+                break;
+            case EditorShortcutKind.ToggleTextBackground:
+                _toolbar.ToggleTextBackground();
+                break;
+            case EditorShortcutKind.ExtractText when _hasSelection:
+                SafeFireAndForget.Run(
+                    () => DoExtractTextAsync(),
+                    "SnipWindow.DoExtractTextAsync",
+                    typeof(SnipWindow));
+                break;
+            case EditorShortcutKind.ScanQr when _hasSelection:
+                SafeFireAndForget.Run(
+                    () => DoExtractTextAsync(),
+                    "SnipWindow.DoExtractTextAsync (scan QR)",
+                    typeof(SnipWindow));
+                break;
+            case EditorShortcutKind.TranslateImage when _hasSelection:
+                SafeFireAndForget.Run(
+                    () => DoTranslateImageAsync(),
+                    "SnipWindow.DoTranslateImageAsync",
+                    typeof(SnipWindow));
+                break;
+            case EditorShortcutKind.Pin when _hasSelection:
+                SafeFireAndForget.Run(
+                    () => DoPinAsync(),
+                    "SnipWindow.DoPinAsync",
+                    typeof(SnipWindow));
+                break;
+            case EditorShortcutKind.ScrollCapture when _hasSelection && _toolbar.EnableScrollCapture:
+                OnScrollCaptureToggled(this, EventArgs.Empty);
+                break;
+            case EditorShortcutKind.ScrollUpCapture when _hasSelection && _toolbar.EnableScrollCapture:
+                OnScrollUpCaptureToggled(this, EventArgs.Empty);
+                break;
+            case EditorShortcutKind.RecordGif when _hasSelection:
+                OnRecordGifToggled(this, EventArgs.Empty);
+                break;
+            default:
+                return false;
+        }
+
+        e.Handled = true;
+        return true;
     }
 
     /// <summary>

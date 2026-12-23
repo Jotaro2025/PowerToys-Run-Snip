@@ -26,6 +26,11 @@ public partial class Main
     private const string OptionAutoSaveAfterCapture = "AutoSaveAfterCapture";
     private const string OptionFileNameTemplate = "FileNameTemplate";
     private const string OptionJpegQuality = "JpegQuality";
+    private const string OptionDefaultSaveFormat = "DefaultSaveFormat";
+    private const string OptionOpenFolderAfterSave = "OpenFolderAfterSave";
+    private const string OptionGifFrameIntervalMs = "GifFrameIntervalMs";
+    private const string OptionGifMaxDimension = "GifMaxDimension";
+    private const string OptionGifMaxFrames = "GifMaxFrames";
     private const string OptionTextBackgroundEnabled = "TextBackgroundEnabled";
     private const string OptionTextBackgroundColorHex = "TextBackgroundColorHex";
     private const string OptionTextBackgroundOpacityPercent = "TextBackgroundOpacityPercent";
@@ -57,361 +62,432 @@ public partial class Main
     private const string OptionCheckForUpdates = "CheckForUpdates";
     private const string OptionVerboseScrollLogging = "VerboseScrollLogging";
 
-    public IEnumerable<PluginAdditionalOption> AdditionalOptions => new List<PluginAdditionalOption>()
+    public IEnumerable<PluginAdditionalOption> AdditionalOptions
     {
-        new PluginAdditionalOption()
+        get
         {
-            Key = OptionSaveDirectory,
-            DisplayLabel = Properties.Resources.opt_save_dir_label,
-            DisplayDescription = Properties.Resources.opt_save_dir_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.SaveDirectory,
-            PlaceholderText = SnipSettings.DefaultSaveFolder,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionCopyAfterCapture,
-            DisplayLabel = Properties.Resources.opt_copy_label,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.CopyAfterCapture,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionNotifyOnCopy,
-            DisplayLabel = Properties.Resources.opt_notify_copy_label,
-            DisplayDescription = Properties.Resources.opt_notify_copy_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.NotifyOnCopy,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionAutoSaveAfterCapture,
-            DisplayLabel = Properties.Resources.opt_autosave_label,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.AutoSaveAfterCapture,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionFileNameTemplate,
-            DisplayLabel = Properties.Resources.opt_filename_template_label,
-            DisplayDescription = Properties.Resources.opt_filename_template_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.FileNameTemplate,
-            PlaceholderText = Services.FileNameTemplate.DefaultTemplate,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionJpegQuality,
-            DisplayLabel = Properties.Resources.opt_jpeg_quality_label,
-            DisplayDescription = Properties.Resources.opt_jpeg_quality_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.JpegQuality,
-            NumberBoxMin = 1,
-            NumberBoxMax = 100,
-            NumberBoxSmallChange = 1,
-            NumberBoxLargeChange = 10,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionTextBackgroundEnabled,
-            DisplayLabel = Properties.Resources.opt_text_bg_label,
-            DisplayDescription = Properties.Resources.opt_text_bg_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.TextBackgroundEnabled,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionTextBackgroundColorHex,
-            DisplayLabel = Properties.Resources.opt_text_bg_color_label,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.TextBackgroundColorHex,
-            PlaceholderText = "#000000",
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionTextBackgroundOpacityPercent,
-            DisplayLabel = Properties.Resources.opt_text_bg_opacity_label,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.TextBackgroundOpacityPercent,
-            NumberBoxMin = 0,
-            NumberBoxMax = 100,
-            NumberBoxSmallChange = 5,
-            NumberBoxLargeChange = 10,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionBeautifyEnabled,
-            DisplayLabel = Properties.Resources.opt_beautify_label,
-            DisplayDescription = Properties.Resources.opt_beautify_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.BeautifyEnabled,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionBeautifyPadding,
-            DisplayLabel = Properties.Resources.opt_beautify_padding_label,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.BeautifyPadding,
-            NumberBoxMin = 0,
-            NumberBoxMax = 256,
-            NumberBoxSmallChange = 4,
-            NumberBoxLargeChange = 16,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionBeautifyCornerRadius,
-            DisplayLabel = Properties.Resources.opt_beautify_radius_label,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.BeautifyCornerRadius,
-            NumberBoxMin = 0,
-            NumberBoxMax = 64,
-            NumberBoxSmallChange = 2,
-            NumberBoxLargeChange = 8,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionBeautifyShadow,
-            DisplayLabel = Properties.Resources.opt_beautify_shadow_label,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.BeautifyShadow,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionBeautifyBackgroundColorHex,
-            DisplayLabel = Properties.Resources.opt_beautify_bg_label,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.BeautifyBackgroundColorHex,
-            PlaceholderText = "#FFFFFF",
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionHistoryEnabled,
-            DisplayLabel = Properties.Resources.opt_history_label,
-            DisplayDescription = Properties.Resources.opt_history_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.HistoryEnabled,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionCaptureDelayMs,
-            DisplayLabel = Properties.Resources.opt_delay_label,
-            DisplayDescription = Properties.Resources.opt_delay_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.CaptureDelayMs,
-            NumberBoxMin = 0,
-            NumberBoxMax = 2000,
-            NumberBoxSmallChange = 10,
-            NumberBoxLargeChange = 100,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionScrollIntervalMs,
-            DisplayLabel = Properties.Resources.opt_scroll_interval_label,
-            DisplayDescription = Properties.Resources.opt_scroll_interval_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.ScrollIntervalMs,
-            NumberBoxMin = 50,
-            NumberBoxMax = 1000,
-            NumberBoxSmallChange = 10,
-            NumberBoxLargeChange = 50,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionScrollMaxTiles,
-            DisplayLabel = Properties.Resources.opt_scroll_maxtiles_label,
-            DisplayDescription = Properties.Resources.opt_scroll_maxtiles_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.ScrollMaxTiles,
-            NumberBoxMin = 10,
-            NumberBoxMax = 500,
-            NumberBoxSmallChange = 10,
-            NumberBoxLargeChange = 50,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionUiLanguage,
-            DisplayLabel = Properties.Resources.opt_ui_lang_label,
-            DisplayDescription = Properties.Resources.opt_ui_lang_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = UiLanguageHelper.ToPersistedValue(_settings.UiLanguage),
-            PlaceholderText = "system | en | zh-CN",
-        },
-        HotkeyOption(HotkeyAction.Region),
-        HotkeyOption(HotkeyAction.FullScreen),
-        HotkeyOption(HotkeyAction.ActiveWindow),
-        HotkeyOption(HotkeyAction.History),
-        HotkeyOption(HotkeyAction.ClipboardEdit),
-        HotkeyOption(HotkeyAction.RepeatLastSelection),
+            // One immutable snapshot for the whole list: a concurrent
+            // UpdateSettings publishes a new instance instead of mutating
+            // fields under this enumeration.
+            var settings = _settings;
+            return new List<PluginAdditionalOption>()
+            {
+            new PluginAdditionalOption()
+            {
+                Key = OptionSaveDirectory,
+                DisplayLabel = Properties.Resources.opt_save_dir_label,
+                DisplayDescription = Properties.Resources.opt_save_dir_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = settings.SaveDirectory,
+                PlaceholderText = SnipSettings.DefaultSaveFolder,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionCopyAfterCapture,
+                DisplayLabel = Properties.Resources.opt_copy_label,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.CopyAfterCapture,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionNotifyOnCopy,
+                DisplayLabel = Properties.Resources.opt_notify_copy_label,
+                DisplayDescription = Properties.Resources.opt_notify_copy_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.NotifyOnCopy,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionAutoSaveAfterCapture,
+                DisplayLabel = Properties.Resources.opt_autosave_label,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.AutoSaveAfterCapture,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionFileNameTemplate,
+                DisplayLabel = Properties.Resources.opt_filename_template_label,
+                DisplayDescription = Properties.Resources.opt_filename_template_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = settings.FileNameTemplate,
+                PlaceholderText = Services.FileNameTemplate.DefaultTemplate,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionJpegQuality,
+                DisplayLabel = Properties.Resources.opt_jpeg_quality_label,
+                DisplayDescription = Properties.Resources.opt_jpeg_quality_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.JpegQuality,
+                NumberBoxMin = 1,
+                NumberBoxMax = 100,
+                NumberBoxSmallChange = 1,
+                NumberBoxLargeChange = 10,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionDefaultSaveFormat,
+                DisplayLabel = Properties.Resources.opt_default_save_format_label,
+                DisplayDescription = Properties.Resources.opt_default_save_format_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Combobox,
+                ComboBoxValue = (int)settings.DefaultSaveFormat,
+                ComboBoxItems =
+                [
+                    new KeyValuePair<string, string>("PNG", "0"),
+                    new KeyValuePair<string, string>("JPEG", "1"),
+                    new KeyValuePair<string, string>("BMP", "2"),
+                    new KeyValuePair<string, string>("WebP", "3"),
+                    new KeyValuePair<string, string>("TIFF", "4"),
+                    new KeyValuePair<string, string>("GIF", "5"),
+                ],
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionOpenFolderAfterSave,
+                DisplayLabel = Properties.Resources.opt_open_folder_after_save_label,
+                DisplayDescription = Properties.Resources.opt_open_folder_after_save_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.OpenFolderAfterSave,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionGifFrameIntervalMs,
+                DisplayLabel = Properties.Resources.opt_gif_interval_label,
+                DisplayDescription = Properties.Resources.opt_gif_interval_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.GifFrameIntervalMs,
+                NumberBoxMin = 20,
+                NumberBoxMax = 1000,
+                NumberBoxSmallChange = 10,
+                NumberBoxLargeChange = 50,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionGifMaxDimension,
+                DisplayLabel = Properties.Resources.opt_gif_max_dimension_label,
+                DisplayDescription = Properties.Resources.opt_gif_max_dimension_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.GifMaxDimension,
+                NumberBoxMin = 240,
+                NumberBoxMax = 2560,
+                NumberBoxSmallChange = 20,
+                NumberBoxLargeChange = 160,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionGifMaxFrames,
+                DisplayLabel = Properties.Resources.opt_gif_max_frames_label,
+                DisplayDescription = Properties.Resources.opt_gif_max_frames_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.GifMaxFrames,
+                NumberBoxMin = 10,
+                NumberBoxMax = 600,
+                NumberBoxSmallChange = 10,
+                NumberBoxLargeChange = 50,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionTextBackgroundEnabled,
+                DisplayLabel = Properties.Resources.opt_text_bg_label,
+                DisplayDescription = Properties.Resources.opt_text_bg_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.TextBackgroundEnabled,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionTextBackgroundColorHex,
+                DisplayLabel = Properties.Resources.opt_text_bg_color_label,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = settings.TextBackgroundColorHex,
+                PlaceholderText = "#000000",
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionTextBackgroundOpacityPercent,
+                DisplayLabel = Properties.Resources.opt_text_bg_opacity_label,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.TextBackgroundOpacityPercent,
+                NumberBoxMin = 0,
+                NumberBoxMax = 100,
+                NumberBoxSmallChange = 5,
+                NumberBoxLargeChange = 10,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionBeautifyEnabled,
+                DisplayLabel = Properties.Resources.opt_beautify_label,
+                DisplayDescription = Properties.Resources.opt_beautify_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.BeautifyEnabled,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionBeautifyPadding,
+                DisplayLabel = Properties.Resources.opt_beautify_padding_label,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.BeautifyPadding,
+                NumberBoxMin = 0,
+                NumberBoxMax = 256,
+                NumberBoxSmallChange = 4,
+                NumberBoxLargeChange = 16,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionBeautifyCornerRadius,
+                DisplayLabel = Properties.Resources.opt_beautify_radius_label,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.BeautifyCornerRadius,
+                NumberBoxMin = 0,
+                NumberBoxMax = 64,
+                NumberBoxSmallChange = 2,
+                NumberBoxLargeChange = 8,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionBeautifyShadow,
+                DisplayLabel = Properties.Resources.opt_beautify_shadow_label,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.BeautifyShadow,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionBeautifyBackgroundColorHex,
+                DisplayLabel = Properties.Resources.opt_beautify_bg_label,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = settings.BeautifyBackgroundColorHex,
+                PlaceholderText = "#FFFFFF",
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionHistoryEnabled,
+                DisplayLabel = Properties.Resources.opt_history_label,
+                DisplayDescription = Properties.Resources.opt_history_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.HistoryEnabled,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionCaptureDelayMs,
+                DisplayLabel = Properties.Resources.opt_delay_label,
+                DisplayDescription = Properties.Resources.opt_delay_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.CaptureDelayMs,
+                NumberBoxMin = 0,
+                NumberBoxMax = 2000,
+                NumberBoxSmallChange = 10,
+                NumberBoxLargeChange = 100,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionScrollIntervalMs,
+                DisplayLabel = Properties.Resources.opt_scroll_interval_label,
+                DisplayDescription = Properties.Resources.opt_scroll_interval_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.ScrollIntervalMs,
+                NumberBoxMin = 50,
+                NumberBoxMax = 1000,
+                NumberBoxSmallChange = 10,
+                NumberBoxLargeChange = 50,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionScrollMaxTiles,
+                DisplayLabel = Properties.Resources.opt_scroll_maxtiles_label,
+                DisplayDescription = Properties.Resources.opt_scroll_maxtiles_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.ScrollMaxTiles,
+                NumberBoxMin = 10,
+                NumberBoxMax = 500,
+                NumberBoxSmallChange = 10,
+                NumberBoxLargeChange = 50,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionUiLanguage,
+                DisplayLabel = Properties.Resources.opt_ui_lang_label,
+                DisplayDescription = Properties.Resources.opt_ui_lang_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = UiLanguageHelper.ToPersistedValue(settings.UiLanguage),
+                PlaceholderText = "system | en | zh-CN",
+            },
+            HotkeyOption(settings, HotkeyAction.Region),
+            HotkeyOption(settings, HotkeyAction.FullScreen),
+            HotkeyOption(settings, HotkeyAction.ActiveWindow),
+            HotkeyOption(settings, HotkeyAction.History),
+            HotkeyOption(settings, HotkeyAction.ClipboardEdit),
+            HotkeyOption(settings, HotkeyAction.RepeatLastSelection),
 
-        new PluginAdditionalOption()
-        {
-            Key = OptionOcrBackend,
-            DisplayLabel = Properties.Resources.opt_ocr_backend_label,
-            DisplayDescription = Properties.Resources.opt_ocr_backend_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Combobox,
-            ComboBoxValue = (int)_settings.OcrBackend,
-            ComboBoxItems =
-            [
-                new KeyValuePair<string, string>(Properties.Resources.opt_ocr_backend_auto, "0"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_ocr_backend_cpu, "1"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_ocr_backend_vulkan, "2"),
-            ],
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionPrewarmOcrOnCapture,
-            DisplayLabel = Properties.Resources.opt_prewarm_ocr_label,
-            DisplayDescription = Properties.Resources.opt_prewarm_ocr_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.PrewarmOcrOnCapture,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionTranslatorProvider,
-            DisplayLabel = Properties.Resources.opt_tr_provider_label,
-            DisplayDescription = Properties.Resources.opt_tr_provider_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Combobox,
-            ComboBoxValue = (int)_settings.TranslatorProvider,
-            ComboBoxItems =
-            [
-                new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_firefox_nmt, "5"),
-                new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_off, "0"),
-            ],
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionFirefoxNmtModelDir,
-            DisplayLabel = Properties.Resources.opt_tr_fnmt_dir_label,
-            DisplayDescription = Properties.Resources.opt_tr_fnmt_dir_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.FirefoxNmtModelDir,
-            PlaceholderText = FirefoxNmt.Models.MozillaModelManager.DefaultModelDirectory,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionFirefoxNmtSourceLanguage,
-            DisplayLabel = Properties.Resources.opt_tr_fnmt_src_label,
-            DisplayDescription = Properties.Resources.opt_tr_fnmt_src_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = string.IsNullOrWhiteSpace(_settings.FirefoxNmtSourceLanguage) ? "auto" : _settings.FirefoxNmtSourceLanguage,
-            PlaceholderText = "auto | en | ja | zh-Hans",
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionFirefoxNmtOfflineMode,
-            DisplayLabel = Properties.Resources.opt_tr_fnmt_offline_label,
-            DisplayDescription = Properties.Resources.opt_tr_fnmt_offline_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.FirefoxNmtOfflineMode,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionFirefoxNmtIdleUnloadMinutes,
-            DisplayLabel = Properties.Resources.opt_tr_fnmt_idle_label,
-            DisplayDescription = Properties.Resources.opt_tr_fnmt_idle_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.FirefoxNmtIdleUnloadMinutes,
-            NumberBoxMin = 0,
-            NumberBoxMax = FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes,
-            NumberBoxSmallChange = 1,
-            NumberBoxLargeChange = 10,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionUnloadFirefoxNmt,
-            DisplayLabel = Properties.Resources.opt_tr_fnmt_unload_label,
-            DisplayDescription = Properties.Resources.opt_tr_fnmt_unload_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = false,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionTargetLanguage,
-            DisplayLabel = Properties.Resources.opt_tr_lang_label,
-            DisplayDescription = Properties.Resources.opt_tr_lang_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.TargetLanguage,
-            PlaceholderText = "简体中文",
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionTranslationCacheEnabled,
-            DisplayLabel = Properties.Resources.opt_tr_cache_label,
-            DisplayDescription = Properties.Resources.opt_tr_cache_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.TranslationCacheEnabled,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionPrewarmTranslatorOnTranslate,
-            DisplayLabel = Properties.Resources.opt_prewarm_translator_label,
-            DisplayDescription = Properties.Resources.opt_prewarm_translator_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.PrewarmTranslatorOnTranslate,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionLocalApiEnabled,
-            DisplayLabel = Properties.Resources.opt_local_api_enabled_label,
-            DisplayDescription = Properties.Resources.opt_local_api_enabled_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.LocalApiEnabled,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionLocalApiPort,
-            DisplayLabel = Properties.Resources.opt_local_api_port_label,
-            DisplayDescription = Properties.Resources.opt_local_api_port_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
-            NumberValue = _settings.LocalApiPort,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionLocalApiToken,
-            DisplayLabel = Properties.Resources.opt_local_api_token_label,
-            DisplayDescription = Properties.Resources.opt_local_api_token_desc,
+            new PluginAdditionalOption()
+            {
+                Key = OptionOcrBackend,
+                DisplayLabel = Properties.Resources.opt_ocr_backend_label,
+                DisplayDescription = Properties.Resources.opt_ocr_backend_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Combobox,
+                ComboBoxValue = (int)settings.OcrBackend,
+                ComboBoxItems =
+                [
+                    new KeyValuePair<string, string>(Properties.Resources.opt_ocr_backend_auto, "0"),
+                    new KeyValuePair<string, string>(Properties.Resources.opt_ocr_backend_cpu, "1"),
+                    new KeyValuePair<string, string>(Properties.Resources.opt_ocr_backend_vulkan, "2"),
+                ],
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionPrewarmOcrOnCapture,
+                DisplayLabel = Properties.Resources.opt_prewarm_ocr_label,
+                DisplayDescription = Properties.Resources.opt_prewarm_ocr_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.PrewarmOcrOnCapture,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionTranslatorProvider,
+                DisplayLabel = Properties.Resources.opt_tr_provider_label,
+                DisplayDescription = Properties.Resources.opt_tr_provider_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Combobox,
+                ComboBoxValue = (int)settings.TranslatorProvider,
+                ComboBoxItems =
+                [
+                    new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_firefox_nmt, "5"),
+                    new KeyValuePair<string, string>(Properties.Resources.opt_tr_provider_off, "0"),
+                ],
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionFirefoxNmtModelDir,
+                DisplayLabel = Properties.Resources.opt_tr_fnmt_dir_label,
+                DisplayDescription = Properties.Resources.opt_tr_fnmt_dir_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = settings.FirefoxNmtModelDir,
+                PlaceholderText = FirefoxNmt.Models.MozillaModelManager.DefaultModelDirectory,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionFirefoxNmtSourceLanguage,
+                DisplayLabel = Properties.Resources.opt_tr_fnmt_src_label,
+                DisplayDescription = Properties.Resources.opt_tr_fnmt_src_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = string.IsNullOrWhiteSpace(settings.FirefoxNmtSourceLanguage) ? "auto" : settings.FirefoxNmtSourceLanguage,
+                PlaceholderText = "auto | en | ja | zh-Hans",
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionFirefoxNmtOfflineMode,
+                DisplayLabel = Properties.Resources.opt_tr_fnmt_offline_label,
+                DisplayDescription = Properties.Resources.opt_tr_fnmt_offline_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.FirefoxNmtOfflineMode,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionFirefoxNmtIdleUnloadMinutes,
+                DisplayLabel = Properties.Resources.opt_tr_fnmt_idle_label,
+                DisplayDescription = Properties.Resources.opt_tr_fnmt_idle_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.FirefoxNmtIdleUnloadMinutes,
+                NumberBoxMin = 0,
+                NumberBoxMax = FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes,
+                NumberBoxSmallChange = 1,
+                NumberBoxLargeChange = 10,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionUnloadFirefoxNmt,
+                DisplayLabel = Properties.Resources.opt_tr_fnmt_unload_label,
+                DisplayDescription = Properties.Resources.opt_tr_fnmt_unload_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = false,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionTargetLanguage,
+                DisplayLabel = Properties.Resources.opt_tr_lang_label,
+                DisplayDescription = Properties.Resources.opt_tr_lang_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = settings.TargetLanguage,
+                PlaceholderText = "简体中文",
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionTranslationCacheEnabled,
+                DisplayLabel = Properties.Resources.opt_tr_cache_label,
+                DisplayDescription = Properties.Resources.opt_tr_cache_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.TranslationCacheEnabled,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionPrewarmTranslatorOnTranslate,
+                DisplayLabel = Properties.Resources.opt_prewarm_translator_label,
+                DisplayDescription = Properties.Resources.opt_prewarm_translator_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.PrewarmTranslatorOnTranslate,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionLocalApiEnabled,
+                DisplayLabel = Properties.Resources.opt_local_api_enabled_label,
+                DisplayDescription = Properties.Resources.opt_local_api_enabled_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.LocalApiEnabled,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionLocalApiPort,
+                DisplayLabel = Properties.Resources.opt_local_api_port_label,
+                DisplayDescription = Properties.Resources.opt_local_api_port_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.LocalApiPort,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionLocalApiToken,
+                DisplayLabel = Properties.Resources.opt_local_api_token_label,
+                DisplayDescription = Properties.Resources.opt_local_api_token_desc,
 
-            // Never show the protected token here; the dedicated settings window
-            // shows/copies the plaintext value. Empty = keep the current token.
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = string.Empty,
-            PlaceholderText = Properties.Resources.opt_local_api_token_placeholder,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionLocalApiAllowedOrigins,
-            DisplayLabel = Properties.Resources.opt_local_api_origins_label,
-            DisplayDescription = Properties.Resources.opt_local_api_origins_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-            TextValue = _settings.LocalApiAllowedOrigins,
-            PlaceholderText = "chrome-extension://…",
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionCheckForUpdates,
-            DisplayLabel = Properties.Resources.opt_check_updates_label,
-            DisplayDescription = Properties.Resources.opt_check_updates_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.CheckForUpdates,
-        },
-        new PluginAdditionalOption()
-        {
-            Key = OptionVerboseScrollLogging,
-            DisplayLabel = Properties.Resources.opt_verbose_scroll_label,
-            DisplayDescription = Properties.Resources.opt_verbose_scroll_desc,
-            PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
-            Value = _settings.VerboseScrollLogging,
-        },
-    };
+                // Never show the protected token here; the dedicated settings window
+                // shows/copies the plaintext value. Empty = keep the current token.
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = string.Empty,
+                PlaceholderText = Properties.Resources.opt_local_api_token_placeholder,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionLocalApiAllowedOrigins,
+                DisplayLabel = Properties.Resources.opt_local_api_origins_label,
+                DisplayDescription = Properties.Resources.opt_local_api_origins_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
+                TextValue = settings.LocalApiAllowedOrigins,
+                PlaceholderText = "chrome-extension://…",
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionCheckForUpdates,
+                DisplayLabel = Properties.Resources.opt_check_updates_label,
+                DisplayDescription = Properties.Resources.opt_check_updates_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.CheckForUpdates,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionVerboseScrollLogging,
+                DisplayLabel = Properties.Resources.opt_verbose_scroll_label,
+                DisplayDescription = Properties.Resources.opt_verbose_scroll_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
+                Value = settings.VerboseScrollLogging,
+            },
+            };
+        }
+    }
 
     /// <summary>One global-hotkey textbox option (empty = that action disabled).</summary>
-    private PluginAdditionalOption HotkeyOption(HotkeyAction action) => new PluginAdditionalOption()
+    private static PluginAdditionalOption HotkeyOption(SnipSettings settings, HotkeyAction action) => new PluginAdditionalOption()
     {
         Key = HotkeyBindings.OptionKey(action),
         DisplayLabel = HotkeyBindings.Label(action),
         DisplayDescription = Properties.Resources.opt_hotkey_desc,
         PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
-        TextValue = HotkeyBindings.Get(_settings, action),
+        TextValue = HotkeyBindings.Get(settings, action),
         PlaceholderText = Properties.Resources.opt_hotkey_placeholder,
     };
 
@@ -438,22 +514,59 @@ public partial class Main
             return;
         }
 
-        _settings.SaveDirectory = options.FirstOrDefault(x => x.Key == OptionSaveDirectory)?.TextValue ?? string.Empty;
-        _settings.CopyAfterCapture = options.FirstOrDefault(x => x.Key == OptionCopyAfterCapture)?.Value ?? true;
-        _settings.NotifyOnCopy = options.FirstOrDefault(x => x.Key == OptionNotifyOnCopy)?.Value ?? false;
-        _settings.AutoSaveAfterCapture = options.FirstOrDefault(x => x.Key == OptionAutoSaveAfterCapture)?.Value ?? false;
+        // Build the next generation on a clone and publish it wholesale at
+        // the end: readers holding the previous snapshot keep a consistent
+        // view, and nobody observes a half-applied option set.
+        var next = _settings.Clone();
+
+        next.SaveDirectory = options.FirstOrDefault(x => x.Key == OptionSaveDirectory)?.TextValue ?? string.Empty;
+        next.CopyAfterCapture = options.FirstOrDefault(x => x.Key == OptionCopyAfterCapture)?.Value ?? true;
+        next.NotifyOnCopy = options.FirstOrDefault(x => x.Key == OptionNotifyOnCopy)?.Value ?? false;
+        next.AutoSaveAfterCapture = options.FirstOrDefault(x => x.Key == OptionAutoSaveAfterCapture)?.Value ?? false;
 
         // Missing options (settings from an older version) keep current values.
         var fileNameTemplate = options.FirstOrDefault(x => x.Key == OptionFileNameTemplate)?.TextValue;
         if (fileNameTemplate != null)
         {
-            _settings.FileNameTemplate = fileNameTemplate.Trim();
+            next.FileNameTemplate = fileNameTemplate.Trim();
         }
 
         var jpegQuality = options.FirstOrDefault(x => x.Key == OptionJpegQuality)?.NumberValue;
         if (jpegQuality.HasValue)
         {
-            _settings.JpegQuality = (int)Math.Clamp(jpegQuality.Value, 1, 100);
+            next.JpegQuality = (int)Math.Clamp(jpegQuality.Value, 1, 100);
+        }
+
+        // Newer options: absent in settings from an older version, which
+        // keeps the clone's current (default = old behavior) values.
+        var saveFormatOpt = options.FirstOrDefault(x => x.Key == OptionDefaultSaveFormat);
+        if (saveFormatOpt != null && Enum.IsDefined(typeof(ImageFileFormat), saveFormatOpt.ComboBoxValue))
+        {
+            next.DefaultSaveFormat = (ImageFileFormat)saveFormatOpt.ComboBoxValue;
+        }
+
+        var openFolderOpt = options.FirstOrDefault(x => x.Key == OptionOpenFolderAfterSave);
+        if (openFolderOpt != null)
+        {
+            next.OpenFolderAfterSave = openFolderOpt.Value;
+        }
+
+        var gifInterval = options.FirstOrDefault(x => x.Key == OptionGifFrameIntervalMs)?.NumberValue;
+        if (gifInterval.HasValue)
+        {
+            next.GifFrameIntervalMs = (int)Math.Clamp(gifInterval.Value, 20, 1000);
+        }
+
+        var gifMaxDimension = options.FirstOrDefault(x => x.Key == OptionGifMaxDimension)?.NumberValue;
+        if (gifMaxDimension.HasValue)
+        {
+            next.GifMaxDimension = (int)Math.Clamp(gifMaxDimension.Value, 240, 2560);
+        }
+
+        var gifMaxFrames = options.FirstOrDefault(x => x.Key == OptionGifMaxFrames)?.NumberValue;
+        if (gifMaxFrames.HasValue)
+        {
+            next.GifMaxFrames = (int)Math.Clamp(gifMaxFrames.Value, 10, 600);
         }
 
         // Screenshot history is opt-in (default off). A persisted true from
@@ -463,21 +576,21 @@ public partial class Main
         // turned off and marked as decided. Later toggles (including via
         // the PowerToys Settings page, which bypasses the persister) are
         // explicit choices; turning it off invalidates queued recordings.
-        bool wasHistoryEnabled = _settings.HistoryEnabled;
+        bool wasHistoryEnabled = next.HistoryEnabled;
         var historyOpt = options.FirstOrDefault(x => x.Key == OptionHistoryEnabled);
         if (historyOpt != null)
         {
-            _settings.HistoryEnabled = historyOpt.Value;
+            next.HistoryEnabled = historyOpt.Value;
         }
 
         if (System.Threading.Interlocked.Exchange(ref _historyMigrationDone, 1) == 0)
         {
             SnipSettingsPersister.MigrateLegacyHistoryDefault(
-                _settings,
+                next,
                 () => ScreenshotHistoryStore.Default.Count > 0,
                 HistorySettingsPathOverrideForTests);
         }
-        else if (wasHistoryEnabled && !_settings.HistoryEnabled)
+        else if (wasHistoryEnabled && !next.HistoryEnabled)
         {
             ScreenshotHistoryStore.Default.InvalidatePendingAdds();
         }
@@ -485,29 +598,29 @@ public partial class Main
         var delay = options.FirstOrDefault(x => x.Key == OptionCaptureDelayMs)?.NumberValue;
         if (delay.HasValue && delay.Value >= 0)
         {
-            _settings.CaptureDelayMs = (int)Math.Clamp(delay.Value, 0, 2000);
+            next.CaptureDelayMs = (int)Math.Clamp(delay.Value, 0, 2000);
         }
 
         var scrollInterval = options.FirstOrDefault(x => x.Key == OptionScrollIntervalMs)?.NumberValue;
         if (scrollInterval.HasValue)
         {
-            _settings.ScrollIntervalMs = (int)Math.Clamp(scrollInterval.Value, 50, 1000);
+            next.ScrollIntervalMs = (int)Math.Clamp(scrollInterval.Value, 50, 1000);
         }
 
         var scrollMax = options.FirstOrDefault(x => x.Key == OptionScrollMaxTiles)?.NumberValue;
         if (scrollMax.HasValue)
         {
-            _settings.ScrollMaxTiles = (int)Math.Clamp(scrollMax.Value, 10, 500);
+            next.ScrollMaxTiles = (int)Math.Clamp(scrollMax.Value, 10, 500);
         }
 
-        _settings.CheckForUpdates = options.FirstOrDefault(x => x.Key == OptionCheckForUpdates)?.Value ?? false;
-        _settings.VerboseScrollLogging = options.FirstOrDefault(x => x.Key == OptionVerboseScrollLogging)?.Value ?? false;
-        SnipVerbose.ScrollLogging = _settings.VerboseScrollLogging;
+        next.CheckForUpdates = options.FirstOrDefault(x => x.Key == OptionCheckForUpdates)?.Value ?? false;
+        next.VerboseScrollLogging = options.FirstOrDefault(x => x.Key == OptionVerboseScrollLogging)?.Value ?? false;
+        SnipVerbose.ScrollLogging = next.VerboseScrollLogging;
 
         var strokeHex = options.FirstOrDefault(x => x.Key == "LastStrokeColorHex")?.TextValue;
         if (!string.IsNullOrWhiteSpace(strokeHex))
         {
-            _settings.LastStrokeColorHex = strokeHex.Trim();
+            next.LastStrokeColorHex = strokeHex.Trim();
         }
 
         // Hidden editor-owned option (recent custom colors); absent in
@@ -515,61 +628,61 @@ public partial class Main
         var recentColors = options.FirstOrDefault(x => x.Key == "RecentColors")?.TextValue;
         if (recentColors != null)
         {
-            _settings.RecentColors = recentColors;
+            next.RecentColors = recentColors;
         }
 
         var textBgEnabled = options.FirstOrDefault(x => x.Key == OptionTextBackgroundEnabled);
         if (textBgEnabled != null)
         {
-            _settings.TextBackgroundEnabled = textBgEnabled.Value;
+            next.TextBackgroundEnabled = textBgEnabled.Value;
         }
 
         var textBgColor = options.FirstOrDefault(x => x.Key == OptionTextBackgroundColorHex)?.TextValue;
         if (!string.IsNullOrWhiteSpace(textBgColor))
         {
-            _settings.TextBackgroundColorHex = textBgColor.Trim();
+            next.TextBackgroundColorHex = textBgColor.Trim();
         }
 
         var textBgOpacity = options.FirstOrDefault(x => x.Key == OptionTextBackgroundOpacityPercent)?.NumberValue;
         if (textBgOpacity.HasValue)
         {
-            _settings.TextBackgroundOpacityPercent = (int)Math.Clamp(textBgOpacity.Value, 0, 100);
+            next.TextBackgroundOpacityPercent = (int)Math.Clamp(textBgOpacity.Value, 0, 100);
         }
 
         var beautifyEnabled = options.FirstOrDefault(x => x.Key == OptionBeautifyEnabled);
         if (beautifyEnabled != null)
         {
-            _settings.BeautifyEnabled = beautifyEnabled.Value;
+            next.BeautifyEnabled = beautifyEnabled.Value;
         }
 
         var beautifyPadding = options.FirstOrDefault(x => x.Key == OptionBeautifyPadding)?.NumberValue;
         if (beautifyPadding.HasValue)
         {
-            _settings.BeautifyPadding = (int)Math.Clamp(beautifyPadding.Value, 0, 256);
+            next.BeautifyPadding = (int)Math.Clamp(beautifyPadding.Value, 0, 256);
         }
 
         var beautifyRadius = options.FirstOrDefault(x => x.Key == OptionBeautifyCornerRadius)?.NumberValue;
         if (beautifyRadius.HasValue)
         {
-            _settings.BeautifyCornerRadius = (int)Math.Clamp(beautifyRadius.Value, 0, 64);
+            next.BeautifyCornerRadius = (int)Math.Clamp(beautifyRadius.Value, 0, 64);
         }
 
         var beautifyShadow = options.FirstOrDefault(x => x.Key == OptionBeautifyShadow);
         if (beautifyShadow != null)
         {
-            _settings.BeautifyShadow = beautifyShadow.Value;
+            next.BeautifyShadow = beautifyShadow.Value;
         }
 
         var beautifyBg = options.FirstOrDefault(x => x.Key == OptionBeautifyBackgroundColorHex)?.TextValue;
         if (beautifyBg != null)
         {
-            _settings.BeautifyBackgroundColorHex = beautifyBg.Trim();
+            next.BeautifyBackgroundColorHex = beautifyBg.Trim();
         }
 
         var strokeWidth = options.FirstOrDefault(x => x.Key == "LastStrokeWidth")?.NumberValue;
         if (strokeWidth.HasValue && strokeWidth.Value > 0)
         {
-            _settings.LastStrokeWidth = Math.Clamp(strokeWidth.Value, 1.0, 24.0);
+            next.LastStrokeWidth = Math.Clamp(strokeWidth.Value, 1.0, 24.0);
         }
 
         // Hidden option written by the capture flow (repeat last selection);
@@ -577,7 +690,7 @@ public partial class Main
         var lastSelection = options.FirstOrDefault(x => x.Key == "LastSelection")?.TextValue;
         if (lastSelection != null)
         {
-            _settings.LastSelection = lastSelection;
+            next.LastSelection = lastSelection;
             SnipController.SeedLastSelection(lastSelection);
         }
 
@@ -589,7 +702,7 @@ public partial class Main
             var hotkey = options.FirstOrDefault(x => x.Key == HotkeyBindings.OptionKey(action))?.TextValue;
             if (hotkey != null)
             {
-                HotkeyBindings.Set(_settings, action, HotkeyParser.Normalize(hotkey));
+                HotkeyBindings.Set(next, action, HotkeyParser.Normalize(hotkey));
             }
         }
 
@@ -597,104 +710,104 @@ public partial class Main
         // is no longer read, and any in-memory legacy value is migrated
         // here. The next settings save persists SimdPaddle over the old
         // entry (see BuildPatchesFromSettings).
-        SnipSettingsPersister.MigrateLegacyOcrEngine(_settings);
+        SnipSettingsPersister.MigrateLegacyOcrEngine(next);
 
         var ocrBackendOpt = options.FirstOrDefault(x => x.Key == OptionOcrBackend);
         if (ocrBackendOpt != null
             && Enum.IsDefined(typeof(OcrBackendKind), ocrBackendOpt.ComboBoxValue))
         {
-            _settings.OcrBackend = (OcrBackendKind)ocrBackendOpt.ComboBoxValue;
+            next.OcrBackend = (OcrBackendKind)ocrBackendOpt.ComboBoxValue;
         }
 
         var prewarmOcrOpt = options.FirstOrDefault(x => x.Key == OptionPrewarmOcrOnCapture);
         if (prewarmOcrOpt != null)
         {
-            _settings.PrewarmOcrOnCapture = prewarmOcrOpt.Value;
+            next.PrewarmOcrOnCapture = prewarmOcrOpt.Value;
         }
 
         var providerOpt = options.FirstOrDefault(x => x.Key == OptionTranslatorProvider);
         if (providerOpt != null)
         {
-            _settings.TranslatorProvider = Enum.IsDefined(typeof(TranslatorProvider), providerOpt.ComboBoxValue)
+            next.TranslatorProvider = Enum.IsDefined(typeof(TranslatorProvider), providerOpt.ComboBoxValue)
                 ? (TranslatorProvider)providerOpt.ComboBoxValue
                 : TranslatorProvider.FirefoxNmt;
         }
 
-        _settings.TargetLanguage = options.FirstOrDefault(x => x.Key == OptionTargetLanguage)?.TextValue
-            ?? _settings.TargetLanguage;
-        if (string.IsNullOrWhiteSpace(_settings.TargetLanguage))
+        next.TargetLanguage = options.FirstOrDefault(x => x.Key == OptionTargetLanguage)?.TextValue
+            ?? next.TargetLanguage;
+        if (string.IsNullOrWhiteSpace(next.TargetLanguage))
         {
-            _settings.TargetLanguage = "简体中文";
+            next.TargetLanguage = "简体中文";
         }
 
         var cacheOpt = options.FirstOrDefault(x => x.Key == OptionTranslationCacheEnabled);
         if (cacheOpt != null)
         {
-            _settings.TranslationCacheEnabled = cacheOpt.Value;
+            next.TranslationCacheEnabled = cacheOpt.Value;
         }
 
         var prewarmTranslatorOpt = options.FirstOrDefault(x => x.Key == OptionPrewarmTranslatorOnTranslate);
         if (prewarmTranslatorOpt != null)
         {
-            _settings.PrewarmTranslatorOnTranslate = prewarmTranslatorOpt.Value;
+            next.PrewarmTranslatorOnTranslate = prewarmTranslatorOpt.Value;
         }
 
         var localApiEnabledOpt = options.FirstOrDefault(x => x.Key == OptionLocalApiEnabled);
         if (localApiEnabledOpt != null)
         {
-            _settings.LocalApiEnabled = localApiEnabledOpt.Value;
+            next.LocalApiEnabled = localApiEnabledOpt.Value;
         }
 
         var localApiPortOpt = options.FirstOrDefault(x => x.Key == OptionLocalApiPort);
         if (localApiPortOpt != null)
         {
-            _settings.LocalApiPort = (int)Math.Clamp(localApiPortOpt.NumberValue, 1024, 65535);
+            next.LocalApiPort = (int)Math.Clamp(localApiPortOpt.NumberValue, 1024, 65535);
         }
 
         var storedLocalToken = options.FirstOrDefault(x => x.Key == OptionLocalApiToken)?.TextValue ?? string.Empty;
         if (string.IsNullOrWhiteSpace(storedLocalToken))
         {
-            if (!string.IsNullOrEmpty(_settings.LocalApiToken))
+            if (!string.IsNullOrEmpty(next.LocalApiToken))
             {
-                EnsureProtectedSecretPersisted(OptionLocalApiToken, _settings.LocalApiToken);
+                EnsureProtectedSecretPersisted(OptionLocalApiToken, next.LocalApiToken);
             }
         }
         else
         {
-            _settings.LocalApiToken = SecretProtector.Unprotect(storedLocalToken);
+            next.LocalApiToken = SecretProtector.Unprotect(storedLocalToken);
             if (SecretProtector.NeedsMigration(storedLocalToken)
                 || !SecretProtector.IsProtected(storedLocalToken))
             {
-                EnsureProtectedSecretPersisted(OptionLocalApiToken, _settings.LocalApiToken);
+                EnsureProtectedSecretPersisted(OptionLocalApiToken, next.LocalApiToken);
             }
         }
 
-        _settings.LocalApiAllowedOrigins = options.FirstOrDefault(x => x.Key == OptionLocalApiAllowedOrigins)?.TextValue
-            ?? _settings.LocalApiAllowedOrigins;
+        next.LocalApiAllowedOrigins = options.FirstOrDefault(x => x.Key == OptionLocalApiAllowedOrigins)?.TextValue
+            ?? next.LocalApiAllowedOrigins;
 
-        _settings.UiLanguage = UiLanguageHelper.Normalize(
-            options.FirstOrDefault(x => x.Key == OptionUiLanguage)?.TextValue ?? _settings.UiLanguage);
-        if (_settings.UiLanguage == UiLanguageHelper.System)
+        next.UiLanguage = UiLanguageHelper.Normalize(
+            options.FirstOrDefault(x => x.Key == OptionUiLanguage)?.TextValue ?? next.UiLanguage);
+        if (next.UiLanguage == UiLanguageHelper.System)
         {
-            _settings.UiLanguage = string.Empty;
+            next.UiLanguage = string.Empty;
         }
 
-        _settings.FirefoxNmtModelDir = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtModelDir)?.TextValue?.Trim() ?? string.Empty;
+        next.FirefoxNmtModelDir = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtModelDir)?.TextValue?.Trim() ?? string.Empty;
         var fnmtSrc = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtSourceLanguage)?.TextValue?.Trim();
-        _settings.FirefoxNmtSourceLanguage = string.IsNullOrWhiteSpace(fnmtSrc) ? "auto" : fnmtSrc;
+        next.FirefoxNmtSourceLanguage = string.IsNullOrWhiteSpace(fnmtSrc) ? "auto" : fnmtSrc;
         var fnmtOffline = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtOfflineMode);
         if (fnmtOffline != null)
         {
-            _settings.FirefoxNmtOfflineMode = fnmtOffline.Value;
+            next.FirefoxNmtOfflineMode = fnmtOffline.Value;
         }
 
         var fnmtIdle = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtIdleUnloadMinutes)?.NumberValue;
         if (fnmtIdle.HasValue)
         {
-            _settings.FirefoxNmtIdleUnloadMinutes = (int)Math.Clamp(fnmtIdle.Value, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes);
+            next.FirefoxNmtIdleUnloadMinutes = (int)Math.Clamp(fnmtIdle.Value, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes);
         }
 
-        FirefoxNmtTranslatorCache.ConfigureIdleUnload(_settings.FirefoxNmtIdleUnloadMinutes);
+        FirefoxNmtTranslatorCache.ConfigureIdleUnload(next.FirefoxNmtIdleUnloadMinutes);
         var unloadFnmt = options.FirstOrDefault(x => x.Key == OptionUnloadFirefoxNmt);
         if (unloadFnmt is { Value: true })
         {
@@ -712,15 +825,16 @@ public partial class Main
             return;
         }
 
-        UiLanguageHelper.Apply(_settings.UiLanguage);
-        ApplyHotkeyRegistration();
-        UpdateChecker.MaybeStart(_settings.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
+        _settings = next;
+        UiLanguageHelper.Apply(next.UiLanguage);
+        ApplyHotkeyRegistration(next);
+        UpdateChecker.MaybeStart(next.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
 
         // Unless-stopped variant closes the remaining race: if Dispose's
         // LocalTranslationApi.Stop() lands between the check above and
         // this call, the apply is refused instead of restarting the
         // server. Init's authoritative Apply re-enables it.
-        LocalTranslationApi.TryApplyUnlessStopped(_settings);
+        LocalTranslationApi.TryApplyUnlessStopped(next);
     }
 
     private async Task UnloadFirefoxNmtAsync()

@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -151,6 +151,7 @@ public class SimdPaddleOcrServiceTests
     }
 
     [TestMethod]
+    [TestCategory("Integration")]
     public async Task RecognizeLines_ReadsRenderedDigits()
     {
         // Real PP-OCRv6 inference on a rendered digit run (tiny models are
@@ -177,6 +178,7 @@ public class SimdPaddleOcrServiceTests
     [DataRow(0)] // legacy Auto
     [DataRow(1)] // legacy WeChat
     [DataRow(2)] // legacy Windows
+    [TestCategory("Integration")]
     public async Task RecognizeForTranslateAsync_IgnoresLegacyEngineSetting(int legacyValue)
     {
         // PaddleOCR is the only engine: a not-yet-migrated legacy OcrEngine
@@ -195,6 +197,7 @@ public class SimdPaddleOcrServiceTests
     }
 
     [TestMethod]
+    [TestCategory("Integration")]
     public async Task RecognizeLines_FullScreenSmallTextStaysReadable()
     {
         // Full-screen snip (3440x1440) with 14px UI text: the detector's side
@@ -215,6 +218,7 @@ public class SimdPaddleOcrServiceTests
     }
 
     [TestMethod]
+    [TestCategory("Integration")]
     public async Task RecognizeLines_FromBitmapSkipsPngRoundTrip()
     {
         // The image-translate / text-extraction windows hand the bitmap straight
@@ -257,7 +261,7 @@ public class SimdPaddleOcrServiceTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
         return result;
     }
 
@@ -291,7 +295,7 @@ public class SimdPaddleOcrServiceTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
         return png;
     }
 
@@ -322,7 +326,7 @@ public class SimdPaddleOcrServiceTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
         return png;
     }
 }

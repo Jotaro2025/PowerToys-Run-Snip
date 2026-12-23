@@ -209,6 +209,80 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     /// <summary>Background opacity (0-1) captured by new/edited text annotations.</summary>
     public double TextBackgroundOpacity { get; set; } = 0.55;
 
+    private double _currentFontSize = TextFontSizes.Default;
+
+    /// <summary>
+    /// Font size for the next text annotation. Like <see cref="CurrentStroke"/>,
+    /// changing it with the Select tool active restyles a selected text
+    /// annotation (one undoable modify); while inline text editing is open
+    /// it resizes the editor instead, and the size is captured onto the
+    /// annotation on commit so export renders identically.
+    /// </summary>
+    public double CurrentFontSize
+    {
+        get => _currentFontSize;
+        set => SetCurrentFontSize(value, restyleSelection: true);
+    }
+
+    /// <summary>Raised when <see cref="CurrentFontSize"/> changes (toolbar display sync).</summary>
+    public event EventHandler<double>? FontSizeChanged;
+
+    /// <summary>
+    /// True while the inline text editor is open. The overlay window checks
+    /// this before every whole-image shortcut: while editing, Enter commits
+    /// the text, Esc cancels the edit, and Delete / Ctrl+C/Z/Y/S belong to
+    /// the text box instead of the image.
+    /// </summary>
+    internal bool IsInlineTextEditing => _inlineTextBox != null;
+
+    /// <summary>
+    /// Steps the font size through the presets, starting from the size the
+    /// user is looking at: the inline editor's, else a selected text
+    /// annotation's, else <see cref="CurrentFontSize"/>. Returns the new size.
+    /// </summary>
+    internal double AdjustFontSize(int steps)
+    {
+        double basis = _inlineTextBox?.FontSize
+            ?? (SelectedIndex is int idx && idx >= 0 && idx < Items.Count
+                && Items[idx] is TextAnnotation selected
+                ? selected.FontSize
+                : _currentFontSize);
+        double next = TextFontSizes.Step(basis, steps);
+        if (_inlineTextBox != null)
+        {
+            _inlineTextBox.FontSize = next;
+            SetCurrentFontSize(next, restyleSelection: false);
+        }
+        else
+        {
+            SetCurrentFontSize(next, restyleSelection: true);
+        }
+
+        return next;
+    }
+
+    private void SetCurrentFontSize(double value, bool restyleSelection)
+    {
+        double clamped = TextFontSizes.Clamp(value);
+        if (!_currentFontSize.Equals(clamped))
+        {
+            _currentFontSize = clamped;
+            FontSizeChanged?.Invoke(this, clamped);
+        }
+
+        if (restyleSelection
+            && !_dragging
+            && _inlineTextBox == null
+            && ActiveTool == ToolIds.Select
+            && SelectedIndex is int idx
+            && idx >= 0 && idx < Items.Count
+            && Items[idx] is TextAnnotation text
+            && !text.FontSize.Equals(clamped))
+        {
+            ModifyAt(idx, text with { FontSize = clamped });
+        }
+    }
+
     public System.Windows.Media.Imaging.WriteableBitmap? SourceBitmap { get; set; }
 
     /// <summary>Offset of the source bitmap inside this canvas (logical units).</summary>

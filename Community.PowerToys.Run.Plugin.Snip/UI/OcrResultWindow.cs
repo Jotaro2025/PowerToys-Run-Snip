@@ -168,6 +168,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         _textBox.VerticalContentAlignment = VerticalAlignment.Top;
         _textBox.Padding = new Thickness(10, 8, 10, 8);
         _textBox.IsEnabled = false;
+        ClipboardService.AttachExcludedCopy(_textBox);
         _textBox.SelectionChanged += (sender, e) => UpdateCopyButtons();
         _textBox.TextChanged += (sender, e) => UpdateCopyButtons();
         Grid.SetRow(_textBox, 1);

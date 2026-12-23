@@ -1,10 +1,11 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -130,11 +131,61 @@ internal static partial class QrAndBarcodeScanner
     internal readonly record struct RectInt(int X, int Y, int Width, int Height);
 
     /// <summary>
-    /// Decodes QR codes by trying the region as-is, then splitting into
-    /// quadrants while codes remain and budget lasts. Whole-image decoding
-    /// covers the common single-code case at full accuracy; quadrant splits
+    /// Work budget for QR subdivision scanning. Without a code, the old
+    /// recursive split visited 85 regions totalling ~15× the image area
+    /// (each level's four half-size children sum to 2×), competing with the
+    /// concurrent OCR for CPU. Breadth-first order plus this budget bounds
+    /// the scanned area to ~8× the image (whole + halves + quarters plus
+    /// seam overlap, which
+    /// covers side-by-side and 2×2 layouts), keeps depth 3 for small images
+    /// via the area floor, and stops subdividing after a time cap. The first
+    /// (whole-image) scan always runs.
+    /// </summary>
+    internal sealed class QrScanBudget
+    {
+        internal const int MaxDepth = 3;
+        internal const long MinScannedAreaBudget = 4_000_000;
+        internal const long ScannedAreaMultiple = 8;
+        internal const long MaxElapsedMs = 1500;
+
+        private readonly long _areaBudget;
+        private long _scannedArea;
+
+        public QrScanBudget(long imageArea)
+        {
+            _areaBudget = Math.Max(MinScannedAreaBudget, imageArea * ScannedAreaMultiple);
+        }
+
+        /// <summary>
+        /// Charges one region scan of <paramref name="area"/> pixels at
+        /// <paramref name="depth"/>; false when depth, area or elapsed-time
+        /// budget is exhausted (the first scan is always allowed).
+        /// </summary>
+        internal bool TryConsume(long area, int depth, long elapsedMs)
+        {
+            if (depth > MaxDepth)
+            {
+                return false;
+            }
+
+            if (_scannedArea > 0
+                && (elapsedMs > MaxElapsedMs || _scannedArea + area > _areaBudget))
+            {
+                return false;
+            }
+
+            _scannedArea += area;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Decodes QR codes by trying the whole image, then breadth-first half
+    /// splits while codes remain and the scan budget lasts. Whole-image
+    /// decoding covers the common single-code case at full accuracy; splits
     /// rescue side-by-side/stacked layouts where one merged bbox breaks the
-    /// finder-pattern estimate.
+    /// finder-pattern estimate. Regions are views into the shared binary
+    /// (origin + stride), so no per-region scratch copy is made.
     /// </summary>
     private static void TryCollectQrCodes(
         Span<byte> bin,
@@ -142,82 +193,83 @@ internal static partial class QrAndBarcodeScanner
         int height,
         List<ScanResult> results,
         int maxCodes,
-        CancellationToken cancellationToken,
-        int depth = 0)
+        CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (results.Count >= maxCodes || width < 21 || height < 21 || depth > 3)
+        var budget = new QrScanBudget((long)width * height);
+        long startTimestamp = Stopwatch.GetTimestamp();
+        var queue = new List<(RectInt Rect, int Depth)>
         {
-            return;
-        }
+            (new RectInt(0, 0, width, height), 0),
+        };
 
-        if (TryDecodeQrFromBinary(bin, width, height, out string? text, out RectInt box, cancellationToken)
-            && !string.IsNullOrEmpty(text)
-            && !results.Any(r => r.Format == "QR" && r.Text == text))
-        {
-            TryNormalizeHttpUrl(text, out Uri? uri);
-            results.Add(new ScanResult("QR", text, uri));
-        }
-
-        if (results.Count >= maxCodes || depth >= 3)
-        {
-            return;
-        }
-
-        // Split candidates: prefer the full-height halves (side-by-side codes are
-        // the common layout — a vertical cut keeps each code intact), then the
-        // full-width halves for stacked codes. A small overlap keeps codes on
-        // the seam inside one tile.
-        int o = 4;
-        int halfW = width / 2;
-        int halfH = height / 2;
-        if (halfW < 21 && halfH < 21)
-        {
-            return;
-        }
-
-        Span<(int X, int Y, int W, int H)> quads = halfW >= 21
-            ? stackalloc (int, int, int, int)[4]
-            {
-                (0, 0, halfW + o, height),
-                (halfW - o, 0, width - halfW + o, height),
-                (0, 0, width, halfH + o),
-                (0, halfH - o, width, height - halfH + o),
-            }
-            : stackalloc (int, int, int, int)[2]
-            {
-                (0, 0, width, halfH + o),
-                (0, halfH - o, width, height - halfH + o),
-            };
-        foreach (var (qx, qy, qw, qh) in quads)
+        for (int head = 0; head < queue.Count && results.Count < maxCodes; head++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (results.Count >= maxCodes)
-            {
-                return;
-            }
-
-            if (qw < 21 || qh < 21 || qx < 0 || qy < 0 || qx + qw > width || qy + qh > height)
+            var (rect, depth) = queue[head];
+            long elapsedMs = (long)Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
+            if (!budget.TryConsume((long)rect.Width * rect.Height, depth, elapsedMs))
             {
                 continue;
             }
 
-            // Build a sub-view: rows are not contiguous, so decode against the
-            // same binary with adjusted origin by copying into rented scratch.
-            int subPixels = qw * qh;
-            byte[] scratch = ArrayPool<byte>.Shared.Rent(subPixels);
-            try
+            bool decoded = TryDecodeQrFromBinary(
+                bin,
+                width,
+                rect,
+                out string? text,
+                out RectInt box,
+                cancellationToken);
+            if (decoded
+                && !string.IsNullOrEmpty(text)
+                && !results.Any(r => r.Format == "QR" && r.Text == text))
             {
-                for (int y = 0; y < qh; y++)
+                TryNormalizeHttpUrl(text, out Uri? uri);
+                results.Add(new ScanResult("QR", text, uri));
+            }
+
+            // No dark extent worth splitting (blank/sparse region): children
+            // cannot contain a code either. This prunes most of the tree on
+            // no-code images with large blank areas.
+            if (results.Count >= maxCodes || depth >= QrScanBudget.MaxDepth
+                || box.Width <= 14 || box.Height <= 14)
+            {
+                continue;
+            }
+
+            // Split candidates: prefer the full-height halves (side-by-side codes are
+            // the common layout — a vertical cut keeps each code intact), then the
+            // full-width halves for stacked codes. A small overlap keeps codes on
+            // the seam inside one tile.
+            int o = 4;
+            int halfW = rect.Width / 2;
+            int halfH = rect.Height / 2;
+            if (halfW < 21 && halfH < 21)
+            {
+                continue;
+            }
+
+            (int X, int Y, int W, int H)[] quads = halfW >= 21
+                ? new (int, int, int, int)[4]
                 {
-                    bin.Slice(((qy + y) * width) + qx, qw).CopyTo(scratch.AsSpan(y * qw, qw));
+                    (0, 0, halfW + o, rect.Height),
+                    (halfW - o, 0, rect.Width - halfW + o, rect.Height),
+                    (0, 0, rect.Width, halfH + o),
+                    (0, halfH - o, rect.Width, rect.Height - halfH + o),
+                }
+                : new (int, int, int, int)[2]
+                {
+                    (0, 0, rect.Width, halfH + o),
+                    (0, halfH - o, rect.Width, rect.Height - halfH + o),
+                };
+            foreach (var (qx, qy, qw, qh) in quads)
+            {
+                if (qw < 21 || qh < 21 || qx < 0 || qy < 0
+                    || qx + qw > rect.Width || qy + qh > rect.Height)
+                {
+                    continue;
                 }
 
-                TryCollectQrCodes(scratch.AsSpan(0, subPixels), qw, qh, results, maxCodes, cancellationToken, depth + 1);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(scratch);
+                queue.Add((new RectInt(rect.X + qx, rect.Y + qy, qw, qh), depth + 1));
             }
         }
     }
@@ -472,21 +524,23 @@ internal static partial class QrAndBarcodeScanner
 
     private static bool TryDecodeQrFromBinary(
         ReadOnlySpan<byte> binary,
-        int width,
-        int height,
+        int stride,
+        RectInt region,
         out string? decoded,
         out RectInt bbox,
         CancellationToken cancellationToken)
     {
         decoded = null;
         bbox = default;
+        int width = region.Width;
+        int height = region.Height;
 
         // Find bounding box of dark modules and estimate module size from top-left finder pattern.
         int minX = width, minY = height, maxX = -1, maxY = -1;
         for (int y = 0; y < height; y++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var row = binary.Slice(y * width, width);
+            var row = binary.Slice(((region.Y + y) * stride) + region.X, width);
             for (int x = 0; x < width; x++)
             {
                 if (row[x] != 0)
@@ -525,7 +579,7 @@ internal static partial class QrAndBarcodeScanner
 
         // Estimate module size by measuring the top-left finder top border run length (7 modules wide).
         int topRun = 0;
-        var firstRow = binary.Slice(minY * width, width);
+        var firstRow = binary.Slice(((region.Y + minY) * stride) + region.X, width);
         for (int x = minX; x <= maxX && firstRow[x] != 0; x++)
         {
             topRun++;
@@ -552,7 +606,7 @@ internal static partial class QrAndBarcodeScanner
             for (int c = 0; c < dim; c++)
             {
                 int sx = Math.Clamp(minX + (int)((c + 0.5) * stepX), 0, width - 1);
-                grid[r, c] = binary[(sy * width) + sx] != 0;
+                grid[r, c] = binary[((region.Y + sy) * stride) + region.X + sx] != 0;
             }
         }
 

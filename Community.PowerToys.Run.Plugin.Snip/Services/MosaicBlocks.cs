@@ -27,6 +27,256 @@ public static class MosaicBlocks
     }
 
     /// <summary>
+    /// Pixel cap for a drag-preview mosaic/blur bitmap. A full-screen region
+    /// preview previously recomputed and rewrote every pixel per frame; the
+    /// preview is now downsampled to at most this many pixels and upscaled
+    /// by the compositor, while committed/export rendering stays full-res.
+    /// </summary>
+    public const int MaxPreviewPixels = 1024 * 1024;
+
+    /// <summary>Largest preview downsample factor.</summary>
+    public const int MaxPreviewFactor = 8;
+
+    /// <summary>
+    /// Downsample factor (1, 2, 4 or 8) bringing a region preview within
+    /// <see cref="MaxPreviewPixels"/>. Pure; unit-tested.
+    /// </summary>
+    public static int ComputePreviewFactor(int regionWidth, int regionHeight)
+    {
+        int factor = 1;
+        while (factor < MaxPreviewFactor
+            && (long)PreviewDimension(regionWidth, factor) * PreviewDimension(regionHeight, factor)
+                > MaxPreviewPixels)
+        {
+            factor *= 2;
+        }
+
+        return factor;
+    }
+
+    /// <summary>Preview bitmap edge for a region edge at <paramref name="factor"/>.</summary>
+    public static int PreviewDimension(int length, int factor)
+        => length <= 0 ? 0 : ((length + factor - 1) / factor);
+
+    /// <summary>
+    /// Drag-preview mosaic at 1/<paramref name="factor"/> resolution: each
+    /// source block's preview color (center 2×2 sample) fills the matching
+    /// preview rect. Destination size is
+    /// <see cref="PreviewDimension"/> of the region. Factor 1 is equivalent
+    /// to <see cref="Fill(byte*,int,int,int,byte*,int,int,int,int,int,int,SampleMode)"/>
+    /// with <see cref="SampleMode.Preview2x2"/>.
+    /// </summary>
+    public static unsafe void FillPreviewDownsampled(
+        byte* src,
+        int srcStride,
+        int srcWidth,
+        int srcHeight,
+        byte* dest,
+        int destStride,
+        int x0,
+        int y0,
+        int x1,
+        int y1,
+        int blockSize,
+        int factor)
+    {
+        if (src == null || dest == null)
+        {
+            throw new ArgumentNullException(src == null ? nameof(src) : nameof(dest));
+        }
+
+        x0 = Math.Clamp(x0, 0, srcWidth);
+        y0 = Math.Clamp(y0, 0, srcHeight);
+        x1 = Math.Clamp(x1, 0, srcWidth);
+        y1 = Math.Clamp(y1, 0, srcHeight);
+        int f = Math.Max(1, factor);
+        int destW = PreviewDimension(x1 - x0, f);
+        int destH = PreviewDimension(y1 - y0, f);
+        if (destW <= 0 || destH <= 0 || srcStride < srcWidth * 4 || destStride < destW * 4)
+        {
+            return;
+        }
+
+        int bs = Math.Max(1, blockSize);
+        for (int by = y0; by < y1; by += bs)
+        {
+            int blockH = Math.Min(bs, y1 - by);
+            int dy0 = (by - y0) / f;
+            int dy1 = Math.Min(destH, PreviewDimension(by + blockH - y0, f));
+            for (int bx = x0; bx < x1; bx += bs)
+            {
+                int blockW = Math.Min(bs, x1 - bx);
+                SampleBlock(src, srcStride, bx, by, blockW, blockH, SampleMode.Preview2x2, out byte b, out byte g, out byte r);
+                int dx0 = (bx - x0) / f;
+                int dx1 = Math.Min(destW, PreviewDimension(bx + blockW - x0, f));
+                if (dx1 <= dx0 || dy1 <= dy0)
+                {
+                    continue;
+                }
+
+                uint packed = (uint)(b | (g << 8) | (r << 16) | 0xFF000000);
+                for (int py = dy0; py < dy1; py++)
+                {
+                    var row = new Span<uint>(dest + (py * destStride) + (dx0 * 4), dx1 - dx0);
+                    row.Fill(packed);
+                }
+            }
+        }
+    }
+
+    /// <summary>Managed-buffer overload of <see cref="FillPreviewDownsampled(byte*,int,int,int,byte*,int,int,int,int,int,int,int)"/> for unit tests.</summary>
+    public static void FillPreviewDownsampled(
+        byte[] src,
+        int srcStride,
+        int srcWidth,
+        int srcHeight,
+        byte[] dest,
+        int destStride,
+        int x0,
+        int y0,
+        int x1,
+        int y1,
+        int blockSize,
+        int factor)
+    {
+        ArgumentNullException.ThrowIfNull(src);
+        ArgumentNullException.ThrowIfNull(dest);
+        unsafe
+        {
+            fixed (byte* sp = src)
+            {
+                fixed (byte* dp = dest)
+                {
+                    FillPreviewDownsampled(sp, srcStride, srcWidth, srcHeight, dp, destStride, x0, y0, x1, y1, blockSize, factor);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Drag-preview blur at 1/<paramref name="factor"/> resolution: the
+    /// region is center-sampled down, then blurred with the scaled radius.
+    /// Destination size is <see cref="PreviewDimension"/> of the region.
+    /// Committed/export blur (<see cref="FillGaussianBlur(byte*,int,int,int,byte*,int,int,int,int,int,int)"/>)
+    /// stays full-resolution.
+    /// </summary>
+    public static unsafe void FillGaussianBlurPreviewDownsampled(
+        byte* src,
+        int srcStride,
+        int srcWidth,
+        int srcHeight,
+        byte* dest,
+        int destStride,
+        int x0,
+        int y0,
+        int x1,
+        int y1,
+        int radius,
+        int factor)
+    {
+        if (src == null || dest == null)
+        {
+            throw new ArgumentNullException(src == null ? nameof(src) : nameof(dest));
+        }
+
+        x0 = Math.Clamp(x0, 0, srcWidth);
+        y0 = Math.Clamp(y0, 0, srcHeight);
+        x1 = Math.Clamp(x1, 0, srcWidth);
+        y1 = Math.Clamp(y1, 0, srcHeight);
+        int f = Math.Max(1, factor);
+        int destW = PreviewDimension(x1 - x0, f);
+        int destH = PreviewDimension(y1 - y0, f);
+        if (destW <= 0 || destH <= 0 || srcStride < srcWidth * 4 || destStride < destW * 4)
+        {
+            return;
+        }
+
+        if (f == 1)
+        {
+            FillGaussianBlur(src, srcStride, srcWidth, srcHeight, dest, destStride, x0, y0, x1, y1, radius);
+            return;
+        }
+
+        int tempStride = destW * 4;
+        byte[] rented = ArrayPool<byte>.Shared.Rent(tempStride * destH);
+        try
+        {
+            fixed (byte* temp = rented)
+            {
+                for (int dy = 0; dy < destH; dy++)
+                {
+                    int cy = Math.Min(y1 - 1, y0 + ((dy * f) + (f / 2)));
+                    for (int dx = 0; dx < destW; dx++)
+                    {
+                        int cx = Math.Min(x1 - 1, x0 + ((dx * f) + (f / 2)));
+                        SamplePreview2x2(
+                            src,
+                            srcStride,
+                            cx,
+                            cy,
+                            Math.Min(2, x1 - cx),
+                            Math.Min(2, y1 - cy),
+                            out byte b,
+                            out byte g,
+                            out byte r);
+                        int o = (dy * tempStride) + (dx * 4);
+                        temp[o + 0] = b;
+                        temp[o + 1] = g;
+                        temp[o + 2] = r;
+                        temp[o + 3] = 255;
+                    }
+                }
+
+                FillGaussianBlur(
+                    temp,
+                    tempStride,
+                    destW,
+                    destH,
+                    dest,
+                    destStride,
+                    0,
+                    0,
+                    destW,
+                    destH,
+                    Math.Max(1, radius / f));
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    /// <summary>Managed-buffer overload of <see cref="FillGaussianBlurPreviewDownsampled(byte*,int,int,int,byte*,int,int,int,int,int,int)"/> for unit tests.</summary>
+    public static void FillGaussianBlurPreviewDownsampled(
+        byte[] src,
+        int srcStride,
+        int srcWidth,
+        int srcHeight,
+        byte[] dest,
+        int destStride,
+        int x0,
+        int y0,
+        int x1,
+        int y1,
+        int radius,
+        int factor)
+    {
+        ArgumentNullException.ThrowIfNull(src);
+        ArgumentNullException.ThrowIfNull(dest);
+        unsafe
+        {
+            fixed (byte* sp = src)
+            {
+                fixed (byte* dp = dest)
+                {
+                    FillGaussianBlurPreviewDownsampled(sp, srcStride, srcWidth, srcHeight, dp, destStride, x0, y0, x1, y1, radius, factor);
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Fill a BGRA32 destination covering the half-open source region
     /// [<paramref name="x0"/>,<paramref name="x1"/>) × [<paramref name="y0"/>,<paramref name="y1"/>)
     /// with mosaic tiles of <paramref name="blockSize"/> (physical pixels).

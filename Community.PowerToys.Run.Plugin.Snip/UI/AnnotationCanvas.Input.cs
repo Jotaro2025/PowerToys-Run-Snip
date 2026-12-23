@@ -10,6 +10,7 @@ using System.Windows.Media;
 
 using Community.PowerToys.Run.Plugin.Snip.Core.Annotations;
 using Community.PowerToys.Run.Plugin.Snip.Models;
+using Community.PowerToys.Run.Plugin.Snip.Services;
 
 namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
@@ -35,7 +36,7 @@ public sealed partial class AnnotationCanvas
 
         if (ActiveTool == ToolIds.Text)
         {
-            BeginInlineText(p, null);
+            BeginInlineText(p, null, existingIndex: -1);
             e.Handled = true;
             return;
         }
@@ -116,8 +117,7 @@ public sealed partial class AnnotationCanvas
             if (hit == _lastClickIndex && (now - _lastClickUtc).TotalMilliseconds < 450
                 && Items[hit] is TextAnnotation text)
             {
-                _inlineTextIndex = hit;
-                BeginInlineText(text.Origin, text.Text);
+                BeginInlineText(text.Origin, text.Text, hit);
                 return;
             }
 
@@ -551,21 +551,27 @@ public sealed partial class AnnotationCanvas
     /// <summary>
     /// Show an inline TextBox at the given position for creating or editing text.
     /// </summary>
-    private void BeginInlineText(Point origin, string? initialText)
+    private void BeginInlineText(Point origin, string? initialText, int existingIndex)
     {
         if (_inlineTextBox != null)
         {
             return;
         }
 
-        var fontSize = Math.Max(12, (CurrentStrokeWidth * 4) + 8);
+        // Editing existing text starts at that annotation's size (and syncs
+        // the toolbar display); new text uses the current toolbar size.
+        double fontSize = existingIndex >= 0 && existingIndex < Items.Count
+            && Items[existingIndex] is TextAnnotation existing
+            ? TextFontSizes.Clamp(existing.FontSize)
+            : CurrentFontSize;
+        SetCurrentFontSize(fontSize, restyleSelection: false);
         var strokeBrush = GetFrozenBrush(CurrentStroke);
 
         _inlineTextBox = new TextBox
         {
             Text = initialText ?? string.Empty,
             MinWidth = 60,
-            MaxWidth = Math.Min(400, Math.Max(60, ActualWidth - origin.X - 8)),
+            MaxWidth = Math.Max(60, ActualWidth - origin.X - 8),
             FontSize = fontSize,
             Background = TextBackgroundEnabled
                 ? GetFrozenBrush(Color.FromArgb(
@@ -579,28 +585,27 @@ public sealed partial class AnnotationCanvas
             Padding = new Thickness(4, 2, 4, 2),
             Foreground = strokeBrush,
             CaretBrush = strokeBrush,
-            AcceptsReturn = false,
+
+            // Multi-line editing: Shift+Enter inserts a newline (the key
+            // handler below commits on plain Enter). NoWrap keeps the
+            // editor's line breaks identical to the annotation's rendered
+            // lines — FormattedText does not wrap, so wrapping here would
+            // make the export differ from what was typed.
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
             FocusVisualStyle = null,
             Style = CreateInlineTextBoxStyle(),
         };
+        System.Windows.Automation.AutomationProperties.SetName(
+            _inlineTextBox,
+            Properties.Resources.text_editor_name);
 
         if (initialText != null)
         {
             _inlineTextBox.SelectAll();
-            _inlineTextIndex = -1;
-            for (int i = 0; i < Items.Count; i++)
-            {
-                if (Items[i] is TextAnnotation ta && ta.Origin == origin && ta.Text == initialText)
-                {
-                    _inlineTextIndex = i;
-                    break;
-                }
-            }
         }
-        else
-        {
-            _inlineTextIndex = -1;
-        }
+
+        _inlineTextIndex = existingIndex;
 
         // Place the TextBox on the parent Canvas at the annotation coordinates.
         // The canvas is positioned at (Left, Top) inside the parent Canvas, so
@@ -608,6 +613,8 @@ public sealed partial class AnnotationCanvas
         var parent = Parent as Panel;
         if (parent == null)
         {
+            _inlineTextBox = null;
+            _inlineTextIndex = -1;
             return;
         }
 
@@ -627,14 +634,31 @@ public sealed partial class AnnotationCanvas
 
     private void OnInlineTextBoxKeyDown(object sender, KeyEventArgs e)
     {
+        // The window's tunnel handler gates these first (Enter commits,
+        // Esc cancels, everything else belongs to the text box); this
+        // bubble handler is the same logic for any path that reaches the
+        // text box directly, plus Ctrl+= / Ctrl+- font sizing, which the
+        // window gate deliberately leaves to the editor while typing.
         if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
         {
-            CommitInlineText();
+            CommitInlineText(restoreFocus: true);
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
         {
-            CancelInlineText();
+            CancelInlineText(restoreFocus: true);
+            e.Handled = true;
+        }
+        else if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control
+            && e.Key is Key.OemPlus or Key.Add)
+        {
+            AdjustFontSize(1);
+            e.Handled = true;
+        }
+        else if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control
+            && e.Key is Key.OemMinus or Key.Subtract)
+        {
+            AdjustFontSize(-1);
             e.Handled = true;
         }
     }
@@ -644,7 +668,7 @@ public sealed partial class AnnotationCanvas
         CommitInlineText();
     }
 
-    private void CommitInlineText()
+    internal void CommitInlineText(bool restoreFocus = false)
     {
         if (_inlineTextBox == null)
         {
@@ -653,7 +677,7 @@ public sealed partial class AnnotationCanvas
 
         var tb = _inlineTextBox;
         _inlineTextBox = null;
-        var text = tb.Text ?? string.Empty;
+        var text = (tb.Text ?? string.Empty).TrimEnd();
         var origin = (Point)(tb.Tag ?? default(Point));
         var parent = Parent as Panel;
         if (parent != null)
@@ -675,6 +699,7 @@ public sealed partial class AnnotationCanvas
                 ModifyAt(editIndex, existing with
                 {
                     Text = text,
+                    FontSize = TextFontSizes.Clamp(tb.FontSize),
                     Stroke = CurrentStroke,
                     BackgroundColor = TextBackgroundEnabled ? TextBackgroundColor : null,
                     BackgroundOpacity = TextBackgroundOpacity,
@@ -682,6 +707,7 @@ public sealed partial class AnnotationCanvas
             }
 
             InvalidateVisual();
+            RestoreCanvasFocus(restoreFocus);
             return;
         }
 
@@ -700,9 +726,11 @@ public sealed partial class AnnotationCanvas
                 BackgroundOpacity = TextBackgroundOpacity,
             });
         }
+
+        RestoreCanvasFocus(restoreFocus);
     }
 
-    private void CancelInlineText()
+    internal void CancelInlineText(bool restoreFocus = false)
     {
         if (_inlineTextBox == null)
         {
@@ -719,6 +747,18 @@ public sealed partial class AnnotationCanvas
         }
 
         InvalidateVisual();
+        RestoreCanvasFocus(restoreFocus);
+    }
+
+    private void RestoreCanvasFocus(bool restoreFocus)
+    {
+        // Keyboard commit/cancel removes the focused text box; put focus
+        // back on the canvas so Tab order and arrow nudging continue from
+        // the editor surface instead of nowhere.
+        if (restoreFocus)
+        {
+            Focus();
+        }
     }
 
     /// <summary>

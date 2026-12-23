@@ -86,6 +86,15 @@ public sealed class ScreenshotHistoryStore
     private const string IndexFileName = "index.json";
     private const int IndexVersion = 1;
 
+    // The index holds at most MaxEntries small metadata rows; anything
+    // larger is corrupt/tampered and is quarantined instead of loaded.
+    internal const long MaxIndexBytes = 4L * 1024 * 1024;
+
+    // Subdirectory holding ciphertext that could not be rebuilt into an
+    // entry after index corruption, preserved for manual recovery instead
+    // of being swept as orphans. Clear() removes it with everything else.
+    internal const string QuarantineDirectoryName = "quarantine";
+
     // Bounded wait for the cross-process mutex: a wedged or slow peer must
     // not hang the caller (Delete/Clear can run on a UI thread). On timeout
     // the operation fails soft (Add/Delete/Clear report failure, List is
@@ -186,7 +195,7 @@ public sealed class ScreenshotHistoryStore
         try
         {
             string path = Path.Combine(_directory, IndexFileName);
-            if (File.Exists(path))
+            if (File.Exists(path) && new FileInfo(path).Length <= MaxIndexBytes)
             {
                 var index = JsonSerializer.Deserialize<HistoryIndex>(File.ReadAllText(path), JsonOptions);
                 fromIndex = index?.Generation ?? 0;
@@ -561,10 +570,17 @@ public sealed class ScreenshotHistoryStore
                 {
                     foreach (string file in Directory.EnumerateFiles(_directory))
                     {
-                        if (IsHistoryDataFile(file))
+                        if (IsHistoryDataFile(file)
+                            || Path.GetFileName(file).StartsWith("index.corrupt-", StringComparison.Ordinal))
                         {
                             TryDelete(file);
                         }
+                    }
+
+                    string quarantine = Path.Combine(_directory, QuarantineDirectoryName);
+                    if (Directory.Exists(quarantine))
+                    {
+                        Directory.Delete(quarantine, recursive: true);
                     }
                 }
             }
@@ -844,18 +860,22 @@ public sealed class ScreenshotHistoryStore
                 return new IndexState([], Interlocked.Read(ref _generationFloor));
             }
 
+            if (new FileInfo(path).Length > MaxIndexBytes)
+            {
+                return RecoverCorruptIndex(persistCleanedIndex, "index exceeds the size cap");
+            }
+
             raw = File.ReadAllText(path);
             bool legacyFingerprint = IndexContainsLegacyFingerprint(raw);
             var index = JsonSerializer.Deserialize<HistoryIndex>(raw, JsonOptions);
             if (index?.Entries == null)
             {
-                var empty = new IndexState([], Interlocked.Read(ref _generationFloor));
-                if (legacyFingerprint && persistCleanedIndex)
-                {
-                    TryRewriteCleanedIndex(empty);
-                }
-
-                return empty;
+                // "{}" / "null" where an index should be: same recovery as
+                // unparseable JSON when history files exist; a truly empty
+                // store just starts empty.
+                return HasHistoryDataFiles()
+                    ? RecoverCorruptIndex(persistCleanedIndex, "index has no entries array")
+                    : new IndexState([], Interlocked.Read(ref _generationFloor));
             }
 
             var entries = index.Entries
@@ -864,6 +884,7 @@ public sealed class ScreenshotHistoryStore
                     && e.ByteSize >= 0
                     && e.ThumbnailByteSize >= 0)
                 .DistinctBy(e => e.Id)
+                .Take(MaxEntries * 4)
                 .ToList();
             var state = new IndexState(
                 entries,
@@ -877,19 +898,7 @@ public sealed class ScreenshotHistoryStore
         }
         catch (JsonException ex)
         {
-            // A corrupt index makes entries unfindable; encrypted orphans
-            // are swept by the caller rather than left behind forever. The
-            // generation floor is kept so queued adds still discard. The
-            // content was read successfully, so erasing a legacy
-            // fingerprint from it cannot destroy a readable index.
-            Log.Warn($"Snip history index unreadable, starting empty: {ex.Message}", typeof(ScreenshotHistoryStore));
-            var empty = new IndexState([], Interlocked.Read(ref _generationFloor));
-            if (persistCleanedIndex && raw != null && IndexContainsLegacyFingerprint(raw))
-            {
-                TryRewriteCleanedIndex(empty);
-            }
-
-            return empty;
+            return RecoverCorruptIndex(persistCleanedIndex, ex.Message);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -897,6 +906,146 @@ public sealed class ScreenshotHistoryStore
             // anything based on a failed read.
             Log.Warn($"Snip history index unreadable, starting empty: {ex.Message}", typeof(ScreenshotHistoryStore));
             return new IndexState([], Interlocked.Read(ref _generationFloor), ReadFailed: true);
+        }
+    }
+
+    /// <summary>
+    /// Corrupt-index recovery. The old behavior — treat as empty — let the
+    /// caller's orphan sweep delete every history image over one bad
+    /// index. Instead, under the store locks the corrupt index is
+    /// quarantined (preserved, never deleted) and entries are rebuilt
+    /// from the encrypted files themselves (decrypt, read PNG dimensions,
+    /// file time as creation time). Files that cannot be rebuilt
+    /// (missing thumbnail, undecryptable, bad header) are moved to the
+    /// quarantine subdirectory for manual recovery rather than swept.
+    /// Without the locks nothing is touched and the read reports failure,
+    /// so callers cannot save/sweep based on a phantom empty history.
+    /// </summary>
+    private IndexState RecoverCorruptIndex(bool persistCleanedIndex, string reason)
+    {
+        long generation = Interlocked.Read(ref _generationFloor);
+        if (!persistCleanedIndex)
+        {
+            Log.Warn(
+                $"Snip history index corrupt ({reason}); deferring recovery to a locked operation.",
+                typeof(ScreenshotHistoryStore));
+            return new IndexState([], generation, ReadFailed: true);
+        }
+
+        try
+        {
+            string path = Path.Combine(_directory, IndexFileName);
+            string stamp = DateTime.UtcNow.ToString(
+                "yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            string quarantineIndex = Path.Combine(
+                _directory,
+                $"index.corrupt-{stamp}-{Guid.NewGuid().ToString("N")[..8]}.json");
+            File.Move(path, quarantineIndex);
+
+            var entries = new List<ScreenshotHistoryEntry>();
+            foreach (string imageFile in Directory.EnumerateFiles(_directory, "*.img"))
+            {
+                string id = Path.GetFileNameWithoutExtension(imageFile);
+                var entry = IsValidId(id) ? TryRebuildEntry(id) : null;
+                if (entry != null)
+                {
+                    entries.Add(entry);
+                }
+                else
+                {
+                    QuarantineDataFile(imageFile);
+                    string thumb = ThumbnailPath(id);
+                    if (File.Exists(thumb))
+                    {
+                        QuarantineDataFile(thumb);
+                    }
+                }
+            }
+
+            // Orphan thumbnails whose image is gone cannot be rebuilt.
+            foreach (string thumbFile in Directory.EnumerateFiles(_directory, "*.thumb"))
+            {
+                string id = Path.GetFileNameWithoutExtension(thumbFile);
+                if (!entries.Any(e => e.Id == id))
+                {
+                    QuarantineDataFile(thumbFile);
+                }
+            }
+
+            entries = entries
+                .OrderByDescending(e => e.CreatedUtc)
+                .Take(MaxEntries)
+                .OrderBy(e => e.CreatedUtc)
+                .ToList();
+            SaveIndex(entries, generation);
+            Log.Warn(
+                $"Snip history index corrupt ({reason}); quarantined to {quarantineIndex} and rebuilt {entries.Count} entries from files.",
+                typeof(ScreenshotHistoryStore));
+            return new IndexState(entries, generation);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Snip history index recovery failed: {ex.Message}", typeof(ScreenshotHistoryStore));
+            return new IndexState([], generation, ReadFailed: true);
+        }
+    }
+
+    private ScreenshotHistoryEntry? TryRebuildEntry(string id)
+    {
+        byte[]? png = ReadEncryptedCore(id, thumbnail: false);
+        byte[]? thumb = ReadEncryptedCore(id, thumbnail: true);
+        if (png == null || thumb == null
+            || !ImageFileLoader.TryParseHeaderDimensions(png, out long width, out long height)
+            || width > int.MaxValue || height > int.MaxValue
+            || !IsWithinPixelLimits((int)width, (int)height))
+        {
+            return null;
+        }
+
+        return new ScreenshotHistoryEntry
+        {
+            Id = id,
+            CreatedUtc = new DateTimeOffset(File.GetLastWriteTimeUtc(ImagePath(id)), TimeSpan.Zero),
+            PixelWidth = (int)width,
+            PixelHeight = (int)height,
+            ByteSize = png.Length,
+            ThumbnailByteSize = thumb.Length,
+            Origin = ImageEditOrigin.Capture,
+        };
+    }
+
+    private void QuarantineDataFile(string file)
+    {
+        try
+        {
+            string quarantine = Path.Combine(_directory, QuarantineDirectoryName);
+            Directory.CreateDirectory(quarantine);
+            string destination = Path.Combine(quarantine, Path.GetFileName(file));
+            if (File.Exists(destination))
+            {
+                destination += "." + Guid.NewGuid().ToString("N")[..8];
+            }
+
+            File.Move(file, destination);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Left in place; the orphan sweep may remove it later, but
+            // recovery itself must not fail over one file.
+            Log.Warn($"Snip history quarantine move failed for '{file}': {ex.Message}", typeof(ScreenshotHistoryStore));
+        }
+    }
+
+    private bool HasHistoryDataFiles()
+    {
+        try
+        {
+            return Directory.Exists(_directory)
+                && Directory.EnumerateFiles(_directory).Any(IsHistoryDataFile);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

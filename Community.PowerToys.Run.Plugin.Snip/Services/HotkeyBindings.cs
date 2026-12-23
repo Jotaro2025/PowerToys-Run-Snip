@@ -11,13 +11,22 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
 /// <summary>
 /// Maps <see cref="HotkeyAction"/>s to their persisted settings fields and
-/// validates a whole binding set. Validation covers format and conflicts
-/// <em>within</em> Snip only: combinations already owned by other apps or by
+/// validates a whole binding set. Validation covers format, conflicts
+/// <em>within</em> Snip, and the reserved Run settings accelerator
+/// (Ctrl+Shift+S): combinations already owned by other apps or by
 /// PowerToys itself cannot be detected ahead of time — those surface as a
 /// RegisterHotKey failure (and a notification) when registration is attempted.
 /// </summary>
 internal static class HotkeyBindings
 {
+    /// <summary>
+    /// Combination reserved for opening Snip settings from a Run result
+    /// (context-menu accelerator in <c>Main.LoadContextMenus</c>). A global
+    /// registration would intercept it, so <see cref="Validate"/> rejects it
+    /// for every action.
+    /// </summary>
+    public const string ReservedSettingsHotkey = "Ctrl+Shift+S";
+
     /// <summary>Every action, in settings-page order.</summary>
     public static IReadOnlyList<HotkeyAction> All { get; } =
     [
@@ -170,6 +179,15 @@ internal static class HotkeyBindings
                 continue;
             }
 
+            if (IsReservedSettingsHotkey(modifiers, virtualKey))
+            {
+                errors.Add(new HotkeyBindingError(
+                    action,
+                    HotkeyBindingErrorKind.Reserved,
+                    Hotkey: ReservedSettingsHotkey));
+                continue;
+            }
+
             if (claimed.TryGetValue((modifiers, virtualKey), out var other))
             {
                 errors.Add(new HotkeyBindingError(
@@ -186,6 +204,15 @@ internal static class HotkeyBindings
         return errors;
     }
 
+    /// <summary>
+    /// True for the reserved Ctrl+Shift+S combination, compared by parsed
+    /// modifiers+virtual-key so aliases and modifier order cannot bypass it.
+    /// </summary>
+    internal static bool IsReservedSettingsHotkey(uint modifiers, uint virtualKey)
+        => HotkeyParser.TryParse(ReservedSettingsHotkey, out uint reservedModifiers, out uint reservedKey, out _)
+            && modifiers == reservedModifiers
+            && virtualKey == reservedKey;
+
     /// <summary>Localized one-line description of a validation error.</summary>
     public static string Describe(HotkeyBindingError error)
     {
@@ -193,6 +220,13 @@ internal static class HotkeyBindings
         string detail = string.IsNullOrWhiteSpace(error.Detail)
             ? Properties.Resources.settings_hotkey_invalid
             : error.Detail;
+        if (error.Kind == HotkeyBindingErrorKind.Reserved)
+        {
+            return Properties.Resources.settings_hotkey_reserved
+                .Replace("{0}", Label(error.Action), StringComparison.Ordinal)
+                .Replace("{1}", error.Hotkey ?? ReservedSettingsHotkey, StringComparison.Ordinal);
+        }
+
         return error.Kind == HotkeyBindingErrorKind.Duplicate
             ? Properties.Resources.settings_hotkey_conflict
                 .Replace("{0}", Label(error.Action), StringComparison.Ordinal)

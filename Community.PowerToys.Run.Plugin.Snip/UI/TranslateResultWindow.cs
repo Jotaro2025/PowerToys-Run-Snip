@@ -630,6 +630,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             box.Style = new Style(typeof(TextBox));
         }
 
+        ClipboardService.AttachExcludedCopy(box);
         return box;
     }
 
@@ -843,11 +844,17 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
                 Title = Properties.Resources.tr_save_dialog_title,
-                DefaultExt = ".png",
+                DefaultExt = PngEncoder.ExtensionFor(_settings.DefaultSaveFormat),
                 FileName = string.IsNullOrWhiteSpace(_settings.FileNameTemplate)
-                    ? ScreenshotFileSaver.BuildTranslatedFileName()
-                    : ScreenshotFileSaver.BuildFileName(_settings.FileNameTemplate, bmp.PixelWidth, bmp.PixelHeight),
+                    ? ScreenshotFileSaver.BuildTranslatedFileName(
+                        PngEncoder.ExtensionFor(_settings.DefaultSaveFormat))
+                    : ScreenshotFileSaver.BuildFileName(
+                        _settings.FileNameTemplate,
+                        bmp.PixelWidth,
+                        bmp.PixelHeight,
+                        PngEncoder.ExtensionFor(_settings.DefaultSaveFormat)),
                 Filter = Properties.Resources.save_dialog_filter,
+                FilterIndex = PngEncoder.SaveDialogFilterIndex(_settings.DefaultSaveFormat),
                 AddExtension = true,
                 OverwritePrompt = true,
             };
@@ -873,6 +880,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
                 return;
             }
 
+            ScreenshotFileSaver.MaybeOpenFolderAfterSave(_settings, dialog.FileName);
             _status.Foreground = SuccessBrush;
             _status.Text = $"{Properties.Resources.tr_image_saved} {dialog.FileName}";
             UpdateActionButtons(enabled: true);

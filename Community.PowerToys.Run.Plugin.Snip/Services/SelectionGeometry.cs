@@ -1,8 +1,9 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Globalization;
 using System.Windows;
 
 using Community.PowerToys.Run.Plugin.Snip.Models;
@@ -31,23 +32,71 @@ internal enum SelectionResizeHandle
 /// </summary>
 internal static class SelectionGeometry
 {
-    /// <summary>Width / height for a locked mode; 0 for <see cref="AspectRatioMode.Free"/>.</summary>
-    public static double Ratio(AspectRatioMode mode) => mode switch
+    /// <summary>
+    /// Width / height for a locked mode; 0 for <see cref="AspectRatioMode.Free"/>.
+    /// <see cref="AspectRatioMode.Custom"/> resolves to
+    /// <paramref name="customRatio"/> (0 when unset/invalid, i.e. unlocked).
+    /// </summary>
+    public static double Ratio(AspectRatioMode mode, double customRatio = 0) => mode switch
     {
         AspectRatioMode.SixteenNine => 16.0 / 9.0,
         AspectRatioMode.FourThree => 4.0 / 3.0,
         AspectRatioMode.Square => 1.0,
+        AspectRatioMode.Custom => IsValidRatio(customRatio) ? customRatio : 0,
         _ => 0,
     };
 
-    /// <summary>Next mode in the toolbar / R-key cycle: Free → 16:9 → 4:3 → 1:1 → Free.</summary>
+    /// <summary>Next mode in the toolbar / R-key cycle: Free → 16:9 → 4:3 → 1:1 → Custom → Free.</summary>
     public static AspectRatioMode Next(AspectRatioMode mode) => mode switch
     {
         AspectRatioMode.Free => AspectRatioMode.SixteenNine,
         AspectRatioMode.SixteenNine => AspectRatioMode.FourThree,
         AspectRatioMode.FourThree => AspectRatioMode.Square,
+        AspectRatioMode.Square => AspectRatioMode.Custom,
         _ => AspectRatioMode.Free,
     };
+
+    /// <summary>Usable lock ratio: finite and between 1:10 and 10:1.</summary>
+    public static bool IsValidRatio(double ratio)
+        => double.IsFinite(ratio) && ratio >= 0.1 && ratio <= 10.0;
+
+    /// <summary>
+    /// Parses a user-entered custom ratio ("21:9", "21/9", "2.39:1", full-width
+    /// colon tolerated) into its value and a normalized "W:H" label.
+    /// </summary>
+    public static bool TryParseCustomRatio(string? text, out double ratio, out string label)
+    {
+        ratio = 0;
+        label = string.Empty;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        string[] parts = text.Trim().Replace('：', ':').Split([':', '/']);
+        if (parts.Length != 2
+            || !double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double width)
+            || !double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double height)
+            || !double.IsFinite(width)
+            || !double.IsFinite(height)
+            || width <= 0
+            || height <= 0)
+        {
+            return false;
+        }
+
+        ratio = width / height;
+        if (!IsValidRatio(ratio))
+        {
+            ratio = 0;
+            return false;
+        }
+
+        label = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{width:0.##}:{height:0.##}");
+        return true;
+    }
 
     /// <summary>
     /// Selection for a drag from <paramref name="anchor"/> to
@@ -56,8 +105,11 @@ internal static class SelectionGeometry
     /// the moving corner), and shrink to stay within <paramref name="bounds"/>.
     /// </summary>
     public static Rect ConstrainDrag(Point anchor, Point current, AspectRatioMode mode, Rect bounds)
+        => ConstrainDrag(anchor, current, Ratio(mode), bounds);
+
+    /// <summary>Drag constraint for an explicit ratio value (custom lock); 0 = free.</summary>
+    public static Rect ConstrainDrag(Point anchor, Point current, double ratio, Rect bounds)
     {
-        double ratio = Ratio(mode);
         if (ratio <= 0)
         {
             return Normalize(anchor, current);
@@ -97,8 +149,17 @@ internal static class SelectionGeometry
         double dy,
         AspectRatioMode mode,
         Rect bounds)
+        => Resize(start, handle, dx, dy, Ratio(mode), bounds);
+
+    /// <summary>Handle resize for an explicit ratio value (custom lock); 0 = free.</summary>
+    public static Rect Resize(
+        Rect start,
+        SelectionResizeHandle handle,
+        double dx,
+        double dy,
+        double ratio,
+        Rect bounds)
     {
-        double ratio = Ratio(mode);
         if (ratio <= 0)
         {
             double l = start.X, t = start.Y, r = start.Right, b = start.Bottom;
@@ -127,25 +188,25 @@ internal static class SelectionGeometry
                 return ConstrainDrag(
                     new Point(start.Right, start.Bottom),
                     new Point(start.Left + dx, start.Top + dy),
-                    mode,
+                    ratio,
                     bounds);
             case SelectionResizeHandle.TopRight:
                 return ConstrainDrag(
                     new Point(start.Left, start.Bottom),
                     new Point(start.Right + dx, start.Top + dy),
-                    mode,
+                    ratio,
                     bounds);
             case SelectionResizeHandle.BottomLeft:
                 return ConstrainDrag(
                     new Point(start.Right, start.Top),
                     new Point(start.Left + dx, start.Bottom + dy),
-                    mode,
+                    ratio,
                     bounds);
             case SelectionResizeHandle.BottomRight:
                 return ConstrainDrag(
                     new Point(start.Left, start.Top),
                     new Point(start.Right + dx, start.Bottom + dy),
-                    mode,
+                    ratio,
                     bounds);
             case SelectionResizeHandle.Left:
             case SelectionResizeHandle.Right:
@@ -160,7 +221,7 @@ internal static class SelectionGeometry
                 double centerY = start.Top + (start.Height / 2);
                 return FitWithin(
                     new Rect(centerX - (width / 2), centerY - (height / 2), width, height),
-                    mode,
+                    ratio,
                     bounds);
             }
 
@@ -176,7 +237,7 @@ internal static class SelectionGeometry
                     : start.Bottom - (height / 2);
                 return FitWithin(
                     new Rect(centerX - (width / 2), centerY - (height / 2), width, height),
-                    mode,
+                    ratio,
                     bounds);
             }
         }
@@ -188,8 +249,11 @@ internal static class SelectionGeometry
     /// degenerate selections are returned unchanged.
     /// </summary>
     public static Rect AdjustExisting(Rect selection, AspectRatioMode mode, Rect bounds)
+        => AdjustExisting(selection, Ratio(mode), bounds);
+
+    /// <summary>Center-shrink for an explicit ratio value (custom lock); 0 = unchanged.</summary>
+    public static Rect AdjustExisting(Rect selection, double ratio, Rect bounds)
     {
-        double ratio = Ratio(mode);
         if (ratio <= 0 || selection.Width <= 0 || selection.Height <= 0)
         {
             return selection;
@@ -202,7 +266,7 @@ internal static class SelectionGeometry
             selection.Top + ((selection.Height - height) / 2),
             width,
             height);
-        return FitWithin(centered, mode, bounds);
+        return FitWithin(centered, ratio, bounds);
     }
 
     /// <summary>
@@ -216,6 +280,10 @@ internal static class SelectionGeometry
     /// image-edit selections) and never extends past the bounds.
     /// </summary>
     public static Rect Nudge(Rect selection, double dx, double dy, bool resize, AspectRatioMode mode, Rect bounds)
+        => Nudge(selection, dx, dy, resize, Ratio(mode), bounds);
+
+    /// <summary>Keyboard nudge for an explicit ratio value (custom lock); 0 = free.</summary>
+    public static Rect Nudge(Rect selection, double dx, double dy, bool resize, double ratio, Rect bounds)
     {
         if (selection.Width <= 0 || selection.Height <= 0)
         {
@@ -239,7 +307,6 @@ internal static class SelectionGeometry
         double minHeight = Math.Min(5, selection.Height);
         double maxWidth = Math.Max(minWidth, bounds.Right - selection.X);
         double maxHeight = Math.Max(minHeight, bounds.Bottom - selection.Y);
-        double ratio = Ratio(mode);
         double width = selection.Width;
         double height = selection.Height;
 
@@ -284,9 +351,8 @@ internal static class SelectionGeometry
     }
 
     /// <summary>Scales a ratio rect down to fit bounds, then shifts it inside.</summary>
-    private static Rect FitWithin(Rect rect, AspectRatioMode mode, Rect bounds)
+    private static Rect FitWithin(Rect rect, double ratio, Rect bounds)
     {
-        double ratio = Ratio(mode);
         double width = Math.Min(rect.Width, Math.Min(bounds.Width, bounds.Height * ratio));
         width = Math.Max(0, width);
         double height = ratio > 0 ? width / ratio : rect.Height;

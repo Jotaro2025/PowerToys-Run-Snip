@@ -1,4 +1,4 @@
-# winget 清单（1.7.0 就绪）
+# winget 清单（1.7.0 就绪；1.8.0 待 Release 资产）
 
 本目录为 [winget-pkgs](https://github.com/microsoft/winget-pkgs) 就绪的清单，包标识符：`Jotaro2025.PowerToysRunSnip`。
 
@@ -19,7 +19,7 @@
 
 1. 确认 Release 含 `Snip-Setup-<ver>-x64.exe` 与 `Snip-Setup-<ver>-arm64.exe`（自 1.8 起无 slim/full 变体，安装包不再带 `-slim` 后缀；1.7.0 及更早的历史清单保留当时的 slim 文件名，勿改）。
 2. 计算 SHA256（下载后本地算，或 `gh release view` + `curl`）：
-3. 复制上一版目录为 `<新版本>/`，更新 `PackageVersion`、`InstallerUrl`（无 `-slim` 后缀）、`InstallerSha256`、`ReleaseNotesUrl`；同时更新 locale 描述（OCR 已只剩内置 PaddleOCR，勿再写 Windows OCR / 微信 OCR / slim）。
+3. 复制上一版目录为 `<新版本>/`，更新 `PackageVersion`、`InstallerUrl`（无 `-slim` 后缀）、`InstallerSha256`、`ReleaseNotesUrl`；同时更新 locale 描述（OCR 已只剩内置 PaddleOCR，勿再写 Windows OCR / 微信 OCR / slim）。注意静默安装在 PowerToys 运行时不会强杀、会直接退出（1.8 起）：清单如需无人值守升级，须在 `InstallerSwitches.Custom` 加 `/CLOSEPOWERTOYS` 并在 PR 说明中注明，或接受用户先退出 PowerToys。
 4. 本地验证：
 
 ```powershell

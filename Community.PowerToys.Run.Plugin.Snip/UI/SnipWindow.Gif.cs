@@ -57,7 +57,12 @@ public sealed partial class SnipWindow
     private void StartGifRecording()
     {
         var physicalRect = DpiCoordinateMapping.DipSelectionToPhysical(_selection, _logicalSize, _physicalBounds);
-        var session = new GifRecordingSession(physicalRect, _captureService);
+        var session = new GifRecordingSession(
+            physicalRect,
+            _captureService,
+            maxFrames: _settings.GifMaxFrames,
+            intervalMs: _settings.GifFrameIntervalMs,
+            maxDimension: _settings.GifMaxDimension);
         _gifSession = session;
         _gifStopGuard = new ScrollCaptureStopGuard(
             () =>
@@ -165,6 +170,11 @@ public sealed partial class SnipWindow
                     Properties.Resources.tip_record_gif,
                     MessageBoxButton.OK,
                     saved ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+
+            if (saved)
+            {
+                ScreenshotFileSaver.MaybeOpenFolderAfterSave(_settings, path);
             }
         }
         catch (OperationCanceledException)

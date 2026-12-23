@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -43,7 +43,15 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     // Written by Init, read by Query/Result.Action/Notify on host threads.
     private volatile PluginInitContext? _context;
     private volatile bool _isLightTheme = true;
-    private SnipSettings _settings = new SnipSettings();
+
+    // Immutable snapshot: once published here an instance is never mutated
+    // again. Writers (UpdateSettings, the settings window) build a fresh
+    // instance and replace the reference wholesale, so readers on host /
+    // hotkey / STA threads always see one consistent generation instead of
+    // a torn mix of old and new fields. Sessions still Clone() the
+    // snapshot they start from because they mutate their own copy
+    // (recent colors, stroke state).
+    private volatile SnipSettings _settings = new SnipSettings();
 
     // Created/disposed on the snip STA, read and cleared by Dispose.
     private volatile GlobalHotkeyService? _hotkeyService;
@@ -64,6 +72,11 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     // settings file instead of the real PowerToys settings.json, so unit
     // tests never depend on (or mutate) the developer machine's settings.
     internal static string? HistorySettingsPathOverrideForTests { get; set; }
+
+    // Test seam: unit tests must never register real global hotkeys (they
+    // would steal the developer/CI machine's combinations and flake on
+    // conflicts with whatever else is running). MainTests sets this.
+    internal static bool DisableHotkeyRegistrationForTests { get; set; }
 
     // Read by Query/Result.Action/hotkey callbacks on arbitrary threads.
     private volatile bool _disposed;
@@ -131,7 +144,7 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                 CreateRegionCommand(
                     Properties.Resources.cmd_region_title,
                     Properties.Resources.cmd_region_subtitle),
-                ["region", "区域", "截屏", "截图"]),
+                ["region", "区域", "截屏", "截图", "ocr", "gif", "文字识别", "识别文字", "录制", "动图"]),
             new(
                 CreateCaptureCommand(
                     Properties.Resources.cmd_window_title,
@@ -153,7 +166,7 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                     score: 0),
                 ["translate", "翻译", "文本"]),
             new(CreateHistoryCommand(score: 0), ["history", "recent", "历史", "记录", "最近"]),
-            new(CreateClipboardEditCommand(score: 0), ["clipboard", "paste", "edit", "剪贴板", "粘贴", "编辑"]),
+            new(CreateClipboardEditCommand(score: 0), ["clipboard", "paste", "edit", "ocr", "剪贴板", "粘贴", "编辑", "文字识别"]),
             new(CreateOpenFileCommand(path: null, score: 0), ["open", "file", "image", "edit", "打开", "文件", "图片", "编辑"]),
             new(
                 CreateSettingsCommand(
@@ -327,8 +340,6 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             {
                 if (!_disposed)
                 {
-                    // Snapshot: the session runs on the snip STA while
-                    // UpdateSettings may rewrite _settings field-by-field here.
                     SnipController.Start(_settings.Clone(), Notify, kind);
                 }
 
@@ -548,11 +559,12 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             typeof(Main));
 
         UpdateIconPath(context.API.GetCurrentTheme());
-        UiLanguageHelper.Apply(_settings.UiLanguage);
-        SnipVerbose.ScrollLogging = _settings.VerboseScrollLogging;
-        ApplyHotkeyRegistration();
-        UpdateChecker.MaybeStart(_settings.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
-        LocalTranslationApi.Apply(_settings);
+        var snapshot = _settings;
+        UiLanguageHelper.Apply(snapshot.UiLanguage);
+        SnipVerbose.ScrollLogging = snapshot.VerboseScrollLogging;
+        ApplyHotkeyRegistration(snapshot);
+        UpdateChecker.MaybeStart(snapshot.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
+        LocalTranslationApi.Apply(snapshot);
 
         // Bootstrap the snip STA (dispatcher + DPI promotion + WPF Application)
         // and the WinRT capture D3D device after Run has settled, so the first
@@ -606,41 +618,52 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             return;
         }
 
-        UiLanguageHelper.Apply(_settings.UiLanguage);
+        var snapshot = _settings;
+        UiLanguageHelper.Apply(snapshot.UiLanguage);
 
-        // Deliberately the live instance, not a Clone() snapshot: the settings
-        // window clones it into a draft and CopyFrom()s the draft back into
-        // this object on Apply/Save, which is how onSaved below (and the rest
-        // of the plugin) sees the new values. A snapshot would silently drop
-        // Apply until PowerToys re-entered UpdateSettings from settings.json.
-        SnipController.ShowSettingsWindow(_settings, onSaved: () =>
-        {
-            // The dialog may outlive a Dispose; do not resurrect the hotkey
-            // service / snip STA / local API from a stale save.
-            if (_disposed)
+        // The window drafts from this snapshot; on Apply/Save it hands back
+        // a fresh instance, which is published wholesale (the hidden
+        // editor-owned options are re-taken from the then-current snapshot
+        // so a long-open window cannot roll back colors picked or a
+        // selection captured since). Nothing mutates a published snapshot.
+        SnipController.ShowSettingsWindow(
+            snapshot,
+            onSaved: applied =>
             {
-                return;
-            }
+                // The dialog may outlive a Dispose; do not resurrect the
+                // hotkey service / snip STA / local API from a stale save.
+                if (_disposed)
+                {
+                    return;
+                }
 
-            UiLanguageHelper.Apply(_settings.UiLanguage);
-            FirefoxNmtTranslatorCache.ConfigureIdleUnload(_settings.FirefoxNmtIdleUnloadMinutes);
-            SnipVerbose.ScrollLogging = _settings.VerboseScrollLogging;
-            ApplyHotkeyRegistration();
-            UpdateChecker.MaybeStart(_settings.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
-            LocalTranslationApi.TryApplyUnlessStopped(_settings);
-        });
+                var next = applied.Clone();
+                var current = _settings;
+                next.RecentColors = current.RecentColors;
+                next.LastSelection = current.LastSelection;
+                _settings = next;
+
+                UiLanguageHelper.Apply(next.UiLanguage);
+                FirefoxNmtTranslatorCache.ConfigureIdleUnload(next.FirefoxNmtIdleUnloadMinutes);
+                SnipVerbose.ScrollLogging = next.VerboseScrollLogging;
+                ApplyHotkeyRegistration(next);
+                UpdateChecker.MaybeStart(next.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
+                LocalTranslationApi.TryApplyUnlessStopped(next);
+            },
+            currentSettings: () => _settings);
     }
 
-    private void ApplyHotkeyRegistration()
+    private void ApplyHotkeyRegistration(SnipSettings? snapshot = null)
     {
-        if (_disposed)
+        if (_disposed || DisableHotkeyRegistrationForTests)
         {
             return;
         }
 
-        // Snapshot the bindings for the STA closure; press callbacks clone
-        // settings again at press time so they always use current values.
-        var bindings = HotkeyBindings.FromSettings(_settings.Clone());
+        // Bindings come from one immutable snapshot, so the cached set
+        // compared below can never be a torn mix of two generations.
+        // Press callbacks clone the then-current snapshot at press time.
+        var bindings = HotkeyBindings.FromSettings(snapshot ?? _settings);
         lock (_hotkeyLock)
         {
             if (HotkeyBindings.AreEqual(_registeredHotkeyBindings, bindings))

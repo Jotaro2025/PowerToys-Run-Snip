@@ -8,6 +8,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media.Imaging;
 
 using Community.PowerToys.Run.Plugin.Snip.Core;
@@ -143,6 +145,53 @@ public static class ClipboardService
     }
 
     /// <summary>
+    /// Routes a text box's Copy/Cut commands (Ctrl+C, Ctrl+X, Ctrl+Insert,
+    /// context menu) through <see cref="CopyText"/> so the selection gets
+    /// the history/cloud/monitor exclusion formats instead of the default
+    /// WPF copy, which would put OCR text, translations or the local-API
+    /// token into Win+V history and cloud sync. Cut still removes the
+    /// selection after a successful excluded copy; a failed copy leaves
+    /// the text untouched.
+    /// </summary>
+    public static void AttachExcludedCopy(TextBox box)
+    {
+        ArgumentNullException.ThrowIfNull(box);
+        box.CommandBindings.Add(new CommandBinding(
+            ApplicationCommands.Copy,
+            (_, e) =>
+            {
+                if (box.SelectionLength > 0)
+                {
+                    CopyText(box.SelectedText);
+                }
+
+                e.Handled = true;
+            },
+            (_, e) =>
+            {
+                e.CanExecute = box.SelectionLength > 0;
+                e.Handled = true;
+            }));
+        box.CommandBindings.Add(new CommandBinding(
+            ApplicationCommands.Cut,
+            (_, e) =>
+            {
+                if (box.SelectionLength > 0 && !box.IsReadOnly)
+                {
+                    CopyText(box.SelectedText);
+                    box.SelectedText = string.Empty;
+                }
+
+                e.Handled = true;
+            },
+            (_, e) =>
+            {
+                e.CanExecute = box.SelectionLength > 0 && !box.IsReadOnly;
+                e.Handled = true;
+            }));
+    }
+
+    /// <summary>
     /// CF_UNICODETEXT payload: UTF-16LE with a terminating NUL. Pure, so
     /// unit tests can pin the encoding without touching the real clipboard.
     /// </summary>
@@ -179,6 +228,7 @@ public static class ClipboardService
         bool alreadyHavePng = pngBytes != null && pngBytes.Length > 0;
         if (pixels < asyncPixelThreshold && alreadyHavePng)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return CopyBitmap(frozen, pngBytes);
         }
 
@@ -189,6 +239,11 @@ public static class ClipboardService
 
         try
         {
+            // Re-check after the background build: a cancel (Esc) that landed
+            // while the DIB was being built must not write the clipboard.
+            // ApplyClipboardPayload runs synchronously on this thread, so no
+            // cancel can race between this check and the write.
+            cancellationToken.ThrowIfCancellationRequested();
             return ApplyClipboardPayload(payload);
         }
         finally
@@ -239,19 +294,28 @@ public static class ClipboardService
             };
             MemoryMarshal.Write(dib.AsSpan(0, headerBytes), in bmi);
 
-            // One bulk CopyPixels into a pooled staging buffer, then flip rows into
-            // the bottom-up DIB — thousands of per-row interop calls for a 4K
-            // frame collapse into one interop transition + memcpys.
-            byte[] staging = System.Buffers.ArrayPool<byte>.Shared.Rent(imageBytes);
+            // Chunked CopyPixels into a small pooled staging buffer, flipping
+            // rows into the bottom-up DIB per chunk. A full-frame staging
+            // buffer would double the clipboard peak (DIB + staging, each a
+            // whole frame — hundreds of MB for a long scroll capture);
+            // ~4 MB chunks keep interop transitions rare without the copy.
+            int chunkRows = Math.Max(1, (4 * 1024 * 1024) / stride);
+            byte[] staging = System.Buffers.ArrayPool<byte>.Shared.Rent(
+                checked(Math.Min(chunkRows, height) * stride));
             try
             {
-                bitmap.CopyPixels(new Int32Rect(0, 0, width, height), staging, stride, 0);
-                for (int y = 0; y < height; y++)
+                for (int y0 = 0; y0 < height; y0 += chunkRows)
                 {
-                    int destOffset = headerBytes + (y * stride);
-                    var dstRow = dib.AsSpan(destOffset, stride);
-                    staging.AsSpan((height - 1 - y) * stride, stride).CopyTo(dstRow);
-                    ClearBgraAlpha(dstRow);
+                    int rows = Math.Min(chunkRows, height - y0);
+                    bitmap.CopyPixels(new Int32Rect(0, y0, width, rows), staging, stride, 0);
+                    for (int i = 0; i < rows; i++)
+                    {
+                        int y = height - 1 - (y0 + i);
+                        int destOffset = headerBytes + (y * stride);
+                        var dstRow = dib.AsSpan(destOffset, stride);
+                        staging.AsSpan(i * stride, stride).CopyTo(dstRow);
+                        ClearBgraAlpha(dstRow);
+                    }
                 }
             }
             finally
@@ -319,24 +383,15 @@ public static class ClipboardService
 
     /// <summary>
     /// Returns a frozen snapshot safe to read off the UI thread without ever
-    /// freezing the caller's bitmap: <see cref="System.Windows.Freezable.Freeze"/>
-    /// cascades through chained sources (e.g. a <see cref="CroppedBitmap"/>
-    /// over the editor's live <see cref="WriteableBitmap"/>), after which the
-    /// caller's next <see cref="WriteableBitmap.Lock"/> throws. Cloning first
-    /// deep-copies the freezable chain, so freezing the clone leaves the
-    /// caller's source untouched. Already-frozen inputs are returned as-is.
+    /// freezing the caller's bitmap. Materializing copies only this
+    /// bitmap's own pixels; Clone would deep-copy the freezable chain (a
+    /// crop over the editor's live full-desktop bitmap) on the UI thread.
+    /// Already-frozen inputs (the normal export path) are returned as-is.
     /// </summary>
     internal static BitmapSource FreezeSnapshot(BitmapSource bitmap)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
-        if (bitmap.IsFrozen)
-        {
-            return bitmap;
-        }
-
-        var clone = bitmap.Clone();
-        clone.Freeze();
-        return clone;
+        return bitmap.IsFrozen ? bitmap : BitmapPreview.MaterializeFrozen(bitmap);
     }
 
     /// <summary>

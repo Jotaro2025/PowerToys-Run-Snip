@@ -4,6 +4,7 @@
 
 using System;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -13,6 +14,13 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 /// <summary>
 /// Compact icon button with rounded chrome, hover/press/active feedback.
+/// Keyboard-operable: Tab reaches it, Enter/Space activate it, arrow keys
+/// move focus to the neighbouring toolbar control, and the tooltip doubles
+/// as the screen-reader name (<see cref="AutomationProperties.NameProperty"/>)
+/// so every icon button announces what it does. Mouse clicks deliberately
+/// do not steal keyboard focus (see <see cref="OnPreviewMouseLeftButtonDown"/>),
+/// so clicking a tool while inline text editing is open does not commit
+/// the text through a focus change.
 /// </summary>
 public sealed class ToolbarButton : Border
 {
@@ -24,6 +32,7 @@ public sealed class ToolbarButton : Border
     private readonly Path _icon;
     private bool _pressed;
     private bool _hover;
+    private bool _keyboardFocused;
 
     public ToolbarButton()
     {
@@ -36,7 +45,9 @@ public sealed class ToolbarButton : Border
         Background = Brushes.Transparent;
         BorderThickness = new Thickness(0);
         Cursor = Cursors.Hand;
-        Focusable = false;
+        Focusable = true;
+        KeyboardNavigation.SetIsTabStop(this, true);
+        KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Continue);
 
         _icon = new Path
         {
@@ -52,6 +63,13 @@ public sealed class ToolbarButton : Border
             StrokeLineJoin = PenLineJoin.Round,
         };
         Child = _icon;
+
+        // Keep the screen-reader name in sync with the tooltip, including
+        // dynamic tooltips (mosaic effect, scroll stop, GIF state).
+        System.ComponentModel.DependencyPropertyDescriptor
+            .FromProperty(ToolTipProperty, typeof(ToolbarButton))
+            ?.AddValueChanged(this, OnToolTipChanged);
+        SyncAutomationName();
 
         UpdateChrome();
     }
@@ -87,6 +105,88 @@ public sealed class ToolbarButton : Border
             field = value;
             UpdateChrome();
         }
+    }
+
+    private void OnToolTipChanged(object? sender, EventArgs e) => SyncAutomationName();
+
+    private void SyncAutomationName()
+    {
+        if (ToolTip is string name && !string.IsNullOrWhiteSpace(name))
+        {
+            AutomationProperties.SetName(this, name);
+        }
+    }
+
+    protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        _keyboardFocused = true;
+        UpdateChrome();
+        base.OnGotKeyboardFocus(e);
+    }
+
+    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        _keyboardFocused = false;
+        _pressed = false;
+        UpdateChrome();
+        base.OnLostKeyboardFocus(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (!IsEnabled)
+        {
+            base.OnKeyDown(e);
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case Key.Enter:
+            case Key.Space:
+                Click?.Invoke(this, EventArgs.Empty);
+                e.Handled = true;
+                return;
+            case Key.Left:
+                MoveFocus(new TraversalRequest(FocusNavigationDirection.Left));
+                e.Handled = true;
+                return;
+            case Key.Right:
+                MoveFocus(new TraversalRequest(FocusNavigationDirection.Right));
+                e.Handled = true;
+                return;
+            case Key.Up:
+                MoveFocus(new TraversalRequest(FocusNavigationDirection.Up));
+                e.Handled = true;
+                return;
+            case Key.Down:
+                MoveFocus(new TraversalRequest(FocusNavigationDirection.Down));
+                e.Handled = true;
+                return;
+            default:
+                base.OnKeyDown(e);
+                return;
+        }
+    }
+
+    /// <summary>
+    /// Mouse press is handled in the tunnel phase and marked handled so
+    /// WPF does not move keyboard focus to this button: focus stays where
+    /// it was (inline text editor, canvas), and only Tab / arrow-key
+    /// navigation focuses toolbar buttons. The bubble-phase handler below
+    /// keeps the same press logic for directly raised events.
+    /// </summary>
+    protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        if (!IsEnabled)
+        {
+            return;
+        }
+
+        _pressed = true;
+        UpdateChrome();
+        CaptureMouse();
+        e.Handled = true;
     }
 
     protected override void OnMouseEnter(MouseEventArgs e)
@@ -160,8 +260,8 @@ public sealed class ToolbarButton : Border
         if (IsAccent)
         {
             Background = new SolidColorBrush(_pressed ? AccentDark : Accent);
-            BorderBrush = Brushes.Transparent;
-            BorderThickness = new Thickness(0);
+            BorderBrush = _keyboardFocused ? Brushes.White : Brushes.Transparent;
+            BorderThickness = new Thickness(_keyboardFocused ? 1.5 : 0);
             _icon.Stroke = Brushes.White;
             _icon.Fill = null;
             return;
@@ -194,6 +294,14 @@ public sealed class ToolbarButton : Border
             BorderBrush = Brushes.Transparent;
             BorderThickness = new Thickness(0);
             _icon.Stroke = new SolidColorBrush(IconDefault);
+        }
+
+        if (_keyboardFocused)
+        {
+            // Visible focus ring for keyboard users, on top of any
+            // active/hover background.
+            BorderBrush = new SolidColorBrush(Accent);
+            BorderThickness = new Thickness(1.5);
         }
 
         _icon.Fill = null;

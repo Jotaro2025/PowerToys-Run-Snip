@@ -1,7 +1,7 @@
 ﻿; Snip — PowerToys Run plugin installer (Inno Setup 6.5+).
 ;
 ; One script, two packages (one per architecture), selected with ISCC /D defines:
-;   /DAppVersion=1.4.0   plugin.json version (passed by build\build-installer.ps1)
+;   /DAppVersion=1.8.0   plugin.json version (passed by build\build-installer.ps1)
 ;   /DArch=x64|arm64     target OS architecture (separate AppId per arch)
 ;   /DStageDir=<path>    staged plugin folder (contents of Snip\)
 ;   /DOutputDir=<path>   where Snip-Setup-<ver>-<arch>.exe is written
@@ -33,7 +33,7 @@
 #define PluginAssembly "Community.PowerToys.Run.Plugin.Snip.dll"
 ; Keep in sync with README "系统要求 / Requirements".
 #define MinPowerToysVersion "0.100.0"
-; Plugin data written at runtime (OCR cache, HyMT models, sidecars) — never deleted on upgrade.
+; Plugin data written at runtime (OCR cache, Firefox NMT models, sidecars) — never deleted on upgrade.
 #define PluginDataSubdir "PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip"
 
 #if Arch == "x64"
@@ -74,6 +74,8 @@ UninstallDisplayName=Snip for PowerToys Run ({#Arch})
 PrivilegesRequired=lowest
 ArchitecturesAllowed={#ArchIdent}
 ArchitecturesInstallIn64BitMode={#ArchIdent}
+; Plugin targets net10.0-windows10.0.19041 (TargetPlatformMinVersion in the csproj).
+MinVersion=10.0.19041
 ; PowerToys is closed/restarted by [Code] with explicit consent; don't let Restart Manager do it.
 CloseApplications=no
 RestartApplications=no
@@ -96,16 +98,18 @@ english.PtCloseFailed=PowerToys could not be closed. Please exit it from the tra
 chinesesimplified.PtCloseFailed=无法关闭 PowerToys。请从托盘图标退出 PowerToys 后重新运行安装程序。
 english.PtCancelled=Setup cancelled: PowerToys must be closed first.
 chinesesimplified.PtCancelled=已取消：需要先关闭 PowerToys。
+english.PtSilentRunning=PowerToys is running, so silent setup will not close it and nothing was changed. Exit PowerToys and retry, or pass /CLOSEPOWERTOYS to allow setup to close and restart it.
+chinesesimplified.PtSilentRunning=PowerToys 正在运行，静默安装不会强行关闭它，未做任何更改。请退出 PowerToys 后重试，或加 /CLOSEPOWERTOYS 允许安装程序关闭并重启它。
 english.UninstRunningPrompt=PowerToys is running and must be closed to remove the plugin.%n%nClose PowerToys now? It will be restarted afterwards.
 chinesesimplified.UninstRunningPrompt=PowerToys 正在运行，卸载插件前需要先关闭。%n%n现在关闭 PowerToys 吗？完成后会自动重新启动。
-english.DeleteDataPrompt=Also delete Snip data?%n%n%1%n%nThis includes downloaded OCR files and HyMT translation models. Choose No to keep them (recommended if you plan to reinstall).
-chinesesimplified.DeleteDataPrompt=是否同时删除 Snip 数据？%n%n%1%n%n其中包括已下载的 OCR 文件和 HyMT 翻译模型。选「否」则保留（打算重新安装时推荐）。
+english.DeleteDataPrompt=Also delete Snip data?%n%n%1%n%nThis includes downloaded OCR files and Firefox NMT translation models. Choose No to keep them (recommended if you plan to reinstall).
+chinesesimplified.DeleteDataPrompt=是否同时删除 Snip 数据？%n%n%1%n%n其中包括已下载的 OCR 文件和 Firefox NMT 翻译模型。选「否」则保留（打算重新安装时推荐）。
 
-[InstallDelete]
-; Upgrade: wipe the previous plugin folder first so stale DLLs never linger.
-; Only {app} (...\Plugins\Snip) is touched; user data lives under {localappdata}\{#PluginDataSubdir}
-; and in PowerToys Run settings.json, both left intact.
-Type: filesandordirs; Name: "{app}\*"
+; No [InstallDelete] wipe: [Code] renames the previous plugin folder to a
+; sibling backup in PrepareToInstall and deletes it only after a successful
+; install, so a failed/cancelled upgrade restores the old version instead of
+; leaving no plugin. User data lives under {localappdata}\{#PluginDataSubdir}
+; and in PowerToys Run settings.json, both left intact either way.
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -123,6 +127,9 @@ var
   PtExePath: String;        // best detected PowerToys.exe (version check / restart fallback)
   PtRunningExePath: String; // path of the running instance, if WMI reported one
   PtWasRunning: Boolean;
+  BackupDir: String;        // {app} + '.snip-backup' while an upgrade is in flight
+  BackupMade: Boolean;
+  InstallSucceeded: Boolean;
 
 // ---------------------------------------------------------------------------------------
 // Version helpers
@@ -313,6 +320,19 @@ begin
   end;
 end;
 
+function HasSwitch(const Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Name) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
 // Returns '' on success (or not running); otherwise the reason to abort with.
 function EnsurePowerToysClosed(const Prompt: String): String;
 begin
@@ -321,6 +341,15 @@ begin
   if not PtWasRunning then
     Exit;
   Log('PowerToys is running: ' + PtRunningExePath);
+  // Silent runs must not force-kill PowerToys (SuppressibleMsgBox would
+  // silently take the OK default): abort untouched unless the caller
+  // explicitly opted in with /CLOSEPOWERTOYS (e.g. a winget custom switch).
+  if (WizardSilent or UninstallSilent) and not HasSwitch('/CLOSEPOWERTOYS') then
+  begin
+    PtWasRunning := False;
+    Result := CustomMessage('PtSilentRunning');
+    Exit;
+  end;
   if SuppressibleMsgBox(Prompt, mbConfirmation, MB_OKCANCEL, IDOK) <> IDOK then
   begin
     PtWasRunning := False;
@@ -384,15 +413,77 @@ begin
   end;
 end;
 
+// Renames the previous plugin folder aside (same volume, atomic) so stale
+// DLLs never linger and a failed upgrade can roll back. Returns '' or the
+// reason to abort with, before anything is touched.
+function BackupPreviousInstall(): String;
+var
+  AppDir: String;
+begin
+  Result := '';
+  AppDir := ExpandConstant('{app}');
+  BackupDir := AppDir + '.snip-backup';
+  // A crashed earlier upgrade may have left only the backup: restore it
+  // first so this run upgrades (and can roll back to) a working plugin.
+  if not DirExists(AppDir) and DirExists(BackupDir) then
+  begin
+    Log('Restoring orphaned backup: ' + BackupDir);
+    RenameFile(BackupDir, AppDir);
+  end;
+  if not FileExists(AppDir + '\plugin.json') then
+    Exit; // fresh install: nothing to preserve
+  if DirExists(BackupDir) then
+    DelTree(BackupDir, True, True, True);
+  if not RenameFile(AppDir, BackupDir) then
+  begin
+    Result := 'Could not back up the previous Snip installation; nothing was changed.';
+    Exit;
+  end;
+  BackupMade := True;
+  Log('Previous install backed up to: ' + BackupDir);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := EnsurePowerToysClosed(CustomMessage('PtRunningPrompt'));
+  if Result = '' then
+    Result := BackupPreviousInstall();
+  if Result <> '' then
+    RestartPowerToysIfNeeded(); // we closed it; hand it back untouched
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
+    InstallSucceeded := True;
+    if BackupMade then
+    begin
+      DelTree(BackupDir, True, True, True);
+      BackupMade := False;
+    end;
     RestartPowerToysIfNeeded();
+  end;
+end;
+
+// Runs on success, failure, and cancel alike: if the upgrade did not
+// complete, put the previous version back instead of leaving a partial or
+// missing plugin folder.
+procedure DeinitializeSetup();
+var
+  AppDir: String;
+begin
+  if BackupMade and not InstallSucceeded and DirExists(BackupDir) then
+  begin
+    AppDir := ExpandConstant('{app}');
+    Log('Install did not complete; rolling back to: ' + BackupDir);
+    DelTree(AppDir, True, True, True);
+    if RenameFile(BackupDir, AppDir) then
+      BackupMade := False
+    else
+      Log('Rollback rename failed; previous version remains at: ' + BackupDir);
+    RestartPowerToysIfNeeded();
+  end;
 end;
 
 // ---------------------------------------------------------------------------------------
@@ -411,19 +502,6 @@ begin
     SuppressibleMsgBox(Err, mbError, MB_OK, IDOK);
     Result := False;
   end;
-end;
-
-function HasSwitch(const Name: String): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 1 to ParamCount do
-    if CompareText(ParamStr(I), Name) = 0 then
-    begin
-      Result := True;
-      Exit;
-    end;
 end;
 
 function WantsDeleteData(const DataDir: String): Boolean;

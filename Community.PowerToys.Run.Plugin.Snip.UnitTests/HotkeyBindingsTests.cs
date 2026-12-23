@@ -42,7 +42,7 @@ public sealed class HotkeyBindingsTests
     public void DistinctBindingsAreValid()
     {
         var errors = HotkeyBindings.Validate(Bindings(
-            (HotkeyAction.Region, "Ctrl+Shift+S"),
+            (HotkeyAction.Region, "Ctrl+Alt+S"),
             (HotkeyAction.FullScreen, "Ctrl+Shift+F"),
             (HotkeyAction.ActiveWindow, "Alt+W"),
             (HotkeyAction.History, "Ctrl+Alt+H"),
@@ -55,21 +55,21 @@ public sealed class HotkeyBindingsTests
     public void DuplicateAcrossActionsIsReportedOnce()
     {
         var errors = HotkeyBindings.Validate(Bindings(
-            (HotkeyAction.Region, "Ctrl+Shift+S"),
-            (HotkeyAction.History, "Ctrl+Shift+S")));
+            (HotkeyAction.Region, "Ctrl+Alt+S"),
+            (HotkeyAction.History, "Ctrl+Alt+S")));
         Assert.AreEqual(1, errors.Count);
         Assert.AreEqual(HotkeyBindingErrorKind.Duplicate, errors[0].Kind);
         Assert.AreEqual(HotkeyAction.History, errors[0].Action);
         Assert.AreEqual(HotkeyAction.Region, errors[0].OtherAction);
-        Assert.AreEqual("Ctrl+Shift+S", errors[0].Hotkey);
+        Assert.AreEqual("Ctrl+Alt+S", errors[0].Hotkey);
     }
 
     [TestMethod]
     public void DuplicateDetectionIgnoresAliasesAndModifierOrder()
     {
         var errors = HotkeyBindings.Validate(Bindings(
-            (HotkeyAction.Region, "Control+Shift+S"),
-            (HotkeyAction.ClipboardEdit, "shift+ctrl+s")));
+            (HotkeyAction.Region, "Control+Alt+S"),
+            (HotkeyAction.ClipboardEdit, "alt+ctrl+s")));
         Assert.AreEqual(1, errors.Count);
         Assert.AreEqual(HotkeyBindingErrorKind.Duplicate, errors[0].Kind);
     }
@@ -193,9 +193,9 @@ public sealed class HotkeyBindingsTests
     public void ValidateTripleDuplicateReportsEachLaterActionAgainstFirst()
     {
         var errors = HotkeyBindings.Validate(Bindings(
-            (HotkeyAction.Region, "Ctrl+Shift+S"),
-            (HotkeyAction.History, "Ctrl+Shift+S"),
-            (HotkeyAction.ClipboardEdit, "control+shift+s")));
+            (HotkeyAction.Region, "Ctrl+Alt+S"),
+            (HotkeyAction.History, "Ctrl+Alt+S"),
+            (HotkeyAction.ClipboardEdit, "control+alt+s")));
         Assert.AreEqual(2, errors.Count);
         CollectionAssert.AreEqual(
             new[] { HotkeyAction.History, HotkeyAction.ClipboardEdit },
@@ -203,7 +203,7 @@ public sealed class HotkeyBindingsTests
         Assert.IsTrue(errors.All(e =>
             e.Kind == HotkeyBindingErrorKind.Duplicate
             && e.OtherAction == HotkeyAction.Region
-            && e.Hotkey == "Ctrl+Shift+S"));
+            && e.Hotkey == "Ctrl+Alt+S"));
     }
 
     [TestMethod]

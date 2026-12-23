@@ -1,10 +1,11 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
 using System;
 using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -47,6 +48,7 @@ public sealed class SnipToolbar : Border
     private readonly ToolbarButton _cancelButton;
     private readonly ToolbarButton _confirmButton;
     private readonly ToolbarButton? _saveButton;
+    private readonly TextBlock _fontSizeText;
     private readonly Border _aspectChip;
     private readonly TextBlock _aspectChipText;
     private readonly WrapPanel _root;
@@ -122,6 +124,33 @@ public sealed class SnipToolbar : Border
         root.Children.Add(sepWidths);
         _hiddenDuringScroll.Add(sepWidths);
 
+        // Text font size: A- / value / A+ stepping through the presets.
+        // The size is captured onto each text annotation (and restyles a
+        // selected one), so editor and export agree. Ctrl+= / Ctrl+- do
+        // the same from the keyboard, including while typing.
+        var fontGroup = CreateGroup(out var fontPanel);
+        var fontSmaller = AddIcon(fontPanel, ToolIcons.Minus, Properties.Resources.tip_font_smaller);
+        fontSmaller.Click += (sender, e) => FontSizeStepClicked?.Invoke(this, -1);
+        _fontSizeText = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(210, 210, 214)),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 2, 0),
+            MinWidth = 34,
+            TextAlignment = TextAlignment.Center,
+        };
+        fontPanel.Children.Add(_fontSizeText);
+        var fontLarger = AddIcon(fontPanel, ToolIcons.Plus, Properties.Resources.tip_font_larger);
+        fontLarger.Click += (sender, e) => FontSizeStepClicked?.Invoke(this, 1);
+        root.Children.Add(fontGroup);
+        _hiddenDuringScroll.Add(fontGroup);
+
+        var sepFont = Separator();
+        root.Children.Add(sepFont);
+        _hiddenDuringScroll.Add(sepFont);
+
         // Aspect-ratio lock chip: click cycles Free / 16:9 / 4:3 / 1:1.
         // Text (not an icon) so the current ratio is readable at a glance.
         _aspectChipText = new TextBlock
@@ -148,6 +177,13 @@ public sealed class SnipToolbar : Border
         _aspectChip.MouseLeftButtonDown += (sender, e) =>
         {
             SetAspectRatio(SelectionGeometry.Next(AspectRatio));
+            e.Handled = true;
+        };
+
+        // Right-click enters a custom width:height instead of cycling.
+        _aspectChip.MouseRightButtonDown += (sender, e) =>
+        {
+            PromptCustomAspectRatio();
             e.Handled = true;
         };
         var aspectGroup = CreateGroup(out var aspectPanel);
@@ -184,6 +220,9 @@ public sealed class SnipToolbar : Border
         var pinBtn = AddIcon(actions, ToolIcons.Pin, Properties.Resources.tip_pin);
         pinBtn.Click += (sender, e) => PinClicked?.Invoke(this, EventArgs.Empty);
         _hiddenDuringScroll.Add(pinBtn);
+        var helpBtn = AddIcon(actions, ToolIcons.Help, Properties.Resources.tip_help);
+        helpBtn.Click += (sender, e) => HelpClicked?.Invoke(this, EventArgs.Empty);
+        _hiddenDuringScroll.Add(helpBtn);
 
         _tipSaveDefault = Properties.Resources.tip_save;
         if (ShowSaveButton)
@@ -241,6 +280,7 @@ public sealed class SnipToolbar : Border
         UpdateColorChips();
         UpdateWidthChips();
         UpdateAspectChip();
+        SetFontSize(TextFontSizes.Default);
     }
 
     public event EventHandler? RecordGifClicked;
@@ -260,6 +300,11 @@ public sealed class SnipToolbar : Border
     public event EventHandler? TranslateImageClicked;
 
     public event EventHandler? PinClicked;
+
+    public event EventHandler? HelpClicked;
+
+    /// <summary>Raised by the A- / A+ buttons; argument is the preset step (-1 / +1).</summary>
+    public event EventHandler<int>? FontSizeStepClicked;
 
     public event EventHandler? CancelClicked;
 
@@ -288,14 +333,29 @@ public sealed class SnipToolbar : Border
     /// <summary>Current fixed aspect-ratio lock for selection drag/resize.</summary>
     public AspectRatioMode AspectRatio { get; private set; } = AspectRatioMode.Free;
 
+    /// <summary>User-entered custom ratio value (session-only; 21:9 until changed).</summary>
+    public double CustomAspectRatio { get; private set; } = 21.0 / 9.0;
+
+    /// <summary>Normalized label for <see cref="CustomAspectRatio"/> ("21:9").</summary>
+    public string CustomAspectRatioLabel { get; private set; } = "21:9";
+
+    /// <summary>Effective lock ratio value; 0 when free.</summary>
+    public double AspectRatioValue => SelectionGeometry.Ratio(AspectRatio, CustomAspectRatio);
+
     /// <summary>Display label for a mode ("Free" is localized; ratios are not).</summary>
     public static string AspectRatioLabel(AspectRatioMode mode) => mode switch
     {
         AspectRatioMode.SixteenNine => "16:9",
         AspectRatioMode.FourThree => "4:3",
         AspectRatioMode.Square => "1:1",
+        AspectRatioMode.Custom => "21:9",
         _ => Properties.Resources.aspect_free,
     };
+
+    /// <summary>Display label for the current lock, custom value included.</summary>
+    public string CurrentAspectRatioLabel => AspectRatio == AspectRatioMode.Custom
+        ? CustomAspectRatioLabel
+        : AspectRatioLabel(AspectRatio);
 
     /// <summary>Sets the lock mode (chip click / R key), refreshing the chip.</summary>
     public void SetAspectRatio(AspectRatioMode mode)
@@ -305,12 +365,38 @@ public sealed class SnipToolbar : Border
         AspectRatioChanged?.Invoke(this, mode);
     }
 
+    /// <summary>Applies a user-entered custom width:height and locks to it.</summary>
+    public void SetCustomAspectRatio(double ratio, string label)
+    {
+        if (!SelectionGeometry.IsValidRatio(ratio) || string.IsNullOrWhiteSpace(label))
+        {
+            return;
+        }
+
+        CustomAspectRatio = ratio;
+        CustomAspectRatioLabel = label;
+        SetAspectRatio(AspectRatioMode.Custom);
+    }
+
+    private void PromptCustomAspectRatio()
+    {
+        var dialog = new CustomAspectRatioDialog(CustomAspectRatioLabel)
+        {
+            Owner = Window.GetWindow(this),
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            SetCustomAspectRatio(dialog.Ratio, dialog.RatioLabel);
+        }
+    }
+
     private void UpdateAspectChip()
     {
-        string label = AspectRatioLabel(AspectRatio);
+        string label = CurrentAspectRatioLabel;
         _aspectChipText.Text = label;
         _aspectChip.ToolTip = Properties.Resources.tip_aspect_ratio
             .Replace("{0}", label, StringComparison.Ordinal);
+        AutomationProperties.SetName(_aspectChip, (string)_aspectChip.ToolTip);
         bool locked = AspectRatio != AspectRatioMode.Free;
         _aspectChip.Background = locked
             ? new SolidColorBrush(Color.FromArgb(52, 72, 210, 110))
@@ -343,6 +429,88 @@ public sealed class SnipToolbar : Border
     }
 
     public double CurrentStrokeWidth { get; private set; }
+
+    /// <summary>Font size shown between the A- / A+ buttons (display only; the canvas owns the value).</summary>
+    public double CurrentFontSize { get; private set; } = TextFontSizes.Default;
+
+    /// <summary>Updates the font-size display (canvas is the source of truth).</summary>
+    public void SetFontSize(double size)
+    {
+        CurrentFontSize = TextFontSizes.Clamp(size);
+        string label = ((int)Math.Round(CurrentFontSize)).ToString(
+            System.Globalization.CultureInfo.InvariantCulture);
+        _fontSizeText.Text = "A " + label;
+        AutomationProperties.SetName(
+            _fontSizeText,
+            Properties.Resources.font_size_label.Replace("{0}", label, StringComparison.Ordinal));
+    }
+
+    /// <summary>Selects a preset palette color by index (Shift+1…7); out-of-range is ignored.</summary>
+    public void SelectColorByIndex(int index)
+    {
+        if (index < 0 || index >= Palette.Length)
+        {
+            return;
+        }
+
+        CurrentStroke = Palette[index];
+        UpdateColorChips();
+        ColorChanged?.Invoke(this, CurrentStroke);
+    }
+
+    /// <summary>Opens the custom color picker (Shift+8 / custom chip).</summary>
+    public void OpenCustomColorPicker() => OpenColorPicker();
+
+    /// <summary>Toggles the text-background chip (Shift+T / chip click).</summary>
+    public void ToggleTextBackground()
+    {
+        TextBackgroundEnabled = !TextBackgroundEnabled;
+        UpdateTextBackgroundChip();
+        TextBackgroundToggled?.Invoke(this, TextBackgroundEnabled);
+    }
+
+    /// <summary>
+    /// Cycles the stroke width through the presets ([ / ] keys), wrapping
+    /// at the ends; a non-preset current width steps to the nearest
+    /// preset in that direction.
+    /// </summary>
+    public void CycleStrokeWidth(int steps)
+    {
+        if (steps == 0 || _widthPresets.Count == 0)
+        {
+            return;
+        }
+
+        double next;
+        if (steps > 0)
+        {
+            next = _widthPresets[0];
+            foreach (double preset in _widthPresets)
+            {
+                if (preset > CurrentStrokeWidth + 0.01)
+                {
+                    next = preset;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            next = _widthPresets[_widthPresets.Count - 1];
+            for (int i = _widthPresets.Count - 1; i >= 0; i--)
+            {
+                if (_widthPresets[i] < CurrentStrokeWidth - 0.01)
+                {
+                    next = _widthPresets[i];
+                    break;
+                }
+            }
+        }
+
+        CurrentStrokeWidth = next;
+        UpdateWidthChips();
+        StrokeWidthChanged?.Invoke(this, next);
+    }
 
     public MosaicEffectKind CurrentMosaicEffect { get; private set; } = MosaicEffectKind.Pixelate;
 
@@ -644,6 +812,7 @@ public sealed class SnipToolbar : Border
             OpenColorPicker();
             e.Handled = true;
         };
+        AutomationProperties.SetName(_customColorChip, Properties.Resources.tip_custom_color);
         _colorPanel.Children.Add(_customColorChip);
 
         _textBackgroundChipText = new TextBlock
@@ -666,11 +835,10 @@ public sealed class SnipToolbar : Border
             ToolTip = Properties.Resources.tip_text_background,
             Child = _textBackgroundChipText,
         };
+        AutomationProperties.SetName(_textBackgroundChip, Properties.Resources.tip_text_background);
         _textBackgroundChip.MouseLeftButtonDown += (sender, e) =>
         {
-            TextBackgroundEnabled = !TextBackgroundEnabled;
-            UpdateTextBackgroundChip();
-            TextBackgroundToggled?.Invoke(this, TextBackgroundEnabled);
+            ToggleTextBackground();
             e.Handled = true;
         };
         _colorPanel.Children.Add(_textBackgroundChip);
@@ -692,6 +860,17 @@ public sealed class SnipToolbar : Border
             Tag = c,
             ToolTip = SnipSettings.FormatColorHex(c),
         };
+        int paletteIndex = Array.IndexOf(Palette, c);
+        string chipName = paletteIndex >= 0
+            ? Properties.Resources.color_chip_name
+                .Replace("{0}", SnipSettings.FormatColorHex(c), StringComparison.Ordinal)
+                .Replace(
+                    "{1}",
+                    (paletteIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    StringComparison.Ordinal)
+            : Properties.Resources.color_chip_name_recent
+                .Replace("{0}", SnipSettings.FormatColorHex(c), StringComparison.Ordinal);
+        AutomationProperties.SetName(chip, chipName);
         chip.MouseEnter += (sender, e) => chip.BorderBrush = new SolidColorBrush(Color.FromArgb(180, 255, 255, 255));
         chip.MouseLeave += (sender, e) => UpdateColorChipBorder(chip, c);
         chip.MouseLeftButtonDown += (sender, e) =>
@@ -765,6 +944,12 @@ public sealed class SnipToolbar : Border
                     IsHitTestVisible = false,
                 },
             };
+            string widthLabel = Properties.Resources.width_chip_name.Replace(
+                "{0}",
+                w.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                StringComparison.Ordinal);
+            chip.ToolTip = widthLabel;
+            AutomationProperties.SetName(chip, widthLabel);
             chip.MouseEnter += (sender, e) =>
             {
                 if ((double)chip.Tag != CurrentStrokeWidth)

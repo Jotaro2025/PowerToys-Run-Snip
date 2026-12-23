@@ -17,4 +17,11 @@ internal enum HotkeyBindingErrorKind
 
     /// <summary>Another Snip action already uses the same combination.</summary>
     Duplicate,
+
+    /// <summary>
+    /// The combination is reserved inside Run (Ctrl+Shift+S opens the Snip
+    /// settings from a result's context menu); registering it globally
+    /// would intercept that accelerator.
+    /// </summary>
+    Reserved,
 }

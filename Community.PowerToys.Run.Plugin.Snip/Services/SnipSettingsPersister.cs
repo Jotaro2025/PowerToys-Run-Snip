@@ -78,7 +78,7 @@ internal static class SnipSettingsPersister
     public static void SchedulePersist(IEnumerable<OptionPatch> patches, string? settingsFilePath = null)
     {
         ArgumentNullException.ThrowIfNull(patches);
-        var list = patches as IList<OptionPatch> ?? new List<OptionPatch>(patches);
+        var list = patches as List<OptionPatch> ?? new List<OptionPatch>(patches);
         InvalidateHistoryIfDisabling(list, settingsFilePath);
         string path = settingsFilePath ?? PowerToysRunSettingsPath;
         lock (QueueSync)
@@ -114,7 +114,7 @@ internal static class SnipSettingsPersister
                 // This batch is older than anything queued after the snapshot.
                 // Leave newer values pending so a later flush cannot be overwritten
                 // by this batch's values during the merge used for explicit saves.
-                if (!WritePatches(batch.Value.Values, batch.Key))
+                if (!WritePatches(batch.Value.Values, batch.Key, allowRecovery: false))
                 {
                     RestorePending(batch.Key, batch.Value);
                 }
@@ -235,7 +235,7 @@ internal static class SnipSettingsPersister
     public static bool Persist(IEnumerable<OptionPatch> patches, string? settingsFilePath = null)
     {
         ArgumentNullException.ThrowIfNull(patches);
-        var list = patches as IList<OptionPatch> ?? new List<OptionPatch>(patches);
+        var list = patches as List<OptionPatch> ?? new List<OptionPatch>(patches);
         if (list.Count == 0)
         {
             return false;
@@ -313,7 +313,7 @@ internal static class SnipSettingsPersister
                 return new PersistedHistoryState(false, null, false);
             }
 
-            var root = JsonNode.Parse(File.ReadAllText(settingsFilePath).Trim('\0')) as JsonObject;
+            var root = ReadSettingsText(settingsFilePath) is { } text ? TryParseRoot(text) : null;
             var plugins = root == null ? null : FindArray(root, "plugins", "Plugins");
             if (plugins == null)
             {
@@ -494,6 +494,11 @@ internal static class SnipSettingsPersister
             OptionPatch.Bool("AutoSaveAfterCapture", settings.AutoSaveAfterCapture),
             OptionPatch.Text("FileNameTemplate", settings.FileNameTemplate ?? string.Empty),
             OptionPatch.Number("JpegQuality", Math.Clamp(settings.JpegQuality, 1, 100)),
+            OptionPatch.ComboBox("DefaultSaveFormat", (int)settings.DefaultSaveFormat),
+            OptionPatch.Bool("OpenFolderAfterSave", settings.OpenFolderAfterSave),
+            OptionPatch.Number("GifFrameIntervalMs", Math.Clamp(settings.GifFrameIntervalMs, 20, 1000)),
+            OptionPatch.Number("GifMaxDimension", Math.Clamp(settings.GifMaxDimension, 240, 2560)),
+            OptionPatch.Number("GifMaxFrames", Math.Clamp(settings.GifMaxFrames, 10, 600)),
             OptionPatch.Bool(HistoryEnabledKey, settings.HistoryEnabled),
 
             // Settings-window save = explicit choice from now on: the
@@ -571,7 +576,7 @@ internal static class SnipSettingsPersister
                 merged[patch.Key] = patch;
             }
 
-            bool saved = WritePatches(merged.Values, settingsFilePath);
+            bool saved = WritePatches(merged.Values, settingsFilePath, allowRecovery: true);
             if (!saved && queued != null)
             {
                 RestorePending(settingsFilePath, queued);
@@ -598,11 +603,27 @@ internal static class SnipSettingsPersister
         }
     }
 
-    private static bool WritePatches(IEnumerable<OptionPatch> patches, string settingsFilePath)
+    // A settings.json larger than this is not a plausible PowerToys Run
+    // settings file; treat it as corrupt instead of loading it whole.
+    private const long MaxSettingsFileBytes = 16L * 1024 * 1024;
+
+    /// <summary>Last-good copy kept next to settings.json for corrupt recovery.</summary>
+    internal static string BackupPath(string settingsFilePath) => settingsFilePath + ".snip.bak";
+
+    private static bool WritePatches(
+        IEnumerable<OptionPatch> patches,
+        string settingsFilePath,
+        bool allowRecovery)
     {
+        var list = patches as List<OptionPatch> ?? new List<OptionPatch>(patches);
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            if (TryPatchOnce(patches, settingsFilePath))
+            // Recovery (quarantining a corrupt file) only on the last
+            // attempt of an explicit save: a transient torn read while the
+            // host itself is writing must not be mistaken for corruption,
+            // and background queued patches never destroy the file — they
+            // stay pending for the next flush instead.
+            if (TryPatchOnce(list, settingsFilePath, allowRecovery && attempt == 2))
             {
                 return true;
             }
@@ -611,9 +632,11 @@ internal static class SnipSettingsPersister
         return false;
     }
 
-    private static bool TryPatchOnce(IEnumerable<OptionPatch> patches, string settingsFilePath)
+    private static bool TryPatchOnce(
+        IReadOnlyList<OptionPatch> patches,
+        string settingsFilePath,
+        bool allowRecovery)
     {
-        string tmp = settingsFilePath + ".snip." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             if (!File.Exists(settingsFilePath))
@@ -624,38 +647,64 @@ internal static class SnipSettingsPersister
                 return false;
             }
 
-            var original = File.ReadAllText(settingsFilePath);
-            var root = JsonNode.Parse(original.Trim('\0')) as JsonObject;
-            if (root == null)
+            string? original = ReadSettingsText(settingsFilePath);
+            JsonObject? root = original == null ? null : TryParseRoot(original);
+            if (root == null || FindPlugin(root) == null)
             {
-                return false;
-            }
-
-            var plugins = FindArray(root, "plugins", "Plugins");
-            if (plugins == null)
-            {
-                return false;
-            }
-
-            JsonObject? pluginObj = null;
-            foreach (var node in plugins)
-            {
-                if (node is not JsonObject po)
+                // Unparseable, oversized, or no plugin entry. A missing
+                // plugin entry in an otherwise valid file is the host not
+                // having written us yet — not corruption — unless the file
+                // does not parse at all.
+                if (root != null || !allowRecovery)
                 {
-                    continue;
+                    if (root == null)
+                    {
+                        Log.Warn(
+                            "Snip settings persist: settings.json is corrupt; leaving it untouched.",
+                            typeof(SnipSettingsPersister));
+                    }
+                    else
+                    {
+                        Log.Info("Snip settings persist: plugin entry not in settings.json yet.", typeof(SnipSettingsPersister));
+                    }
+
+                    return false;
                 }
 
-                var id = GetString(po, "id", "Id");
-                if (string.Equals(id, PluginId, StringComparison.OrdinalIgnoreCase))
-                {
-                    pluginObj = po;
-                    break;
-                }
+                return RecoverCorruptSettings(patches, settingsFilePath, original);
             }
 
+            return WritePatchedRoot(patches, settingsFilePath, root, original!);
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip settings persist to settings.json failed: {ex.Message}", ex, typeof(SnipSettingsPersister));
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Applies patches to <paramref name="root"/> and atomically replaces
+    /// settings.json. TOCTOU-safe against the host saving concurrently:
+    /// <see cref="File.Replace(string, string, string)"/> hands back the
+    /// destination content as of the replace instant in the backup file;
+    /// if that differs from what we based our edit on, the host wrote in
+    /// the window and the patches are rebased onto the host's version
+    /// instead of silently overwriting it. The backup doubles as the
+    /// last-good copy for corrupt recovery.
+    /// </summary>
+    private static bool WritePatchedRoot(
+        IReadOnlyList<OptionPatch> patches,
+        string settingsFilePath,
+        JsonObject root,
+        string original)
+    {
+        string backup = BackupPath(settingsFilePath);
+        for (int rebase = 0; rebase < 5; rebase++)
+        {
+            var pluginObj = FindPlugin(root);
             if (pluginObj == null)
             {
-                Log.Info("Snip settings persist: plugin entry not in settings.json yet.", typeof(SnipSettingsPersister));
                 return false;
             }
 
@@ -668,36 +717,223 @@ internal static class SnipSettingsPersister
 
             foreach (var patch in patches)
             {
-                if (string.IsNullOrWhiteSpace(patch.Key))
+                if (!string.IsNullOrWhiteSpace(patch.Key))
                 {
+                    UpsertOption(options, patch);
+                }
+            }
+
+            string written = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            string tmp = settingsFilePath + ".snip." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                WriteTextFlushed(tmp, written);
+
+                // Cheap pre-check: rebase before replacing when the host
+                // already saved a newer version.
+                string? current = ReadSettingsText(settingsFilePath);
+                if (!string.Equals(original, current, StringComparison.Ordinal))
+                {
+                    if (current == null || TryParseRoot(current) is not { } currentRoot)
+                    {
+                        return false;
+                    }
+
+                    root = currentRoot;
+                    original = current;
                     continue;
                 }
 
+                File.Replace(tmp, settingsFilePath, backup);
+
+                // The backup is the destination as of the replace instant.
+                // Equal to our base: nobody raced us. Different: the host
+                // saved between the pre-check and the replace — rebase
+                // the patches onto the host version now in the backup.
+                string? replaced = ReadSettingsText(backup);
+                if (string.Equals(original, replaced, StringComparison.Ordinal))
+                {
+                    Log.Info("Snip settings persisted to PowerToys Run settings.json", typeof(SnipSettingsPersister));
+                    return true;
+                }
+
+                if (replaced == null || TryParseRoot(replaced) is not { } hostRoot)
+                {
+                    return false;
+                }
+
+                root = hostRoot;
+                original = replaced;
+            }
+            finally
+            {
+                TryDelete(tmp);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Corrupt settings.json recovery for an explicit save: the corrupt
+    /// file is quarantined next to the original (never deleted), then the
+    /// last-good backup — or, without one, a minimal default document
+    /// containing only this plugin — is patched and put in place. The
+    /// content must be stable across a re-read first, so a host write in
+    /// flight is not quarantined.
+    /// </summary>
+    private static bool RecoverCorruptSettings(
+        IReadOnlyList<OptionPatch> patches,
+        string settingsFilePath,
+        string? corruptText)
+    {
+        Thread.Sleep(50);
+        string? reread = ReadSettingsText(settingsFilePath);
+        if (!string.Equals(corruptText, reread, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string quarantine = settingsFilePath
+            + ".corrupt-"
+            + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture)
+            + "-"
+            + Guid.NewGuid().ToString("N")[..8]
+            + ".bak";
+
+        JsonObject? root = null;
+        string? backupText = ReadSettingsText(BackupPath(settingsFilePath));
+        if (backupText != null)
+        {
+            root = TryParseRoot(backupText);
+            if (root != null && FindPlugin(root) == null)
+            {
+                root = null;
+            }
+        }
+
+        root ??= new JsonObject
+        {
+            ["plugins"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["Id"] = PluginId,
+                    ["AdditionalOptions"] = new JsonArray(),
+                },
+            },
+        };
+
+        var pluginObj = FindPlugin(root)!;
+        var options = FindArray(pluginObj, "additionalOptions", "AdditionalOptions");
+        if (options == null)
+        {
+            options = new JsonArray();
+            pluginObj["AdditionalOptions"] = options;
+        }
+
+        foreach (var patch in patches)
+        {
+            if (!string.IsNullOrWhiteSpace(patch.Key))
+            {
                 UpsertOption(options, patch);
             }
+        }
 
-            var written = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(tmp, written);
+        string written = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        string tmp = settingsFilePath + ".snip." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            WriteTextFlushed(tmp, written);
 
-            // Rebase the patches if the host saved while we were preparing this version.
-            if (!string.Equals(original, File.ReadAllText(settingsFilePath), StringComparison.Ordinal))
+            // Move the corrupt file aside (preserved for manual recovery),
+            // then move the recovered document in. If the host recreated
+            // settings.json in between, the second move fails and the
+            // outer retry re-reads the new file instead of clobbering it.
+            File.Move(settingsFilePath, quarantine);
+            try
             {
-                return false;
+                File.Move(tmp, settingsFilePath);
+            }
+            catch
+            {
+                // Put the corrupt file back rather than leave no file.
+                try
+                {
+                    File.Move(quarantine, settingsFilePath);
+                }
+                catch (Exception restoreEx) when (restoreEx is IOException or UnauthorizedAccessException)
+                {
+                    Log.Warn(
+                        $"Snip settings recovery could not restore corrupt file; it remains at {quarantine}: {restoreEx.Message}",
+                        typeof(SnipSettingsPersister));
+                }
+
+                throw;
             }
 
-            File.Replace(tmp, settingsFilePath, destinationBackupFileName: null);
-            Log.Info("Snip settings persisted to PowerToys Run settings.json", typeof(SnipSettingsPersister));
+            Log.Warn(
+                $"Snip settings.json was corrupt; quarantined to {quarantine} and recovered from {(backupText != null ? "last-good backup" : "defaults")}.",
+                typeof(SnipSettingsPersister));
             return true;
-        }
-        catch (Exception ex)
-        {
-            Log.Exception($"Snip settings persist to settings.json failed: {ex.Message}", ex, typeof(SnipSettingsPersister));
-            return false;
         }
         finally
         {
             TryDelete(tmp);
         }
+    }
+
+    private static JsonObject? FindPlugin(JsonObject root)
+    {
+        var plugins = FindArray(root, "plugins", "Plugins");
+        if (plugins == null)
+        {
+            return null;
+        }
+
+        foreach (var node in plugins)
+        {
+            if (node is JsonObject po
+                && string.Equals(GetString(po, "id", "Id"), PluginId, StringComparison.OrdinalIgnoreCase))
+            {
+                return po;
+            }
+        }
+
+        return null;
+    }
+
+    private static JsonObject? TryParseRoot(string text)
+    {
+        try
+        {
+            return JsonNode.Parse(text.Trim('\0')) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>File text, or null when missing/oversized (treated as corrupt).</summary>
+    private static string? ReadSettingsText(string path)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length > MaxSettingsFileBytes)
+        {
+            return null;
+        }
+
+        return File.ReadAllText(path);
+    }
+
+    private static void WriteTextFlushed(string path, string text)
+    {
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var writer = new StreamWriter(stream);
+        writer.Write(text);
+        writer.Flush();
+        stream.Flush(flushToDisk: true);
     }
 
     private static void UpsertOption(JsonArray options, OptionPatch patch)

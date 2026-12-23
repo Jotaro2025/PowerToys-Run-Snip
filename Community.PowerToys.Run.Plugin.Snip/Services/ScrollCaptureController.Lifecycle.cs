@@ -146,6 +146,7 @@ public sealed partial class ScrollCaptureController
         _stitchingOverlayActive = true;
         _stoppedPending = false;
         WriteableBitmap? resultBitmap = null;
+        bool streamingStarted = false;
         try
         {
             ShowOverlay();
@@ -169,15 +170,59 @@ public sealed partial class ScrollCaptureController
                     ? OrderTilesForStitch(_alignments, _scrollUp)
                     : null;
                 SnipVerbose.Scroll($"[scroll] stitching {tilesCopy.Length} raw tile(s) — cachedAlignments={alignmentsCopy != null}");
-                using var stitchResult = await Task.Run(() => ScrollStitcher.Stitch(tilesCopy, alignmentsCopy!)).ConfigureAwait(true);
-                resultBitmap = await _dispatcher.InvokeAsync(stitchResult.ToWriteableBitmap).Task.ConfigureAwait(true);
-                SnipVerbose.Scroll($"[scroll] stitch complete — {tilesCopy.Length} tiles → h={resultBitmap.PixelHeight} truncated={stitchResult.Truncated}");
+
+                // Stream tile rows straight into the destination bitmap and
+                // release each tile as it is consumed. The old path held
+                // retained tiles (≤256 MB) + a full stitch buffer + the
+                // bitmap copy at once (~1 GB peak in the host process); now
+                // the peak is tiles-remaining + bitmap and shrinks per tile.
+                // Planning (alignment) still runs on the thread pool; each
+                // tile copy is one dispatcher hop, which also yields the UI
+                // between tiles.
+                var plan = await Task.Run(
+                    () => ScrollStitcher.PlanStitch(tilesCopy, alignmentsCopy))
+                    .ConfigureAwait(true);
+                resultBitmap = await _dispatcher.InvokeAsync(
+                    () => new WriteableBitmap(
+                        plan.Width,
+                        plan.TotalHeight,
+                        96,
+                        96,
+                        PixelFormats.Bgra32,
+                        null)).Task.ConfigureAwait(true);
+                streamingStarted = true;
+                for (int i = 0; i < tilesCopy.Length; i++)
+                {
+                    if (_discarding)
+                    {
+                        resultBitmap = await _dispatcher.InvokeAsync(EmptyTile)
+                            .Task.ConfigureAwait(true);
+                        break;
+                    }
+
+                    var tile = tilesCopy[i];
+                    var offset = plan.Offsets[i];
+                    var dest = resultBitmap;
+                    await _dispatcher.InvokeAsync(
+                        () => ScrollStitcher.CopyTileRowsToWriteableBitmap(tile, offset, dest))
+                        .Task.ConfigureAwait(true);
+
+                    // Consumed: release now instead of at DisposeTiles so the
+                    // retained set shrinks while the bitmap grows.
+                    tile.Dispose();
+                }
+
+                SnipVerbose.Scroll($"[scroll] stitch complete — {tilesCopy.Length} tiles → h={resultBitmap.PixelHeight} truncated={plan.Truncated}");
             }
         }
         catch (Exception ex)
         {
             Log.Exception($"Snip scroll stitch failed: {ex.Message}", ex, typeof(ScrollCaptureController));
-            if (_tiles.Count > 0)
+
+            // Once streaming has consumed (disposed) tiles, the first-tile
+            // fallback is no longer available; planning/allocation failures
+            // happen before that and still fall back.
+            if (!streamingStarted && _tiles.Count > 0)
             {
                 var fallback = _tiles[0];
                 resultBitmap = await _dispatcher.InvokeAsync(fallback.ToWriteableBitmap).Task.ConfigureAwait(true);

@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -45,6 +45,8 @@ public sealed class ScreenshotHistoryWindow : Window
     private readonly Dictionary<string, BitmapSource?> _thumbnailCache = new(StringComparer.Ordinal);
     private readonly object _thumbnailCacheGate = new();
 
+    private readonly TextBox _searchBox = new TextBox();
+    private volatile string _searchQuery = string.Empty;
     private SnipSettings _settings;
     private Action<string, string> _notify;
     private int _refreshGeneration;
@@ -79,6 +81,7 @@ public sealed class ScreenshotHistoryWindow : Window
 
         var root = new Grid { Margin = new Thickness(14) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
@@ -98,18 +101,45 @@ public sealed class ScreenshotHistoryWindow : Window
         Grid.SetRow(header, 0);
         root.Children.Add(header);
 
+        // Keyword search over date / size / source (ScreenshotHistoryFilter).
+        var searchRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var searchLabel = new TextBlock
+        {
+            Text = Properties.Resources.history_search_label,
+            Foreground = _theme.TextSecondary,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        DockPanel.SetDock(searchLabel, Dock.Left);
+        searchRow.Children.Add(searchLabel);
+        _searchBox.ToolTip = Properties.Resources.history_search_hint;
+        System.Windows.Automation.AutomationProperties.SetName(
+            _searchBox,
+            Properties.Resources.history_search_label);
+        _searchBox.TextChanged += (_, _) =>
+        {
+            _searchQuery = _searchBox.Text;
+            SafeFireAndForget.Run(
+                () => RefreshAsync(),
+                "ScreenshotHistoryWindow.RefreshAsync (search)",
+                typeof(ScreenshotHistoryWindow));
+        };
+        searchRow.Children.Add(_searchBox);
+        Grid.SetRow(searchRow, 1);
+        root.Children.Add(searchRow);
+
         var scroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = _list,
         };
-        Grid.SetRow(scroll, 1);
+        Grid.SetRow(scroll, 2);
         root.Children.Add(scroll);
 
         _status.Foreground = _theme.TextSecondary;
         _status.Margin = new Thickness(0, 8, 0, 0);
         _status.TextWrapping = TextWrapping.Wrap;
-        Grid.SetRow(_status, 2);
+        Grid.SetRow(_status, 3);
         root.Children.Add(_status);
 
         Content = root;
@@ -187,7 +217,9 @@ public sealed class ScreenshotHistoryWindow : Window
         var refresh = await Task.Run(() =>
         {
             var store = ScreenshotHistoryStore.Default;
-            var entries = store.List();
+            var allEntries = store.List();
+            string query = _searchQuery;
+            var entries = ScreenshotHistoryFilter.Filter(allEntries, query, DateTimeOffset.Now);
 
             // Settle the legacy history-default migration so the status
             // line reflects the resolved opt-in state, not a stale
@@ -197,16 +229,17 @@ public sealed class ScreenshotHistoryWindow : Window
             // sweep) just to count them again.
             SnipSettingsPersister.MigrateLegacyHistoryDefault(
                 _settings,
-                () => entries.Count > 0);
+                () => allEntries.Count > 0);
 
             // Loaded, Activated, and re-activation each trigger a refresh;
             // when the listed entries and the status inputs are unchanged,
             // the displayed rows are already correct — skip re-decoding
             // thumbnails and rebuilding every row.
-            string signature = BuildRefreshSignature(entries, _settings.HistoryEnabled, _settings.UiLanguage);
+            string signature = BuildRefreshSignature(entries, _settings.HistoryEnabled, _settings.UiLanguage)
+                + "|" + query + "|" + allEntries.Count.ToString(CultureInfo.InvariantCulture);
             if (signature == _lastRefreshSignature)
             {
-                return ((string Signature, List<(ScreenshotHistoryEntry Entry, BitmapSource? Thumbnail)> Rows)?)null;
+                return ((string Signature, int TotalCount, List<(ScreenshotHistoryEntry Entry, BitmapSource? Thumbnail)> Rows)?)null;
             }
 
             var rows = new List<(ScreenshotHistoryEntry Entry, BitmapSource? Thumbnail)>(entries.Count);
@@ -215,8 +248,8 @@ public sealed class ScreenshotHistoryWindow : Window
                 rows.Add((entry, GetOrDecodeThumbnail(store, entry.Id)));
             }
 
-            PruneThumbnailCache(entries);
-            return (signature, rows);
+            PruneThumbnailCache(allEntries);
+            return (signature, allEntries.Count, rows);
         }).ConfigureAwait(true);
 
         if (refresh == null || generation != _refreshGeneration || !IsLoaded)
@@ -224,14 +257,16 @@ public sealed class ScreenshotHistoryWindow : Window
             return;
         }
 
-        var (appliedSignature, rows) = refresh.Value;
+        var (appliedSignature, totalCount, rows) = refresh.Value;
         _lastRefreshSignature = appliedSignature;
         _list.Children.Clear();
         if (rows.Count == 0)
         {
             _list.Children.Add(new TextBlock
             {
-                Text = Properties.Resources.history_empty,
+                Text = totalCount == 0
+                    ? Properties.Resources.history_empty
+                    : Properties.Resources.history_no_matches,
                 Foreground = _theme.TextSecondary,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(4, 12, 4, 0),
@@ -361,12 +396,14 @@ public sealed class ScreenshotHistoryWindow : Window
         var dialog = new Microsoft.Win32.SaveFileDialog
         {
             Title = Properties.Resources.save_dialog_title,
-            DefaultExt = ".png",
+            DefaultExt = PngEncoder.ExtensionFor(_settings.DefaultSaveFormat),
             FileName = ScreenshotFileSaver.BuildFileName(
                 _settings.FileNameTemplate,
                 entry.PixelWidth,
-                entry.PixelHeight),
+                entry.PixelHeight,
+                PngEncoder.ExtensionFor(_settings.DefaultSaveFormat)),
             Filter = Properties.Resources.save_dialog_filter,
+            FilterIndex = PngEncoder.SaveDialogFilterIndex(_settings.DefaultSaveFormat),
             AddExtension = true,
             OverwritePrompt = true,
         };
@@ -406,6 +443,7 @@ public sealed class ScreenshotHistoryWindow : Window
         }
 
         _notify(Properties.Resources.msg_saved, path);
+        ScreenshotFileSaver.MaybeOpenFolderAfterSave(_settings, path);
     }
 
     private async Task PinEntryAsync(ScreenshotHistoryEntry entry)

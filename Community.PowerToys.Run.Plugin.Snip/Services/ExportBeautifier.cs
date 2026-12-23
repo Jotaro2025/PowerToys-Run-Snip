@@ -188,22 +188,12 @@ public static class ExportBeautifier
 
     /// <summary>
     /// Returns a frozen snapshot safe to read off the calling thread without
-    /// ever freezing the caller's bitmap: <see cref="Freezable.Freeze"/>
-    /// cascades through chained sources (a <see cref="CroppedBitmap"/> over
-    /// the editor's live <see cref="WriteableBitmap"/>), after which the
-    /// editor's next <see cref="WriteableBitmap.Lock"/> would throw. Cloning
-    /// first decouples the chain, so freezing the clone leaves the caller's
-    /// source untouched. Already-frozen inputs are returned as-is.
+    /// ever freezing the caller's bitmap. Materializing copies only this
+    /// bitmap's own pixels; <see cref="Freezable.Clone"/> would deep-copy
+    /// the whole chained source (a crop over the editor's live full-desktop
+    /// bitmap) on the UI thread. Already-frozen inputs are returned as-is,
+    /// which is the normal export path (selection materialized once).
     /// </summary>
     private static BitmapSource FreezeSnapshot(BitmapSource bitmap)
-    {
-        if (bitmap.IsFrozen)
-        {
-            return bitmap;
-        }
-
-        var clone = bitmap.Clone();
-        clone.Freeze();
-        return clone;
-    }
+        => bitmap.IsFrozen ? bitmap : BitmapPreview.MaterializeFrozen(bitmap);
 }
