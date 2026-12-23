@@ -447,13 +447,16 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             // HyMT2Sharp loads the GGUF and runs inference synchronously on the calling
             // thread; on the UI dispatcher that froze the busy animation and the progress
             // bar for the whole model load / generation. Progress<T> still marshals back.
+            string? warningText = null;
             var translations = await Task.Run(
                 () => TranslationPipeline.TranslateAsync(
                     translator,
                     _settings,
                     sources,
                     translateProgress,
-                    token),
+                    onPartialFallback: (failed, total) =>
+                        warningText = TranslatorBatch.FormatPartialFallback(failed, total),
+                    cancellationToken: token),
                 token);
             if (_closed)
             {
@@ -476,7 +479,6 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             BuildTranslationEditors(_lines, _translations);
             await ShowFinishedImageAsync(rendered);
             UpdateActionButtons(enabled: true);
-            string? warningText = TranslatorBatch.ConsumePartialFallbackWarning();
             _status.Foreground = string.IsNullOrEmpty(warningText) ? MutedStatusBrush : WarningBrush;
             _status.Text = string.IsNullOrEmpty(warningText)
                 ? Properties.Resources.tr_status_done
@@ -934,14 +936,16 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         try
         {
             // Large frames: CopyPixels + PNG encode off UI (ClipboardService.CopyBitmapAsync).
-            await ClipboardService.CopyBitmapAsync(bmp).ConfigureAwait(true);
+            bool copied = await ClipboardService.CopyBitmapAsync(bmp).ConfigureAwait(true);
             if (_closed)
             {
                 return;
             }
 
-            _status.Foreground = SuccessBrush;
-            _status.Text = Properties.Resources.tr_image_copied;
+            _status.Foreground = copied ? SuccessBrush : ErrorBrush;
+            _status.Text = copied
+                ? Properties.Resources.tr_image_copied
+                : Properties.Resources.ocr_copy_failed;
             UpdateActionButtons(enabled: true);
         }
         catch (Exception ex)

@@ -190,7 +190,14 @@ public static class FirefoxNmtTranslatorCache
         }
         catch (Exception ex)
         {
-            Log.Exception($"Snip FirefoxNmt idle unload failed: {ex.Message}", ex, typeof(FirefoxNmtTranslatorCache));
+            try
+            {
+                Log.Exception($"Snip FirefoxNmt idle unload failed: {ex.Message}", ex, typeof(FirefoxNmtTranslatorCache));
+            }
+            catch
+            {
+                // Timer thread: logging failure must not kill the host.
+            }
         }
     }
 

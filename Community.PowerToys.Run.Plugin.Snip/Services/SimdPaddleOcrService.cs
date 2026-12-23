@@ -7,7 +7,6 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -340,11 +339,15 @@ public static class SimdPaddleOcrService
                 ExtractCharBoxes(line)));
         }
 
-        // Reading order: top-to-bottom, then left-to-right.
-        return lines
-            .OrderBy(l => l.Box.Top)
-            .ThenBy(l => l.Box.Left)
-            .ToList();
+        // Reading order: top-to-bottom, then left-to-right. In-place sort
+        // (stable for equal keys via the original index tiebreak is not
+        // needed: identical top+left boxes are interchangeable).
+        lines.Sort(static (a, b) =>
+        {
+            int byTop = a.Box.Top.CompareTo(b.Box.Top);
+            return byTop != 0 ? byTop : a.Box.Left.CompareTo(b.Box.Left);
+        });
+        return lines;
     }
 
     /// <summary>Extracts axis-aligned character boxes from CTC alignment when available.</summary>

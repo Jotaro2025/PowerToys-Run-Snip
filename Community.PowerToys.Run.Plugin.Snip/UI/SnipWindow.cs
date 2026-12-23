@@ -96,6 +96,7 @@ public sealed partial class SnipWindow : Window
     private Rect _dragStartSelection;
     private bool _dragMovingHandle;
     private Rect? _hoveredSnapDipRect;
+    private System.Windows.Media.Brush? _lastSnapStroke;
     private Point _lastHoverDipPoint;
     private MouseEventArgs? _lastHandledMouseMove;
 

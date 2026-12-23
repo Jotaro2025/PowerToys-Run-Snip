@@ -51,27 +51,34 @@ public static class ClipboardService
     /// non-empty, clipboard PNG is taken from this buffer — no second
     /// <see cref="PngBitmapEncoder"/> pass.
     /// </param>
-    public static void CopyBitmap(BitmapSource bitmap, byte[]? pngBytes = null)
+    /// <returns>
+    /// True when at least one image format (DIB or PNG) was placed.
+    /// False when the clipboard could not be opened (another app held it
+    /// past the retry window) or every format failed — callers must not
+    /// report "copied" then, or the user pastes stale content.
+    /// </returns>
+    public static bool CopyBitmap(BitmapSource bitmap, byte[]? pngBytes = null)
     {
         ArgumentNullException.ThrowIfNull(bitmap);
 
         if (!OperatingSystem.IsWindows())
         {
-            return;
+            return false;
         }
 
         if (!TryOpenClipboard())
         {
-            return;
+            return false;
         }
 
         try
         {
             EmptyClipboard();
             PutExclusionFormats();
+            bool placed = false;
             try
             {
-                PutDib(bitmap);
+                placed = PutDib(bitmap);
             }
             catch (Exception ex)
             {
@@ -80,7 +87,8 @@ public static class ClipboardService
                 Log.Warn($"Snip clipboard DIB failed (PNG still placed): {ex.Message}", typeof(ClipboardService));
             }
 
-            PutPng(bitmap, pngBytes);
+            placed |= PutPng(bitmap, pngBytes);
+            return placed;
         }
         finally
         {
@@ -102,8 +110,7 @@ public static class ClipboardService
     /// <exception cref="InvalidOperationException">
     /// The clipboard could not be opened or the text could not be placed —
     /// same failure surface as Clipboard.SetText, so callers' existing
-    /// copy-failed handling still applies (unlike the image path, which
-    /// fails silently).
+    /// copy-failed handling still applies.
     /// </exception>
     public static void CopyText(string text)
     {
@@ -153,7 +160,7 @@ public static class ClipboardService
     /// off the UI thread for large frames, then applies CF_DIB/PNG on the caller
     /// sync context (typically STA/UI for clipboard ownership).
     /// </summary>
-    public static async Task CopyBitmapAsync(
+    public static async Task<bool> CopyBitmapAsync(
         BitmapSource bitmap,
         byte[]? pngBytes = null,
         CancellationToken cancellationToken = default)
@@ -162,7 +169,7 @@ public static class ClipboardService
 
         if (!OperatingSystem.IsWindows())
         {
-            return;
+            return false;
         }
 
         BitmapSource frozen = FreezeSnapshot(bitmap);
@@ -172,8 +179,7 @@ public static class ClipboardService
         bool alreadyHavePng = pngBytes != null && pngBytes.Length > 0;
         if (pixels < asyncPixelThreshold && alreadyHavePng)
         {
-            CopyBitmap(frozen, pngBytes);
-            return;
+            return CopyBitmap(frozen, pngBytes);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -183,7 +189,7 @@ public static class ClipboardService
 
         try
         {
-            ApplyClipboardPayload(payload);
+            return ApplyClipboardPayload(payload);
         }
         finally
         {
@@ -281,26 +287,29 @@ public static class ClipboardService
         }
     }
 
-    private static void ApplyClipboardPayload(ClipboardPayload payload)
+    private static bool ApplyClipboardPayload(ClipboardPayload payload)
     {
         if (!TryOpenClipboard())
         {
-            return;
+            return false;
         }
 
         try
         {
             EmptyClipboard();
             PutExclusionFormats();
+            bool placed = false;
             if (payload.RentedDib != null && payload.DibLength > 0)
             {
-                SetHGlobalFormat(CfDib, payload.RentedDib.AsSpan(0, payload.DibLength));
+                placed |= SetHGlobalFormat(CfDib, payload.RentedDib.AsSpan(0, payload.DibLength));
             }
 
             if (payload.Png != null && payload.Png.Length > 0)
             {
-                SetHGlobalFormat(RegisterClipboardFormat("PNG"), payload.Png.AsSpan());
+                placed |= SetHGlobalFormat(RegisterClipboardFormat("PNG"), payload.Png.AsSpan());
             }
+
+            return placed;
         }
         finally
         {
@@ -419,7 +428,7 @@ public static class ClipboardService
     /// straight into the GlobalLock buffer (flip while writing) and alpha-cleared
     /// via <see cref="Span{T}"/> — no intermediate full-frame <c>byte[]</c>.
     /// </summary>
-    private static void PutDib(BitmapSource bitmap)
+    private static bool PutDib(BitmapSource bitmap)
     {
         int w = bitmap.PixelWidth;
         int h = bitmap.PixelHeight;
@@ -431,7 +440,7 @@ public static class ClipboardService
         IntPtr hGlobal = GlobalAlloc(Win32.GmemMoveable, (uint)total);
         if (hGlobal == IntPtr.Zero)
         {
-            return;
+            return false;
         }
 
         try
@@ -440,7 +449,7 @@ public static class ClipboardService
             if (pDib == IntPtr.Zero)
             {
                 GlobalFree(hGlobal);
-                return;
+                return false;
             }
 
             try
@@ -455,7 +464,10 @@ public static class ClipboardService
             if (SetClipboardData(CfDib, hGlobal) == IntPtr.Zero)
             {
                 GlobalFree(hGlobal);
+                return false;
             }
+
+            return true;
         }
         catch
         {
@@ -519,7 +531,7 @@ public static class ClipboardService
         }
     }
 
-    private static void PutPng(BitmapSource bitmap, byte[]? existingPng)
+    private static bool PutPng(BitmapSource bitmap, byte[]? existingPng)
     {
         byte[] pngBytes;
         if (existingPng != null && existingPng.Length > 0)
@@ -535,14 +547,14 @@ public static class ClipboardService
         IntPtr hGlobal = GlobalAlloc(Win32.GmemMoveable, (uint)pngBytes.Length);
         if (hGlobal == IntPtr.Zero)
         {
-            return;
+            return false;
         }
 
         IntPtr pPng = GlobalLock(hGlobal);
         if (pPng == IntPtr.Zero)
         {
             GlobalFree(hGlobal);
-            return;
+            return false;
         }
 
         try
@@ -560,7 +572,10 @@ public static class ClipboardService
         if (SetClipboardData(RegisterClipboardFormat("PNG"), hGlobal) == IntPtr.Zero)
         {
             GlobalFree(hGlobal);
+            return false;
         }
+
+        return true;
     }
 
     /// <summary>

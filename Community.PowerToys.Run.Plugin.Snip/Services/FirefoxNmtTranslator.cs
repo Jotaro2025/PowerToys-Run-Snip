@@ -130,7 +130,24 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         string targetLanguage,
         IProgress<TranslatorProgress>? progress = null,
         CancellationToken cancellationToken = default)
-        => TranslateWithOptionsAsync(texts, fromLanguage: null, targetLanguage, isHtml: false, progress, cancellationToken);
+        => TranslateWithOptionsAsync(texts, fromLanguage: null, targetLanguage, isHtml: false, progress, cancellationToken: cancellationToken);
+
+    public Task<IReadOnlyList<string>> TranslateAsync(
+        IReadOnlyList<string> texts,
+        string targetLanguage,
+        IProgress<TranslatorProgress>? progress,
+        bool allowPartialFallback,
+        Action<IReadOnlyList<int>>? onPartialFallback,
+        CancellationToken cancellationToken)
+        => TranslateWithOptionsAsync(
+            texts,
+            fromLanguage: null,
+            targetLanguage,
+            isHtml: false,
+            progress,
+            allowPartialFallback,
+            onPartialFallback,
+            cancellationToken);
 
     /// <summary>
     /// Translates <paramref name="texts"/> with explicit optional source language and HTML preservation,
@@ -142,6 +159,8 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         string targetLanguage,
         bool isHtml = false,
         IProgress<TranslatorProgress>? progress = null,
+        bool allowPartialFallback = false,
+        Action<IReadOnlyList<int>>? onPartialFallback = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(texts);
@@ -182,6 +201,9 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
 
             int notifiedLoading = 0;
             int completed = 0;
+            int attempted = 0;
+            var failedIndices = new System.Collections.Concurrent.ConcurrentBag<int>();
+            Exception? firstFailure = null;
             bool isAuto = string.Equals(effectiveSource, "auto", StringComparison.OrdinalIgnoreCase);
             string? explicitFrom = isAuto ? null : NormalizeSourceLanguage(effectiveSource);
 
@@ -201,20 +223,52 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
                 if (!_service.ModelManager.IsLanguagePairInstalled(fromLang, toLang)
                     && Interlocked.Exchange(ref notifiedLoading, 1) == 0)
                 {
-                    ModelLoading?.Invoke(this, EventArgs.Empty);
+                    // A hint for the UI; a throwing subscriber must not
+                    // fail the translation itself.
+                    try
+                    {
+                        ModelLoading?.Invoke(this, EventArgs.Empty);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"Snip FirefoxNmt ModelLoading subscriber failed: {ex.Message}", typeof(FirefoxNmtTranslator));
+                    }
                 }
 
+                Interlocked.Increment(ref attempted);
                 try
                 {
-                    results[item.Index] = await _service
+                    string translated = await _service
                         .TranslateAsync(item.Text, fromLang, toLang, isHtml: isHtml, cancellationToken)
                         .ConfigureAwait(false);
+                    if (allowPartialFallback && string.IsNullOrWhiteSpace(translated))
+                    {
+                        throw new TranslatorException(
+                            Properties.Resources.tr_err_firefox_nmt_failed.Replace(
+                                "{0}",
+                                "empty translation",
+                                StringComparison.Ordinal));
+                    }
+
+                    results[item.Index] = translated;
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException and not TranslatorException)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    throw new TranslatorException(
+                    var failure = ex as TranslatorException ?? new TranslatorException(
                         Properties.Resources.tr_err_firefox_nmt_failed.Replace("{0}", ex.Message, StringComparison.Ordinal),
                         ex);
+                    if (!allowPartialFallback)
+                    {
+                        throw failure;
+                    }
+
+                    // Keep the original line; the batch as a whole only
+                    // fails when every attempted line failed (checked
+                    // after WhenAll), so a broken model cannot pass as
+                    // an all-original "success".
+                    Interlocked.CompareExchange(ref firstFailure, failure, null);
+                    failedIndices.Add(item.Index);
+                    results[item.Index] = item.Text;
                 }
 
                 int count = Interlocked.Increment(ref completed);
@@ -234,6 +288,18 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
                 }
 
                 await Task.WhenAll(tasks).ConfigureAwait(false);
+            }
+
+            if (allowPartialFallback && !failedIndices.IsEmpty)
+            {
+                if (failedIndices.Count >= attempted && firstFailure != null)
+                {
+                    throw firstFailure;
+                }
+
+                var sorted = failedIndices.ToArray();
+                Array.Sort(sorted);
+                onPartialFallback?.Invoke(sorted);
             }
 
             return results;

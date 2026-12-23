@@ -900,6 +900,66 @@ public class ScreenshotHistoryStoreTests
         Assert.IsFalse(ScreenshotHistoryStore.IndexContainsLegacyFingerprint("{\"Sha_256\":\"abc\"}"));
     }
 
+    [TestMethod]
+    public void SelectEvictionsSaturatedTotalStillEvictsDownToCap()
+    {
+        // MaxValue + 1 + 1 saturates; subtracting the evicted MaxValue
+        // from the saturated total must not read as "0 bytes remain".
+        var entries = new List<ScreenshotHistoryEntry>
+        {
+            MakeEntry("a", byteSize: long.MaxValue),
+            MakeEntry("b", byteSize: 1),
+            MakeEntry("c", byteSize: 1),
+        };
+
+        CollectionAssert.AreEqual(
+            new[] { "a", "b" },
+            ScreenshotHistoryStore.SelectEvictions(entries, maxEntries: 50, maxTotalBytes: 1).ToArray());
+    }
+
+    [TestMethod]
+    public void TotalByteSizeSaturatesInsteadOfOverflowing()
+    {
+        var huge = MakeEntry("a", byteSize: long.MaxValue) with { ThumbnailByteSize = 1 };
+        Assert.AreEqual(long.MaxValue, huge.TotalByteSize);
+
+        var entries = new List<ScreenshotHistoryEntry> { huge, MakeEntry("b", byteSize: 60) };
+        CollectionAssert.AreEqual(
+            new[] { "a" },
+            ScreenshotHistoryStore.SelectEvictions(entries, maxEntries: 50, maxTotalBytes: 100).ToArray());
+    }
+
+    [TestMethod]
+    public void ListWithLockedIndexDoesNotSweepHistoryFiles()
+    {
+        var entry = AddEntry(7, DateTimeOffset.UtcNow);
+        string indexPath = Path.Combine(_directory, "index.json");
+
+        using (new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.HasCount(0, _store.List(), "locked index reads as empty");
+            Assert.IsTrue(
+                File.Exists(Path.Combine(_directory, entry.Id + ".img")),
+                "a transient index lock must not sweep history files");
+            Assert.IsTrue(File.Exists(Path.Combine(_directory, entry.Id + ".thumb")));
+        }
+
+        var recovered = _store.List();
+        Assert.HasCount(1, recovered, "history recovers once the lock is gone");
+        Assert.AreEqual(entry.Id, recovered[0].Id);
+    }
+
+    [TestMethod]
+    public void ListWithNullIndexEntryDoesNotThrow()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            Path.Combine(_directory, "index.json"),
+            "{\"Version\":1,\"Generation\":0,\"Entries\":[null]}");
+
+        Assert.HasCount(0, _store.List());
+    }
+
     private static ScreenshotHistoryEntry MakeEntry(string id, long byteSize) => new ScreenshotHistoryEntry
     {
         Id = id,

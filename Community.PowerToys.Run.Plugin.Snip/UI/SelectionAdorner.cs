@@ -72,6 +72,8 @@ public sealed class SelectionAdorner
     private readonly Border _labelHost;
     private readonly TextBlock _sizeLabel;
     private readonly Dictionary<HandleKind, Rectangle> _handles = new();
+    private string _labelText = string.Empty;
+    private Size _labelSize;
 
     public SelectionAdorner(Canvas host)
     {
@@ -216,9 +218,19 @@ public sealed class SelectionAdorner
         Canvas.SetLeft(_glowInner, s.X - 3);
         Canvas.SetTop(_glowInner, s.Y - 3);
 
-        _sizeLabel.Text = $"{(int)s.Width} x {(int)s.Height}";
-        _labelHost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var ls = _labelHost.DesiredSize;
+        // Dragging within the same integer size (or moving the selection)
+        // leaves the label text unchanged: reuse the measured size instead
+        // of re-measuring the label host on every mouse move.
+        string labelText = $"{(int)s.Width} x {(int)s.Height}";
+        if (!string.Equals(labelText, _labelText, StringComparison.Ordinal))
+        {
+            _labelText = labelText;
+            _sizeLabel.Text = labelText;
+            _labelHost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _labelSize = _labelHost.DesiredSize;
+        }
+
+        var ls = _labelSize;
         double labelY = s.Y - ls.Height - 2;
         if (labelY < 0)
         {

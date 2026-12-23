@@ -326,7 +326,15 @@ public sealed class SnipSettings
         };
     }
 
-    /// <summary>Copies every option from <paramref name="other"/> into this instance.</summary>
+    /// <summary>
+    /// Copies every user option from <paramref name="other"/> into this
+    /// instance. The hidden editor-owned options
+    /// (<see cref="RecentColors"/>, <see cref="LastSelection"/>) are
+    /// deliberately excluded: this is the settings-window draft applying
+    /// back into the live settings, and a draft snapshot from when the
+    /// window opened must not roll back colors picked or a selection
+    /// captured since. <see cref="Clone"/> copies them (it snapshots).
+    /// </summary>
     public void CopyFrom(SnipSettings other)
     {
         ArgumentNullException.ThrowIfNull(other);
@@ -374,6 +382,5 @@ public sealed class SnipSettings
         BeautifyCornerRadius = other.BeautifyCornerRadius;
         BeautifyShadow = other.BeautifyShadow;
         BeautifyBackgroundColorHex = other.BeautifyBackgroundColorHex;
-        LastSelection = other.LastSelection;
     }
 }

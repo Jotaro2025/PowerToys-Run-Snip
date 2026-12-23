@@ -110,16 +110,24 @@ public sealed partial class AnnotationCanvas
 
         // Committed mosaics are immutable: cache the rendered region and skip the
         // pixel work on every later render pass. Drag previews stay on the shared
-        // scratch overlay because their rect shrinks/grows continuously.
-        StrongBox<WriteableBitmap>? box = null;
-        if (!preview
-            && _mosaicCache.TryGetValue(m, out box)
-            && box?.Value is WriteableBitmap cached
-            && cached.PixelWidth == regionW
-            && cached.PixelHeight == regionH)
+        // scratch overlay because their rect shrinks/grows continuously. The
+        // source bitmap/origin/block size are part of the key: scroll capture
+        // can swap SourceBitmap under the same annotation instance.
+        StrongBox<CachedMosaic>? box = null;
+        if (!preview && _mosaicCache.TryGetValue(m, out box))
         {
-            dc.DrawImage(cached, dest);
-            return;
+            var cached = box.Value;
+            if (ReferenceEquals(cached.Source, src)
+                && cached.OriginX == x0
+                && cached.OriginY == y0
+                && cached.BlockSize == bs
+                && cached.Effect == m.Effect
+                && cached.Bitmap.PixelWidth == regionW
+                && cached.Bitmap.PixelHeight == regionH)
+            {
+                dc.DrawImage(cached.Bitmap, dest);
+                return;
+            }
         }
 
         WriteableBitmap target;
@@ -130,15 +138,13 @@ public sealed partial class AnnotationCanvas
         }
         else
         {
-            box ??= new StrongBox<WriteableBitmap>();
-            WriteableBitmap? existingTarget = box.Value;
+            WriteableBitmap? existingTarget = box?.Value.Bitmap;
             if (existingTarget == null
                 || existingTarget.PixelWidth != regionW
                 || existingTarget.PixelHeight != regionH
                 || existingTarget.Format != PixelFormats.Bgra32)
             {
                 target = new WriteableBitmap(regionW, regionH, 96, 96, PixelFormats.Bgra32, null);
-                box.Value = target;
             }
             else
             {
@@ -202,6 +208,18 @@ public sealed partial class AnnotationCanvas
         }
         else
         {
+            // Publish only after the pixels are filled, so a failed fill
+            // cannot leave a blank bitmap cached as a valid render.
+            var entry = new CachedMosaic(src, x0, y0, bs, m.Effect, target);
+            if (box == null)
+            {
+                _mosaicCache.Add(m, new StrongBox<CachedMosaic>(entry));
+            }
+            else
+            {
+                box.Value = entry;
+            }
+
             dc.DrawImage(target, dest);
         }
     }

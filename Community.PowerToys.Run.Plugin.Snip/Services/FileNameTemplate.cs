@@ -119,17 +119,17 @@ public static partial class FileNameTemplate
         string result = builder.ToString().Trim().TrimEnd('.', ' ');
         foreach (string ext in KnownExtensions)
         {
-            if (result.EndsWith(ext, StringComparison.OrdinalIgnoreCase) && result.Length > ext.Length)
+            if (result.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
             {
+                // A name that is only an extension (".png") has no base
+                // name at all: strip it to empty so Expand falls back to
+                // the default instead of producing ".png.png".
                 result = result[..^ext.Length].TrimEnd('.', ' ');
                 break;
             }
         }
 
-        if (result.Length > MaxBaseNameLength)
-        {
-            result = result[..MaxBaseNameLength].TrimEnd('.', ' ');
-        }
+        result = Truncate(result, MaxBaseNameLength);
 
         // Reserved device names apply to the part before the first dot.
         string head = result.Split('.')[0];
@@ -137,12 +137,32 @@ public static partial class FileNameTemplate
         {
             if (head.Equals(reserved, StringComparison.OrdinalIgnoreCase))
             {
-                result = "_" + result;
+                // Prefix within the cap, not on top of it.
+                result = "_" + Truncate(result, MaxBaseNameLength - 1);
                 break;
             }
         }
 
         return result;
+    }
+
+    private static string Truncate(string value, int maxLength)
+    {
+        if (value.Length <= maxLength)
+        {
+            return value.TrimEnd('.', ' ');
+        }
+
+        int length = maxLength;
+
+        // Never split a surrogate pair: a lone surrogate is not a valid
+        // file-name character on Windows.
+        if (char.IsHighSurrogate(value[length - 1]))
+        {
+            length--;
+        }
+
+        return value[..length].TrimEnd('.', ' ');
     }
 
     private static string ExpandDefault(DateTime now)

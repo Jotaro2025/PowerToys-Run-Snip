@@ -23,6 +23,15 @@ internal sealed class FluentSettingsTheme
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwcpRound = 2;
 
+    // Control templates are identical for every control of a kind under one
+    // theme, but each is built by XamlReader.Parse. Cache one per kind per
+    // theme instance instead of parsing ~60 times to open the settings page;
+    // ControlTemplate is designed for sharing, trigger state is per control.
+    private ControlTemplate? _toggleTemplate;
+    private ControlTemplate? _textBoxTemplate;
+    private ControlTemplate? _primaryButtonTemplate;
+    private ControlTemplate? _secondaryButtonTemplate;
+
     private FluentSettingsTheme(bool isDark)
     {
         IsDark = isDark;
@@ -192,7 +201,7 @@ internal sealed class FluentSettingsTheme
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
             Cursor = System.Windows.Input.Cursors.Hand,
-            Template = CreateToggleTemplate(),
+            Template = _toggleTemplate ??= CreateToggleTemplate(),
         };
         if (!string.IsNullOrEmpty(accessibleName))
         {
@@ -216,7 +225,7 @@ internal sealed class FluentSettingsTheme
             CaretBrush = TextPrimary,
             BorderBrush = ControlBorder,
             BorderThickness = new Thickness(1),
-            Template = CreateTextBoxTemplate(),
+            Template = _textBoxTemplate ??= CreateTextBoxTemplate(),
         };
         return box;
     }
@@ -251,7 +260,7 @@ internal sealed class FluentSettingsTheme
             BorderBrush = Accent,
             BorderThickness = new Thickness(1),
             Cursor = System.Windows.Input.Cursors.Hand,
-            Template = CreateButtonTemplate(AccentHover, AccentPressed),
+            Template = _primaryButtonTemplate ??= CreateButtonTemplate(AccentHover, AccentPressed),
         };
 
     public Button CreateSecondaryButton(string text)
@@ -266,7 +275,7 @@ internal sealed class FluentSettingsTheme
             BorderBrush = ControlBorder,
             BorderThickness = new Thickness(1),
             Cursor = System.Windows.Input.Cursors.Hand,
-            Template = CreateButtonTemplate(ControlHoverBg, NavItemActive),
+            Template = _secondaryButtonTemplate ??= CreateButtonTemplate(ControlHoverBg, NavItemActive),
         };
 
     public Border CreateSettingsCard(params UIElement[] children)

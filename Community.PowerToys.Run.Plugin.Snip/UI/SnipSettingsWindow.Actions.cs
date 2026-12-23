@@ -78,12 +78,19 @@ public sealed partial class SnipSettingsWindow
         }
 
         UpdateLocalApiStatus();
-        UpdateTranslationCacheStatus(cleared: false);
         _fnmtModelDir.Text = _draft.FirefoxNmtModelDir ?? string.Empty;
         SelectFirefoxNmtSourceLanguage(_draft.FirefoxNmtSourceLanguage);
         _fnmtOfflineMode.IsChecked = _draft.FirefoxNmtOfflineMode;
         _fnmtIdleUnload.Text = _draft.FirefoxNmtIdleUnloadMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        RefreshInstalledFirefoxNmtPacks();
+
+        // Translation-cache status and the installed-pack list do disk IO;
+        // they load on first visit to the translate page (or now, when a
+        // language-switch rebuild happens while that page is showing).
+        _draftLoadedIntoUi = true;
+        if (_selectedPageIndex == TranslatePageIndex)
+        {
+            EnsureTranslatePageData();
+        }
     }
 
     /// <summary>Live preview of the file-name template at a sample 1920x1080 size.</summary>
@@ -139,6 +146,19 @@ public sealed partial class SnipSettingsWindow
         // not resurrect the local API past teardown.
         LocalTranslationApi.TryApplyUnlessStopped(_target);
         UpdateLocalApiStatus();
+
+        // Apply must take effect now (hotkey registration, idle unload,
+        // verbose logging, update check), not only when the dialog later
+        // closes with Save: Apply-then-Cancel previously persisted the
+        // settings while the running plugin kept the old hotkeys.
+        try
+        {
+            _onApplied?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip settings onApplied failed: {ex.Message}", ex, typeof(SnipSettingsWindow));
+        }
 
         if (!closeWindow)
         {

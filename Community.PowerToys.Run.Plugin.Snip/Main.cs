@@ -819,9 +819,13 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                 () => DisposeLifetimeAsync(lifetimeCts, startupTask),
                 "Main.DisposeLifetimeAsync",
                 typeof(Main));
-            LocalTranslationApi.Stop();
-            SnipSettingsPersister.FlushPending();
-            TranslationMemory.Flush();
+
+            // Each teardown step is isolated: one throwing (a stuck API
+            // stop, a flush IO error) must not skip the rest or escape
+            // into the host.
+            TryTeardown("local API stop", LocalTranslationApi.Stop);
+            TryTeardown("settings flush", SnipSettingsPersister.FlushPending);
+            TryTeardown("translation memory flush", TranslationMemory.Flush);
 
             if (_hotkeyService != null)
             {
@@ -857,10 +861,22 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             }
 
             // Release process-wide cached model weights if loaded; otherwise process exit cleans up.
-            FirefoxNmtTranslatorCache.Unload();
+            TryTeardown("Firefox NMT unload", FirefoxNmtTranslatorCache.Unload);
 
             // Release the PaddleOCR models held by the shared inference pipeline.
-            SimdPaddleOcrService.ShutdownOcr();
+            TryTeardown("PaddleOCR shutdown", SimdPaddleOcrService.ShutdownOcr);
+        }
+    }
+
+    private void TryTeardown(string name, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip teardown step '{name}' failed: {ex.Message}", ex, GetType());
         }
     }
 

@@ -225,6 +225,12 @@ public sealed class ScreenshotHistoryStore
             try
             {
                 var state = LoadIndex(persistCleanedIndex: true);
+                if (state.ReadFailed)
+                {
+                    RaiseGenerationFloor(state.Generation + 1);
+                    return false;
+                }
+
                 long next = state.Generation + 1;
                 SaveIndex(state.Entries, next);
                 RaiseGenerationFloor(next);
@@ -285,6 +291,11 @@ public sealed class ScreenshotHistoryStore
             {
                 Directory.CreateDirectory(_directory);
                 var state = LoadIndex(persistCleanedIndex: true);
+                if (state.ReadFailed)
+                {
+                    return null;
+                }
+
                 var entries = state.Entries;
                 if (expectedGeneration.HasValue
                     && (expectedGeneration.Value != state.Generation
@@ -395,6 +406,13 @@ public sealed class ScreenshotHistoryStore
             }
 
             var state = LoadIndex(persistCleanedIndex: true);
+            if (state.ReadFailed)
+            {
+                // Transient lock: report empty but touch nothing — the
+                // maintenance below would prune/sweep every real entry.
+                return [];
+            }
+
             var entries = state.Entries
                 .Where(e => File.Exists(ImagePath(e.Id)))
                 .ToList();
@@ -615,8 +633,21 @@ public sealed class ScreenshotHistoryStore
             }
 
             evict.Add(entry.Id);
-            totalBytes -= Math.Max(0, effectiveByteSize(entry));
             remaining--;
+
+            // Recompute instead of subtracting: the running total is a
+            // saturating sum, so subtracting an evicted entry from a
+            // saturated total would understate what remains (e.g.
+            // MaxValue + 1 + 1 saturates, evicting MaxValue would leave
+            // a computed 0 while 2 bytes remain over a 1-byte cap).
+            totalBytes = 0;
+            foreach (var candidate in entriesOldestFirst)
+            {
+                if (!evict.Contains(candidate.Id))
+                {
+                    totalBytes = SaturatingAdd(totalBytes, Math.Max(0, effectiveByteSize(candidate)));
+                }
+            }
         }
 
         return evict;
@@ -778,7 +809,14 @@ public sealed class ScreenshotHistoryStore
             || name.EndsWith(".tmp", StringComparison.Ordinal);
     }
 
-    private readonly record struct IndexState(List<ScreenshotHistoryEntry> Entries, long Generation);
+    // ReadFailed: the index exists but could not be read (locked/replaced
+    // mid-read). Entries is empty in that case, but callers must not treat
+    // it as an empty history: saving or sweeping based on it would wipe
+    // the real index / delete every history file over a transient lock.
+    private readonly record struct IndexState(
+        List<ScreenshotHistoryEntry> Entries,
+        long Generation,
+        bool ReadFailed = false);
 
     /// <summary>
     /// Reads the index. Legacy indexes are compatible: unknown fields (the
@@ -821,7 +859,7 @@ public sealed class ScreenshotHistoryStore
             }
 
             var entries = index.Entries
-                .Where(e => IsValidId(e.Id)
+                .Where(e => e != null && IsValidId(e.Id)
                     && IsWithinPixelLimits(e.PixelWidth, e.PixelHeight)
                     && e.ByteSize >= 0
                     && e.ThumbnailByteSize >= 0)
@@ -858,7 +896,7 @@ public sealed class ScreenshotHistoryStore
             // Possibly transient (locked/replaced mid-read): never rewrite
             // anything based on a failed read.
             Log.Warn($"Snip history index unreadable, starting empty: {ex.Message}", typeof(ScreenshotHistoryStore));
-            return new IndexState([], Interlocked.Read(ref _generationFloor));
+            return new IndexState([], Interlocked.Read(ref _generationFloor), ReadFailed: true);
         }
     }
 

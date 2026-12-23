@@ -45,7 +45,33 @@ internal static class SnipSettingsPersister
     private static readonly object WriteSync = new();
     private static readonly object QueueSync = new();
     private static readonly Dictionary<string, Dictionary<string, OptionPatch>> Pending = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Timer SaveTimer = new(static _ => FlushPending(), null, Timeout.Infinite, Timeout.Infinite);
+
+    // Timer-thread callback must never throw into the host: FlushPending
+    // guards its IO, but even the logging/queue plumbing gets a last-resort
+    // guard here (same pattern as TranslationMemory.RunFlushGuarded).
+    private static readonly Timer SaveTimer = new(
+        static _ =>
+        {
+            try
+            {
+                FlushPending();
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    Log.Exception($"Snip settings flush failed: {ex.Message}", ex, typeof(SnipSettingsPersister));
+                }
+                catch
+                {
+                    // Logging itself failed; nothing safe left to do.
+                }
+            }
+        },
+        null,
+        Timeout.Infinite,
+        Timeout.Infinite);
+
     private static int _legacyOcrCleanupStarted;
 
     /// <summary>Coalesces frequent UI patches; the latest value for each key wins.</summary>

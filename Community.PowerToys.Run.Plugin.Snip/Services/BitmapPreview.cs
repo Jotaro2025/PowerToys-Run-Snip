@@ -58,13 +58,28 @@ public static class BitmapPreview
     }
 
     /// <summary>
-    /// Materializes and freezes a full-resolution independent copy for the pin window
-    /// so zooming in, copying, and saving retain full original clarity (especially for
-    /// scrolled long screenshots) without aliasing the caller's bitmap instance.
+    /// Full-resolution independent bitmap for the pin window so zooming in,
+    /// copying, and saving retain full original clarity (especially for
+    /// scrolled long screenshots). An already-frozen, standalone Bgra32
+    /// bitmap at 96 DPI (history decode, translation render) is reused
+    /// as-is — it is immutable and pins no larger source, so copying it
+    /// would only add a full-frame memcpy and a second frame of peak
+    /// memory. Chained sources (a selection crop over the fullscreen
+    /// capture) still materialize so the pin window cannot keep the whole
+    /// capture alive.
     /// </summary>
     public static BitmapSource ForPin(BitmapSource fullRes)
     {
         ArgumentNullException.ThrowIfNull(fullRes);
+        if (fullRes.IsFrozen
+            && fullRes.Format == PixelFormats.Bgra32
+            && Math.Abs(fullRes.DpiX - 96) < 0.01
+            && Math.Abs(fullRes.DpiY - 96) < 0.01
+            && fullRes is WriteableBitmap or RenderTargetBitmap)
+        {
+            return fullRes;
+        }
+
         return MaterializeFrozen(fullRes);
     }
 
@@ -166,16 +181,27 @@ public static class BitmapPreview
     /// threading (pass a frozen bitmap to encode off the UI thread).
     /// </summary>
     public static byte[] EncodeThumbnailPng(BitmapSource source, int maxEdge = 320)
+        => PngEncoder.Encode(CreateThumbnail(source, maxEdge));
+
+    /// <summary>
+    /// Materialized, frozen thumbnail of <paramref name="source"/> scaled so
+    /// its longest edge is at most <paramref name="maxEdge"/> pixels (never
+    /// upscaled). Split from <see cref="EncodeThumbnailPng"/> so a caller on
+    /// the bitmap's owning thread can do the (small) scale copy there and
+    /// hand the frozen thumbnail to a background thread for PNG encoding,
+    /// instead of decoding a full-size PNG just to shrink it.
+    /// </summary>
+    public static BitmapSource CreateThumbnail(BitmapSource source, int maxEdge = 320)
     {
         ArgumentNullException.ThrowIfNull(source);
         int longest = Math.Max(source.PixelWidth, source.PixelHeight);
         if (longest <= maxEdge || maxEdge <= 0)
         {
-            return PngEncoder.Encode(source);
+            return source.IsFrozen ? source : MaterializeFrozen(source);
         }
 
         double scale = (double)maxEdge / longest;
-        return PngEncoder.Encode(MaterializeScaled(source, scale));
+        return MaterializeScaled(source, scale);
     }
 
     private static WriteableBitmap MaterializeScaled(BitmapSource fullRes, double scale)

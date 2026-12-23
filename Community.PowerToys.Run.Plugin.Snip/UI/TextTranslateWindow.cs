@@ -454,8 +454,16 @@ public sealed class TextTranslateWindow : Window
             requestSettings.FirefoxNmtSourceLanguage = sourceLang;
             requestSettings.TargetLanguage = targetLang;
 
+            string? warningText = null;
             var translated = await Task.Run(
-                () => TranslationPipeline.TranslateAsync(translator, requestSettings, lines, progress: null, token),
+                () => TranslationPipeline.TranslateAsync(
+                    translator,
+                    requestSettings,
+                    lines,
+                    progress: null,
+                    onPartialFallback: (failed, total) =>
+                        warningText = TranslatorBatch.FormatPartialFallback(failed, total),
+                    cancellationToken: token),
                 token).ConfigureAwait(true);
 
             if (token.IsCancellationRequested)
@@ -467,10 +475,18 @@ public sealed class TextTranslateWindow : Window
 
             sw.Stop();
             _targetBox.Text = string.Join(Environment.NewLine, translated);
-            _statusText.Foreground = _theme.TextSecondary;
-            _statusText.Text = string.Create(
-                CultureInfo.CurrentCulture,
-                $"{Properties.Resources.txt_tr_done} · {sw.ElapsedMilliseconds} ms");
+            if (string.IsNullOrEmpty(warningText))
+            {
+                _statusText.Foreground = _theme.TextSecondary;
+                _statusText.Text = string.Create(
+                    CultureInfo.CurrentCulture,
+                    $"{Properties.Resources.txt_tr_done} · {sw.ElapsedMilliseconds} ms");
+            }
+            else
+            {
+                _statusText.Foreground = _theme.WarningText;
+                _statusText.Text = warningText;
+            }
         }
         catch (OperationCanceledException)
         {
