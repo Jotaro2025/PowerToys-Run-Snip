@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -152,18 +152,23 @@ public class ScreenshotHistoryStoreTests
     }
 
     [TestMethod]
-    public void CorruptIndexStartsEmptyAndSweepsOrphans()
+    public void CorruptIndexQuarantinesInsteadOfDeletingHistory()
     {
-        AddEntry(4, DateTimeOffset.UtcNow);
+        var entry = AddEntry(4, DateTimeOffset.UtcNow);
         File.WriteAllText(Path.Combine(_directory, "index.json"), "{ not json");
 
-        // Listing alone sweeps the now-orphaned ciphertext instead of
-        // leaving undecryptable screenshot blobs behind until a recording.
+        // The fake PNG bytes cannot be rebuilt into an entry, so the
+        // ciphertext is quarantined for manual recovery — never swept —
+        // and the corrupt index itself is preserved alongside.
         Assert.HasCount(0, _store.List());
         Assert.HasCount(0, Directory.EnumerateFiles(_directory, "*.img").ToList());
+        Assert.IsTrue(File.Exists(Path.Combine(
+            _directory, ScreenshotHistoryStore.QuarantineDirectoryName, entry.Id + ".img")));
+        Assert.HasCount(1, Directory.EnumerateFiles(_directory, "index.corrupt-*.json").ToList());
 
         AddEntry(5, DateTimeOffset.UtcNow);
         Assert.HasCount(1, Directory.EnumerateFiles(_directory, "*.img").ToList());
+        Assert.HasCount(1, _store.List());
     }
 
     [TestMethod]
@@ -458,7 +463,7 @@ public class ScreenshotHistoryStoreTests
         finally
         {
             release.Set();
-            holder.Join();
+            Assert.IsTrue(holder.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
         }
 
         Assert.HasCount(1, _store.List(), "the timed-out clear deleted nothing");
@@ -476,7 +481,7 @@ public class ScreenshotHistoryStoreTests
             // peer process dies mid-operation.
         });
         abandoner.Start();
-        abandoner.Join();
+        Assert.IsTrue(abandoner.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
 
         Assert.IsNotNull(AddEntry(6, DateTimeOffset.UtcNow));
         Assert.HasCount(1, _store.List());

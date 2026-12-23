@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -18,4 +18,7 @@ public enum AspectRatioMode
 
     /// <summary>1:1 (square).</summary>
     Square = 3,
+
+    /// <summary>User-entered width:height (value lives on the toolbar, session-only).</summary>
+    Custom = 4,
 }

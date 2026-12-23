@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -37,6 +37,9 @@ public class MainTests
         // Never read or write the real PowerToys settings.json from tests:
         // point the history migration at a nonexistent temp file (fresh
         // install semantics, in-memory value trusted).
+        // Never register real global hotkeys from tests (UpdateSettings
+        // below binds Ctrl+Shift+S / Ctrl+Alt+H on purpose).
+        Main.DisableHotkeyRegistrationForTests = true;
         Main.HistorySettingsPathOverrideForTests = Path.Combine(
             Path.GetTempPath(),
             "snip-main-tests-" + Guid.NewGuid().ToString("N") + ".json");
@@ -57,6 +60,7 @@ public class MainTests
         }
 
         Main.HistorySettingsPathOverrideForTests = null;
+        Main.DisableHotkeyRegistrationForTests = false;
     }
 
     private Main CreateMain()

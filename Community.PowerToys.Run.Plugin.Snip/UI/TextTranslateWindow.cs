@@ -273,7 +273,8 @@ public sealed class TextTranslateWindow : Window
     }
 
     private TextBox CreateEditorBox(bool readOnly)
-        => new()
+    {
+        var box = new TextBox
         {
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
@@ -286,6 +287,9 @@ public sealed class TextTranslateWindow : Window
             IsReadOnly = readOnly,
             Padding = new Thickness(2),
         };
+        ClipboardService.AttachExcludedCopy(box);
+        return box;
+    }
 
     private Button CreateSmallButton(string text)
     {

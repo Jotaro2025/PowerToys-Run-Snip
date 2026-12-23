@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -32,18 +32,6 @@ public static class FirefoxNmtTranslatorCache
 
     /// <summary>Upper bound accepted by <see cref="ConfigureIdleUnload(int)"/>.</summary>
     public const int MaxIdleUnloadMinutes = 240;
-
-    /// <summary>Current idle timeout; <see cref="TimeSpan.Zero"/> means auto-unload is off.</summary>
-    public static TimeSpan IdleTimeout
-    {
-        get
-        {
-            lock (Sync)
-            {
-                return _idleTimeout;
-            }
-        }
-    }
 
     /// <summary>Sets idle auto-unload in minutes (0 = off, clamped to 0–<see cref="MaxIdleUnloadMinutes"/>).</summary>
     public static void ConfigureIdleUnload(int minutes)

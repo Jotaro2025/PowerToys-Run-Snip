@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -30,7 +30,56 @@ public sealed class SelectionGeometryTests
         Assert.AreEqual(AspectRatioMode.SixteenNine, SelectionGeometry.Next(AspectRatioMode.Free));
         Assert.AreEqual(AspectRatioMode.FourThree, SelectionGeometry.Next(AspectRatioMode.SixteenNine));
         Assert.AreEqual(AspectRatioMode.Square, SelectionGeometry.Next(AspectRatioMode.FourThree));
-        Assert.AreEqual(AspectRatioMode.Free, SelectionGeometry.Next(AspectRatioMode.Square));
+        Assert.AreEqual(AspectRatioMode.Custom, SelectionGeometry.Next(AspectRatioMode.Square));
+        Assert.AreEqual(AspectRatioMode.Free, SelectionGeometry.Next(AspectRatioMode.Custom));
+    }
+
+    [TestMethod]
+    public void CustomRatioParsesWidthHeightForms()
+    {
+        Assert.IsTrue(SelectionGeometry.TryParseCustomRatio("21:9", out double ratio, out string label));
+        Assert.AreEqual(21.0 / 9.0, ratio, 0.0001);
+        Assert.AreEqual("21:9", label);
+
+        Assert.IsTrue(SelectionGeometry.TryParseCustomRatio(" 2.39 : 1 ", out ratio, out label));
+        Assert.AreEqual(2.39, ratio, 0.0001);
+        Assert.AreEqual("2.39:1", label);
+
+        Assert.IsTrue(SelectionGeometry.TryParseCustomRatio("3/2", out ratio, out label));
+        Assert.AreEqual(1.5, ratio, 0.0001);
+
+        Assert.IsFalse(SelectionGeometry.TryParseCustomRatio(null, out _, out _));
+        Assert.IsFalse(SelectionGeometry.TryParseCustomRatio("", out _, out _));
+        Assert.IsFalse(SelectionGeometry.TryParseCustomRatio("21", out _, out _));
+        Assert.IsFalse(SelectionGeometry.TryParseCustomRatio("0:9", out _, out _));
+        Assert.IsFalse(SelectionGeometry.TryParseCustomRatio("21:0", out _, out _));
+        Assert.IsFalse(SelectionGeometry.TryParseCustomRatio("100:1", out _, out _), "beyond 10:1");
+        Assert.IsFalse(SelectionGeometry.TryParseCustomRatio("1:100", out _, out _), "beyond 1:10");
+        Assert.IsFalse(SelectionGeometry.TryParseCustomRatio("a:b", out _, out _));
+    }
+
+    [TestMethod]
+    public void CustomRatioValueConstrainsDragResizeAndAdjust()
+    {
+        double ratio = 21.0 / 9.0;
+        Assert.AreEqual(ratio, SelectionGeometry.Ratio(AspectRatioMode.Custom, ratio), 0.0001);
+        Assert.AreEqual(0, SelectionGeometry.Ratio(AspectRatioMode.Custom, 0));
+        Assert.AreEqual(0, SelectionGeometry.Ratio(AspectRatioMode.Custom, 100));
+
+        // 420x420 drag box at 21:9 -> 420x180.
+        AssertRect(
+            new Rect(100, 100, 420, 180),
+            SelectionGeometry.ConstrainDrag(new Point(100, 100), new Point(520, 520), ratio, Bounds));
+
+        // Existing 420x300 shrinks around its center to 420x180.
+        AssertRect(
+            new Rect(100, 160, 420, 180),
+            SelectionGeometry.AdjustExisting(new Rect(100, 100, 420, 300), ratio, Bounds));
+
+        var nudged = SelectionGeometry.Nudge(
+            new Rect(100, 100, 210, 90), 21, 0, resize: true, ratio, Bounds);
+        Assert.AreEqual(231, nudged.Width, 0.001);
+        Assert.AreEqual(99, nudged.Height, 0.001);
     }
 
     [TestMethod]

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!--
     Microsoft ResX Schema
@@ -78,7 +78,7 @@
     <value>区域截屏</value>
   </data>
   <data name="cmd_region_subtitle" xml:space="preserve">
-    <value>拖拽框选区域,标注后复制或保存</value>
+    <value>拖拽框选区域，标注、OCR 识别文字、录制 GIF 后复制或保存</value>
   </data>
   <data name="cmd_window_title" xml:space="preserve">
     <value>截取当前窗口</value>
@@ -90,7 +90,7 @@
     <value>截取全屏</value>
   </data>
   <data name="cmd_fullscreen_subtitle" xml:space="preserve">
-    <value>截取显示器画面（已预选全屏）</value>
+    <value>截取整个虚拟桌面（多显示器全部预选，显示器间空白为黑色）</value>
   </data>
   <data name="opt_save_dir_label" xml:space="preserve">
     <value>保存目录</value>
@@ -126,34 +126,34 @@
     <value>没有可截取的活动窗口。</value>
   </data>
   <data name="tip_select" xml:space="preserve">
-    <value>选择 / 移动 / 编辑</value>
+    <value>选择 / 移动 / 编辑 (1)</value>
   </data>
   <data name="tip_rect" xml:space="preserve">
-    <value>矩形</value>
+    <value>矩形 (2)</value>
   </data>
   <data name="tip_ellipse" xml:space="preserve">
-    <value>椭圆</value>
+    <value>椭圆 (3)</value>
   </data>
   <data name="tip_arrow" xml:space="preserve">
-    <value>箭头</value>
+    <value>箭头 (4)</value>
   </data>
   <data name="tip_pen" xml:space="preserve">
-    <value>画笔</value>
+    <value>画笔 (6)</value>
   </data>
   <data name="tip_text" xml:space="preserve">
-    <value>文字</value>
+    <value>文字 (7) — Shift+Enter 换行，Ctrl+= / Ctrl+- 调字号</value>
   </data>
   <data name="tip_mosaic" xml:space="preserve">
     <value>马赛克</value>
   </data>
   <data name="tip_line" xml:space="preserve">
-    <value>直线</value>
+    <value>直线 (5)</value>
   </data>
   <data name="tip_highlight" xml:space="preserve">
-    <value>半透明高亮</value>
+    <value>半透明高亮 (8)</value>
   </data>
   <data name="tip_step" xml:space="preserve">
-    <value>编号步骤</value>
+    <value>编号步骤 (9)</value>
   </data>
   <data name="tip_undo" xml:space="preserve">
     <value>撤销 (Ctrl+Z)</value>
@@ -177,7 +177,7 @@
     <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp|TIFF (*.tiff;*.tif)|*.tiff;*.tif|GIF (*.gif)|*.gif</value>
   </data>
   <data name="tip_ocr" xml:space="preserve">
-    <value>文字提取</value>
+    <value>文字提取 (O)</value>
   </data>
   <data name="ocr_window_title" xml:space="preserve">
     <value>文字提取</value>
@@ -198,7 +198,7 @@
     <value>已导出</value>
   </data>
   <data name="tip_record_gif" xml:space="preserve">
-    <value>录制 GIF（区域）</value>
+    <value>录制 GIF（区域） (Shift+R)</value>
   </data>
   <data name="gif_recording" xml:space="preserve">
     <value>正在录制 GIF…</value>
@@ -237,10 +237,10 @@
     <value>文字提取失败：</value>
   </data>
   <data name="tip_translate" xml:space="preserve">
-    <value>图片翻译</value>
+    <value>图片翻译 (T)</value>
   </data>
   <data name="tip_pin" xml:space="preserve">
-    <value>钉住图片</value>
+    <value>钉住图片 (P)</value>
   </data>
   <data name="capture_countdown_text" xml:space="preserve">
     <value>将在 {0} 后截屏…</value>
@@ -444,10 +444,10 @@
     <value>区域截屏快捷键</value>
   </data>
   <data name="opt_hotkey_desc" xml:space="preserve">
-    <value>此动作的全局快捷键，插件加载期间生效。留空表示禁用（默认）。例如：Ctrl+Shift+S。同一组合不能分配给两个 Snip 动作；已被其他应用或 PowerToys 占用的组合无法提前检测，注册失败时会通知。</value>
+    <value>此动作的全局快捷键，插件加载期间生效。留空表示禁用（默认）。例如：Ctrl+Alt+A。同一组合不能分配给两个 Snip 动作；Ctrl+Shift+S 已保留为在 Run 结果中打开 Snip 设置的入口，不能在此使用；已被其他应用或 PowerToys 占用的组合无法提前检测，注册失败时会通知。</value>
   </data>
   <data name="opt_hotkey_placeholder" xml:space="preserve">
-    <value>留空=禁用（如 Ctrl+Shift+S）</value>
+    <value>留空=禁用（如 Ctrl+Alt+A）</value>
   </data>
   <data name="opt_check_updates_label" xml:space="preserve">
     <value>检查插件更新</value>
@@ -523,10 +523,10 @@
   </data>
 
   <data name="tip_scroll" xml:space="preserve">
-    <value>滚动截屏</value>
+    <value>滚动截屏 (G)</value>
   </data>
   <data name="tip_scroll_up" xml:space="preserve">
-    <value>向上滚动截屏</value>
+    <value>向上滚动截屏 (Shift+G)</value>
   </data>
   <data name="tip_scroll_stop" xml:space="preserve">
     <value>停止滚动截屏</value>
@@ -655,7 +655,7 @@
     <value>已完成部分翻译（{0}/{1} 行因超时或错误保留原文）</value>
   </data>
   <data name="toolbar_scan_qr" xml:space="preserve">
-    <value>识别二维码 / 条形码</value>
+    <value>识别二维码 / 条形码 (Q)</value>
   </data>
   <data name="qr_detected_prefix" xml:space="preserve">
     <value>识别到二维码/条码：</value>
@@ -667,13 +667,13 @@
     <value>打开链接</value>
   </data>
   <data name="mosaic_effect_pixelate" xml:space="preserve">
-    <value>马赛克 · 像素化（再点切换模糊）</value>
+    <value>马赛克 (0) · 像素化（再点切换模糊）</value>
   </data>
   <data name="mosaic_effect_blur" xml:space="preserve">
-    <value>马赛克 · 高斯模糊（再点切换涂抹）</value>
+    <value>马赛克 (0) · 高斯模糊（再点切换涂抹）</value>
   </data>
   <data name="mosaic_effect_redact" xml:space="preserve">
-    <value>马赛克 · 纯色涂抹（再点切换像素化）</value>
+    <value>马赛克 (0) · 纯色涂抹（再点切换像素化）</value>
   </data>
   <data name="settings_section_interface" xml:space="preserve">
     <value>界面</value>
@@ -865,7 +865,7 @@
     <value>已调整到允许范围：{0}</value>
   </data>
   <data name="hotkey_err_need_modifier_and_key" xml:space="preserve">
-    <value>快捷键需要至少一个修饰键和一个主键（如 Ctrl+Shift+S）。</value>
+    <value>快捷键需要至少一个修饰键和一个主键（如 Ctrl+Alt+A）。</value>
   </data>
   <data name="hotkey_err_one_key" xml:space="preserve">
     <value>快捷键只能包含一个非修饰键。</value>
@@ -990,6 +990,15 @@
   <data name="history_drop_hint" xml:space="preserve">
     <value>将图片文件拖到此处进行编辑</value>
   </data>
+  <data name="history_search_label" xml:space="preserve">
+    <value>搜索</value>
+  </data>
+  <data name="history_search_hint" xml:space="preserve">
+    <value>日期、尺寸或来源，如 2026-12、1920x1080、今天、剪贴板</value>
+  </data>
+  <data name="history_no_matches" xml:space="preserve">
+    <value>没有符合搜索条件的历史记录。</value>
+  </data>
   <data name="history_action_edit" xml:space="preserve">
     <value>编辑</value>
   </data>
@@ -1033,10 +1042,22 @@
     <value>自由</value>
   </data>
   <data name="tip_aspect_ratio" xml:space="preserve">
-    <value>宽高比：{0}（点击或按 R 循环 自由 / 16:9 / 4:3 / 1:1；拖拽时按住 Shift 临时锁定 1:1）</value>
+    <value>宽高比：{0}（点击或按 R 循环 自由 / 16:9 / 4:3 / 1:1 / 自定义；右键输入自定义宽:高；拖拽时按住 Shift 临时锁定 1:1）</value>
   </data>
   <data name="aspect_locked_hint" xml:space="preserve">
     <value>已锁定 {0} — 拖拽选区，按 R 切换</value>
+  </data>
+  <data name="aspect_custom_title" xml:space="preserve">
+    <value>自定义宽高比</value>
+  </data>
+  <data name="aspect_custom_hint" xml:space="preserve">
+    <value>宽 : 高，如 21:9 或 2.39:1</value>
+  </data>
+  <data name="aspect_custom_invalid" xml:space="preserve">
+    <value>请输入宽:高（两侧均大于 0，比例在 1:10 与 10:1 之间）。</value>
+  </data>
+  <data name="common_cancel" xml:space="preserve">
+    <value>取消</value>
   </data>
   <data name="opt_hotkey_fullscreen_label" xml:space="preserve">
     <value>全屏截屏快捷键</value>
@@ -1096,10 +1117,10 @@
     <value>最近使用</value>
   </data>
   <data name="tip_custom_color" xml:space="preserve">
-    <value>自定义颜色…</value>
+    <value>自定义颜色… (Shift+8)</value>
   </data>
   <data name="tip_text_background" xml:space="preserve">
-    <value>文字背景</value>
+    <value>文字背景 (Shift+T)</value>
   </data>
   <data name="opt_text_bg_label" xml:space="preserve">
     <value>文字标注背景</value>
@@ -1139,5 +1160,111 @@
   </data>
   <data name="msg_beautify_failed_fallback" xml:space="preserve">
     <value>美化失败，将改为导出原图。</value>
+  </data>
+  <data name="tip_help" xml:space="preserve">
+    <value>键盘快捷键 (?)</value>
+  </data>
+  <data name="tip_font_smaller" xml:space="preserve">
+    <value>减小字号 (Ctrl+-)</value>
+  </data>
+  <data name="tip_font_larger" xml:space="preserve">
+    <value>增大字号 (Ctrl+=)</value>
+  </data>
+  <data name="font_size_label" xml:space="preserve">
+    <value>文字字号 {0}</value>
+  </data>
+  <data name="color_chip_name" xml:space="preserve">
+    <value>颜色 {0} (Shift+{1})</value>
+  </data>
+  <data name="color_chip_name_recent" xml:space="preserve">
+    <value>最近颜色 {0}</value>
+  </data>
+  <data name="width_chip_name" xml:space="preserve">
+    <value>笔画粗细 {0} ([ / ])</value>
+  </data>
+  <data name="text_editor_name" xml:space="preserve">
+    <value>文字标注编辑框。Enter 提交，Shift+Enter 换行，Esc 取消。</value>
+  </data>
+  <data name="help_title" xml:space="preserve">
+    <value>键盘快捷键</value>
+  </data>
+  <data name="help_close" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="help_body" xml:space="preserve">
+    <value>Enter — 完成        Esc / 右键 — 取消
+Ctrl+C — 复制       Ctrl+S — 保存
+Ctrl+Z — 撤销       Ctrl+Y — 重做
+Delete — 删除选中标注
+1–9、0 — 选择 / 矩形 / 椭圆 / 箭头 / 直线 / 画笔 / 文字 / 高亮 / 编号 / 马赛克
+Shift+1–7 — 颜色板    Shift+8 — 自定义颜色
+[ / ] — 笔画粗细          Ctrl+= / Ctrl+- — 文字字号
+O — 文字提取 (OCR)   Q — 识别二维码 / 条形码
+T — 图片翻译      P — 钉住图片
+G — 滚动截屏       Shift+G — 向上滚动截屏
+Shift+R — 录制 GIF     Shift+T — 文字背景
+R — 循环宽高比锁定（拖拽时 Shift：1:1）
+方向键 — 微调选区 1px（Ctrl：10px，Shift：改大小）
+C / Shift+C — 复制放大镜取色值（十六进制 / RGB）
+文字编辑：Enter 提交，Shift+Enter 换行，Esc 取消编辑
+Tab / 方向键 — 在工具栏按钮间移动；Enter / 空格激活
+? 或 F1 — 本帮助</value>
+  </data>
+  <data name="settings_hotkey_reserved" xml:space="preserve">
+    <value>{0}：{1} 已保留为在 Run 结果中打开 Snip 设置的入口（右键菜单加速键），不能用作全局快捷键；请换一个组合，如 Ctrl+Alt+A。</value>
+  </data>
+  <data name="opt_default_save_format_label" xml:space="preserve">
+    <value>默认保存格式</value>
+  </data>
+  <data name="opt_default_save_format_desc" xml:space="preserve">
+    <value>自动保存使用的格式，也是保存对话框的预选格式。PNG 为此前行为。</value>
+  </data>
+  <data name="opt_open_folder_after_save_label" xml:space="preserve">
+    <value>保存后打开文件夹</value>
+  </data>
+  <data name="opt_open_folder_after_save_desc" xml:space="preserve">
+    <value>保存后（自动保存、另存为或 GIF 录制）打开所在文件夹并选中文件。默认关闭。</value>
+  </data>
+  <data name="opt_gif_interval_label" xml:space="preserve">
+    <value>GIF 帧间隔（ms）</value>
+  </data>
+  <data name="opt_gif_interval_desc" xml:space="preserve">
+    <value>GIF 录制帧之间的目标间隔（20–1000 ms）。默认 80。</value>
+  </data>
+  <data name="opt_gif_max_dimension_label" xml:space="preserve">
+    <value>GIF 最大边长（px）</value>
+  </data>
+  <data name="opt_gif_max_dimension_desc" xml:space="preserve">
+    <value>输出最长边；更大的选区会等比缩小（240–2560 px）。默认 960。</value>
+  </data>
+  <data name="opt_gif_max_frames_label" xml:space="preserve">
+    <value>GIF 最大帧数</value>
+  </data>
+  <data name="opt_gif_max_frames_desc" xml:space="preserve">
+    <value>录制达到此帧数后停止（10–600）。默认 300。</value>
+  </data>
+  <data name="settings_search_placeholder" xml:space="preserve">
+    <value>搜索设置</value>
+  </data>
+  <data name="settings_search_no_results" xml:space="preserve">
+    <value>没有与“{0}”匹配的设置。</value>
+  </data>
+  <data name="settings_reset_defaults" xml:space="preserve">
+    <value>恢复默认</value>
+  </data>
+  <data name="settings_reset_defaults_confirm" xml:space="preserve">
+    <value>将本页所有设置恢复为默认值（包括快捷键和本地 API 令牌）？在点击“应用”或“保存”之前不会写入。</value>
+  </data>
+  <data name="settings_reset_defaults_done" xml:space="preserve">
+    <value>已恢复默认（尚未保存）。</value>
+  </data>
+  <data name="settings_local_api_show_token" xml:space="preserve">
+    <value>显示</value>
+  </data>
+  <data name="settings_local_api_hide_token" xml:space="preserve">
+    <value>隐藏</value>
+  </data>
+  <data name="settings_section_gif" xml:space="preserve">
+    <value>GIF 录制</value>
   </data>
 </root>

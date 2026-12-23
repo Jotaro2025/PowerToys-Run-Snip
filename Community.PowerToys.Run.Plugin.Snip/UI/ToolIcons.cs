@@ -31,6 +31,12 @@ public static class ToolIcons
 
     // Globe / swap hint for image translate.
     public const string Translate = "M4,12 A8,8 0 1 0 20,12 A8,8 0 1 0 4,12 Z M4,12 L20,12 M12,4 C9,7 9,17 12,20 M12,4 C15,7 15,17 12,20";
+
+    // Question mark in a circle (keyboard-shortcut help).
+    public const string Help = "M12,3 A9,9 0 1 0 12,21 A9,9 0 1 0 12,3 Z M9.5,9 A2.5,2.5 0 1 1 12,11.5 L12,14 M12,17 L12,17.5";
+
+    public const string Minus = "M5,12 L19,12";
+    public const string Plus = "M12,5 L12,19 M5,12 L19,12";
     public const string Save = "M5,5 L17,5 L20,8 L20,19 L5,19 Z M8,5 L8,10 L16,10 L16,5 M7,14 L17,14 L17,19 L7,19 Z";
     public const string Cancel = "M6,6 L18,18 M18,6 L6,18";
     public const string Done = "M5,12 L10,17 L19,7";

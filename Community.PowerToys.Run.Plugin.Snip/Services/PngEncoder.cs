@@ -126,6 +126,21 @@ public static class PngEncoder
         _ => ".png",
     };
 
+    /// <summary>
+    /// 1-based index into the <c>save_dialog_filter</c> resource
+    /// (PNG|JPEG|WebP|BMP|TIFF|GIF) so save dialogs preselect the
+    /// configured default format.
+    /// </summary>
+    public static int SaveDialogFilterIndex(ImageFileFormat format) => format switch
+    {
+        ImageFileFormat.Jpeg => 2,
+        ImageFileFormat.WebP => 3,
+        ImageFileFormat.Bmp => 4,
+        ImageFileFormat.Tiff => 5,
+        ImageFileFormat.Gif => 6,
+        _ => 1,
+    };
+
     /// <summary>Clamps a configured JPEG/WebP quality into the encoder's 1-100 range.</summary>
     public static int ClampJpegQuality(int quality) => Math.Clamp(quality, 1, 100);
 
@@ -187,17 +202,14 @@ public static class PngEncoder
         return ms.ToArray();
     }
 
+    /// <summary>
+    /// Frozen snapshot for thread-pool encoding. Materializing copies only
+    /// this bitmap's own pixels; Clone would deep-copy a chained source
+    /// (e.g. a crop over the whole virtual desktop) on the UI thread.
+    /// Already-frozen inputs (the normal export path) are returned as-is.
+    /// </summary>
     private static BitmapSource FreezeSnapshot(BitmapSource bitmap)
-    {
-        if (bitmap.IsFrozen)
-        {
-            return bitmap;
-        }
-
-        var frozen = bitmap.Clone();
-        frozen.Freeze();
-        return frozen;
-    }
+        => bitmap.IsFrozen ? bitmap : BitmapPreview.MaterializeFrozen(bitmap);
 }
 
 /// <summary>On-disk image formats supported by the save dialog (PNG remains default).</summary>

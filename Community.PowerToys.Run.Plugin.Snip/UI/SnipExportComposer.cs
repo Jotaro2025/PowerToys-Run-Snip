@@ -13,11 +13,15 @@ using Community.PowerToys.Run.Plugin.Snip.Services;
 namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 /// <summary>
-/// Composites the export bitmap for a selection: a 1:1 <see cref="CroppedBitmap"/>
-/// of the physical-pixel source, plus annotations rendered on top via
-/// <see cref="RenderTargetBitmap"/> only when markup exists (no markup → no RTB
-/// pass, which copy/save/OCR skip). PNG encoding runs on the thread pool
-/// (<see cref="PngEncoder.EncodeAsync"/>).
+/// Composites the export bitmap for a selection: the physical-pixel crop,
+/// plus annotations rendered on top via <see cref="RenderTargetBitmap"/>
+/// only when markup exists (no markup → no RTB pass, which copy/save/OCR
+/// skip). The result is always materialized once into a frozen,
+/// selection-sized bitmap: returning the lazy <see cref="CroppedBitmap"/>
+/// chain would make every downstream consumer (beautify, PNG encode,
+/// clipboard) deep-clone the whole source — up to the entire virtual
+/// desktop — on the UI thread to get a frozen snapshot. PNG encoding runs
+/// on the thread pool (<see cref="PngEncoder.EncodeAsync"/>).
 /// </summary>
 internal static class SnipExportComposer
 {
@@ -57,10 +61,14 @@ internal static class SnipExportComposer
         // 1) Crop the source 1:1.
         var cropped = new CroppedBitmap(source, new Int32Rect(x, y, w, h));
 
-        // No markup → skip RenderTargetBitmap (crop is enough for copy/save/OCR).
+        // No markup → skip RenderTargetBitmap, but still materialize the
+        // selection once into a frozen standalone bitmap (selection-sized
+        // copy here) so beautify/PNG/clipboard reuse it instead of each
+        // cloning the full source chain. MaterializeFrozen never freezes
+        // the live source.
         if (annotations.Items.Count == 0)
         {
-            return cropped;
+            return BitmapPreview.MaterializeFrozen(cropped);
         }
 
         // 2) Render annotations on top of the 1:1 crop. AnnotationCanvas only
@@ -78,6 +86,14 @@ internal static class SnipExportComposer
 
         var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
         rtb.Render(visual);
+
+        // Standalone bitmap: freezing it cannot cascade into the live source,
+        // and downstream consumers then skip their snapshot clone entirely.
+        if (rtb.CanFreeze)
+        {
+            rtb.Freeze();
+        }
+
         return rtb;
     }
 }

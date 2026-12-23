@@ -21,11 +21,22 @@ namespace Community.PowerToys.Run.Plugin.Snip.Core;
 
 public static partial class ScrollStitcher
 {
-    /// <summary>Hard cap on stitched output height (px). Capture auto-stops near it; stitch truncates beyond it.</summary>
-    public const int MaxStitchedHeightPx = 32768;
+    /// <summary>
+    /// Hard cap on stitched output height (px). Capture auto-stops near it;
+    /// stitch truncates beyond it. Aligned with the history-reopen edge cap
+    /// (<c>ImageFileLoader.MaxImageEdge</c>, pinned by unit test) so a
+    /// stitched capture can always be reopened from history.
+    /// </summary>
+    public const int MaxStitchedHeightPx = 32767;
 
-    /// <summary>Hard cap on stitched BGRA buffer size (bytes) — keeps wide monitors from a multi-GB single allocation.</summary>
-    public const long MaxStitchedBytes = 512L * 1024 * 1024;
+    /// <summary>
+    /// Hard cap on stitched BGRA buffer size (bytes): 100 MP × 4, aligned
+    /// with the history-reopen pixel cap (<c>ImageFileLoader.MaxImagePixels</c>,
+    /// pinned by unit test). The previous 512 MB cap produced stitches over
+    /// the reopen limit (recorded nowhere, unopenable from history) and a
+    /// larger host-process peak: retained tiles + stitch buffer + bitmap.
+    /// </summary>
+    public const long MaxStitchedBytes = 100_000_000L * 4;
 
     /// <summary>Effective max output height for a given tile width (min of px cap and byte cap).</summary>
     public static int ResolveMaxStitchedHeight(int width)
@@ -328,7 +339,93 @@ public static partial class ScrollStitcher
         return new ScrollTilePixels(buffer, w, h, stride, rentedFromPool: true);
     }
 
+    /// <summary>
+    /// Stitch layout without pixel composition: per-tile offsets, output
+    /// size and truncation. Planning is thread-pool safe; the caller can
+    /// then stream tile rows straight into the destination bitmap
+    /// (<see cref="CopyTileRowsToWriteableBitmap"/>) and release each tile
+    /// as it is consumed, instead of holding tiles + a full stitch buffer +
+    /// the bitmap at once.
+    /// </summary>
+    internal sealed record StitchPlan(
+        int Width,
+        int TotalHeight,
+        IReadOnlyList<StitchOffset> Offsets,
+        bool Truncated);
+
+    /// <summary>Plans a stitch from precomputed alignments (thread-pool safe).</summary>
+    internal static StitchPlan PlanStitch(
+        IReadOnlyList<ScrollTilePixels> tiles,
+        IReadOnlyList<TileAlignment>? precomputedAlignments)
+        => ComputeStitchPlan(tiles, 0, null, precomputedAlignments);
+
+    /// <summary>
+    /// Copies one tile's contributed rows into the destination bitmap.
+    /// Must run on the bitmap's owning (UI STA) thread. Rows are written at
+    /// the offset's DestY; contributing tiles cover the output contiguously.
+    /// </summary>
+    internal static unsafe void CopyTileRowsToWriteableBitmap(
+        ScrollTilePixels tile,
+        StitchOffset offset,
+        WriteableBitmap dest)
+    {
+        ArgumentNullException.ThrowIfNull(tile);
+        ArgumentNullException.ThrowIfNull(offset);
+        ArgumentNullException.ThrowIfNull(dest);
+        if (offset.RowsContributed <= 0)
+        {
+            return;
+        }
+
+        var src = tile.DangerousGetArray();
+        int srcStride = tile.Stride;
+        int rowBytes = tile.Width * 4;
+        dest.Lock();
+        try
+        {
+            byte* dstBase = (byte*)dest.BackBuffer;
+            int dstStride = dest.BackBufferStride;
+            if (srcStride == dstStride)
+            {
+                fixed (byte* srcBase = src)
+                {
+                    Buffer.MemoryCopy(
+                        srcBase + ((long)offset.TopSkip * srcStride),
+                        dstBase + ((long)offset.DestY * dstStride),
+                        (long)offset.RowsContributed * srcStride,
+                        (long)offset.RowsContributed * srcStride);
+                }
+            }
+            else
+            {
+                for (int row = 0; row < offset.RowsContributed; row++)
+                {
+                    int srcOffset = (offset.TopSkip + row) * srcStride;
+                    long dstOffset = (long)(offset.DestY + row) * dstStride;
+                    src.AsSpan(srcOffset, rowBytes)
+                        .CopyTo(new Span<byte>(dstBase + dstOffset, rowBytes));
+                }
+            }
+
+            dest.AddDirtyRect(new Int32Rect(0, offset.DestY, tile.Width, offset.RowsContributed));
+        }
+        finally
+        {
+            dest.Unlock();
+        }
+    }
+
     private static PixelStitchResult StitchPixelsCore(
+        IReadOnlyList<ScrollTilePixels> tiles,
+        int estimatedScrollPxPerTile,
+        IReadOnlyList<int>? perTileScrollPx,
+        IReadOnlyList<TileAlignment>? precomputedAlignments)
+    {
+        var plan = ComputeStitchPlan(tiles, estimatedScrollPxPerTile, perTileScrollPx, precomputedAlignments);
+        return ComposeStitchedPixels(tiles, plan.Offsets.ToArray(), plan.Width, plan.TotalHeight, plan.Truncated);
+    }
+
+    private static StitchPlan ComputeStitchPlan(
         IReadOnlyList<ScrollTilePixels> tiles,
         int estimatedScrollPxPerTile,
         IReadOnlyList<int>? perTileScrollPx,
@@ -465,7 +562,7 @@ public static partial class ScrollStitcher
             SnipVerbose.Scroll($"[stitch] tile {i}: {relation} skip={offsets[i].TopSkip} contrib={contributed} footer={stickyFooterRows} mode={mode} totalH={totalHeight} hint={scrollHintPx}");
         }
 
-        return ComposeStitchedPixels(tiles, offsets, width, totalHeight, truncated);
+        return new StitchPlan(width, totalHeight, offsets, truncated);
     }
 
     private static unsafe PixelStitchResult ComposeStitchedPixels(

@@ -32,9 +32,44 @@ internal sealed class FluentSettingsTheme
     private ControlTemplate? _primaryButtonTemplate;
     private ControlTemplate? _secondaryButtonTemplate;
 
-    private FluentSettingsTheme(bool isDark)
+    private FluentSettingsTheme(bool isDark, bool isHighContrast = false)
     {
         IsDark = isDark;
+        IsHighContrast = isHighContrast;
+        if (isHighContrast)
+        {
+            // Windows high-contrast themes define their own palette; using
+            // the Fluent hex tokens would fight it (e.g. light text on the
+            // HC white background). Map every token to the matching system
+            // color so the window follows the user's HC theme exactly.
+            CanvasBg = SystemColors.WindowBrush;
+            NavPaneBg = SystemColors.WindowBrush;
+            NavItemHover = SystemColors.ControlBrush;
+            NavItemActive = SystemColors.HighlightBrush;
+            CardBg = SystemColors.WindowBrush;
+            CardBorder = SystemColors.WindowTextBrush;
+            SubCardBg = SystemColors.WindowBrush;
+            TextPrimary = SystemColors.WindowTextBrush;
+            TextSecondary = SystemColors.WindowTextBrush;
+            TextTertiary = SystemColors.GrayTextBrush;
+            Accent = SystemColors.HighlightBrush;
+            AccentHover = SystemColors.HighlightBrush;
+            AccentPressed = SystemColors.HighlightBrush;
+            AccentText = SystemColors.HighlightTextBrush;
+            ControlBg = SystemColors.WindowBrush;
+            ControlHoverBg = SystemColors.ControlBrush;
+            ControlBorder = SystemColors.WindowTextBrush;
+            FooterBg = SystemColors.WindowBrush;
+            ToggleOffFill = SystemColors.WindowBrush;
+            ToggleOffBorder = SystemColors.WindowTextBrush;
+            ToggleOffKnob = SystemColors.WindowTextBrush;
+            BadgeBg = SystemColors.ControlBrush;
+            SuccessText = SystemColors.WindowTextBrush;
+            ErrorText = SystemColors.WindowTextBrush;
+            WarningText = SystemColors.WindowTextBrush;
+            return;
+        }
+
         if (isDark)
         {
             CanvasBg = Freeze("#202020");
@@ -95,6 +130,9 @@ internal sealed class FluentSettingsTheme
 
     public bool IsDark { get; }
 
+    /// <summary>True when Windows high contrast is on; tokens are system colors.</summary>
+    public bool IsHighContrast { get; }
+
     public SolidColorBrush CanvasBg { get; }
 
     public SolidColorBrush NavPaneBg { get; }
@@ -147,6 +185,15 @@ internal sealed class FluentSettingsTheme
 
     public static FluentSettingsTheme Detect()
     {
+        if (SystemParameters.HighContrast)
+        {
+            // IsDark only drives the header icon / DWM chrome here; pick it
+            // from the HC window color so both stay readable.
+            var window = SystemColors.WindowColor;
+            bool dark = (window.R + window.G + window.B) < 384;
+            return new FluentSettingsTheme(dark, isHighContrast: true);
+        }
+
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(
@@ -328,14 +375,24 @@ internal sealed class FluentSettingsTheme
         {
             VerticalAlignment = VerticalAlignment.Center,
         };
-        textStack.Children.Add(new TextBlock
+        var titleBlock = new TextBlock
         {
             Text = title,
             FontSize = 13.5,
             FontWeight = FontWeights.Normal,
             Foreground = TextPrimary,
             TextWrapping = TextWrapping.Wrap,
-        });
+        };
+        textStack.Children.Add(titleBlock);
+
+        // Screen readers announce the row title for the control; without
+        // this a toggle/textbox is just "check box" / "edit".
+        System.Windows.Automation.AutomationProperties.SetLabeledBy(control, titleBlock);
+        if (string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(control)))
+        {
+            System.Windows.Automation.AutomationProperties.SetName(control, title);
+        }
+
         if (!string.IsNullOrEmpty(description))
         {
             textStack.Children.Add(new TextBlock

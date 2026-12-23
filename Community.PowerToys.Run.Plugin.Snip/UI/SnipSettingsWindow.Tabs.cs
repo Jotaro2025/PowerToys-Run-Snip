@@ -49,6 +49,21 @@ public sealed partial class SnipSettingsWindow
         _fileNameTemplate.TextChanged += (_, _) => UpdateFileNamePreview();
         _fileNamePreview = Hint(string.Empty);
         _jpegQuality = NumberBox();
+        _defaultSaveFormat = CreateCombo();
+        foreach (var format in Enum.GetValues<ImageFileFormat>())
+        {
+            _defaultSaveFormat.Items.Add(new ComboBoxItem
+            {
+                Content = format == ImageFileFormat.Jpeg ? "JPEG" : format.ToString().ToUpperInvariant(),
+                Tag = format,
+            });
+        }
+
+        _defaultSaveFormat.SelectionChanged += (_, _) => UpdateFileNamePreview();
+        _openFolderAfterSave = CreateToggle(Properties.Resources.opt_open_folder_after_save_label);
+        _gifIntervalMs = NumberBox();
+        _gifMaxDimension = NumberBox();
+        _gifMaxFrames = NumberBox();
         _textBackground = CreateToggle(Properties.Resources.opt_text_bg_label);
         _textBackgroundColor = CreateTextBox();
         _textBackgroundColor.Width = 120;
@@ -85,13 +100,24 @@ public sealed partial class SnipSettingsWindow
                 SettingsRow("\uE774", Properties.Resources.opt_ui_lang_label, _uiLanguage, Properties.Resources.opt_ui_lang_desc)),
             SectionHeader(Properties.Resources.settings_section_capture),
             SettingsCard(
-                Field(Properties.Resources.opt_save_dir_label, _saveDir, Properties.Resources.opt_save_dir_desc)),
+                Field(Properties.Resources.opt_save_dir_label, BuildSaveDirectoryRow(), Properties.Resources.opt_save_dir_desc)),
             SectionHeader(Properties.Resources.settings_section_export),
             SettingsCard(
                 Field(Properties.Resources.opt_filename_template_label, _fileNameTemplate, Properties.Resources.opt_filename_template_desc),
                 _fileNamePreview),
             SettingsCard(
+                SettingsRow("\uE91B", Properties.Resources.opt_default_save_format_label, _defaultSaveFormat, Properties.Resources.opt_default_save_format_desc)),
+            SettingsCard(
+                SettingsRow("\uE8B7", Properties.Resources.opt_open_folder_after_save_label, _openFolderAfterSave, Properties.Resources.opt_open_folder_after_save_desc)),
+            SettingsCard(
                 SettingsRow("\uE91B", Properties.Resources.opt_jpeg_quality_label, _jpegQuality, Properties.Resources.opt_jpeg_quality_desc)),
+            SectionHeader(Properties.Resources.settings_section_gif),
+            SettingsCard(
+                SettingsRow("\uE916", Properties.Resources.opt_gif_interval_label, _gifIntervalMs, Properties.Resources.opt_gif_interval_desc)),
+            SettingsCard(
+                SettingsRow("\uE91B", Properties.Resources.opt_gif_max_dimension_label, _gifMaxDimension, Properties.Resources.opt_gif_max_dimension_desc)),
+            SettingsCard(
+                SettingsRow("\uE74C", Properties.Resources.opt_gif_max_frames_label, _gifMaxFrames, Properties.Resources.opt_gif_max_frames_desc)),
             SettingsCard(
                 SettingsRow("\uE790", Properties.Resources.opt_beautify_label, _beautify, Properties.Resources.opt_beautify_desc)),
             SettingsCard(
@@ -134,6 +160,18 @@ public sealed partial class SnipSettingsWindow
                 SettingsRow("\uE895", Properties.Resources.opt_check_updates_label, _checkForUpdates, Properties.Resources.opt_check_updates_desc)),
             SettingsCard(
                 SettingsRow("\uE9D9", Properties.Resources.opt_verbose_scroll_label, _verboseScrollLogging, Properties.Resources.opt_verbose_scroll_desc)));
+    }
+
+    private UIElement BuildSaveDirectoryRow()
+    {
+        var browse = SecondaryButton(Properties.Resources.settings_browse);
+        browse.Margin = new Thickness(8, 0, 0, 0);
+        DockPanel.SetDock(browse, Dock.Right);
+        browse.Click += (_, _) => BrowseSaveDirectory();
+        var row = new DockPanel();
+        row.Children.Add(browse);
+        row.Children.Add(_saveDir);
+        return row;
     }
 
     private UIElement BuildHotkeyTab()
@@ -208,6 +246,21 @@ public sealed partial class SnipSettingsWindow
         _localApiPort.TextChanged += (_, _) => UpdateLocalApiStatus();
         _localApiToken = CreateTextBox(readOnly: true);
         _localApiToken.TextChanged += (_, _) => UpdateLocalApiStatus();
+        ClipboardService.AttachExcludedCopy(_localApiToken);
+        _localApiTokenMasked = new PasswordBox
+        {
+            IsEnabled = true,
+            MinHeight = 32,
+            Padding = new Thickness(10, 5, 10, 5),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Background = _theme.ControlBg,
+            Foreground = _theme.TextPrimary,
+            CaretBrush = _theme.TextPrimary,
+            BorderBrush = _theme.ControlBorder,
+            BorderThickness = new Thickness(1),
+        };
+        _localApiTokenMasked.PasswordChanged += (_, _) => UpdateLocalApiStatus();
+        _tokenVisible = false;
         _localApiOrigins = CreateTextBox();
         _localApiStatus = Hint(string.Empty);
 
@@ -243,7 +296,7 @@ public sealed partial class SnipSettingsWindow
         {
             try
             {
-                ClipboardService.CopyText(_localApiToken.Text ?? string.Empty);
+                ClipboardService.CopyText(TokenText);
                 ShowLocalApiFeedback(Properties.Resources.settings_local_api_copied_token, isError: false);
             }
             catch (Exception ex)
@@ -255,13 +308,27 @@ public sealed partial class SnipSettingsWindow
 
         var regenerate = SecondaryButton(Properties.Resources.settings_local_api_regenerate);
         regenerate.Margin = new Thickness(8, 0, 0, 0);
-        regenerate.Click += (_, _) => _localApiToken.Text = LocalTranslationApi.GenerateToken();
+        regenerate.Click += (_, _) => TokenText = LocalTranslationApi.GenerateToken();
         DockPanel.SetDock(regenerate, Dock.Right);
+
+        _localApiTokenToggle = SecondaryButton(Properties.Resources.settings_local_api_show_token);
+        _localApiTokenToggle.Margin = new Thickness(8, 0, 0, 0);
+        _localApiTokenToggle.Click += (_, _) => SetTokenVisible(!_tokenVisible);
+        DockPanel.SetDock(_localApiTokenToggle, Dock.Right);
+
+        // Masked by default: a shoulder-surfed or screenshotted settings
+        // window must not leak the bearer token. The plain editor only
+        // appears after an explicit Show.
+        var editors = new Grid();
+        editors.Children.Add(_localApiTokenMasked);
+        editors.Children.Add(_localApiToken);
+        SetTokenVisible(false);
 
         var row = new DockPanel();
         row.Children.Add(copy);
         row.Children.Add(regenerate);
-        row.Children.Add(_localApiToken);
+        row.Children.Add(_localApiTokenToggle);
+        row.Children.Add(editors);
         return row;
     }
 
@@ -403,9 +470,9 @@ public sealed partial class SnipSettingsWindow
             return;
         }
 
-        if (_localApiEnabled.IsChecked == true && string.IsNullOrWhiteSpace(_localApiToken.Text))
+        if (_localApiEnabled.IsChecked == true && string.IsNullOrWhiteSpace(TokenText))
         {
-            _localApiToken.Text = LocalTranslationApi.GenerateToken();
+            TokenText = LocalTranslationApi.GenerateToken();
         }
 
         ApplyLocalApiFromUi();
@@ -421,11 +488,11 @@ public sealed partial class SnipSettingsWindow
             out int port)
             ? Math.Clamp(port, 1024, 65535)
             : _draft.LocalApiPort;
-        _draft.LocalApiToken = _localApiToken.Text?.Trim() ?? string.Empty;
+        _draft.LocalApiToken = TokenText.Trim();
         if (_draft.LocalApiEnabled && string.IsNullOrEmpty(_draft.LocalApiToken))
         {
             _draft.LocalApiToken = LocalTranslationApi.GenerateToken();
-            _localApiToken.Text = _draft.LocalApiToken;
+            TokenText = _draft.LocalApiToken;
         }
 
         _draft.LocalApiAllowedOrigins = _localApiOrigins.Text?.Trim() ?? string.Empty;

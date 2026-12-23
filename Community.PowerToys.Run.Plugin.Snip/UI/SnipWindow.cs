@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -72,6 +72,12 @@ public sealed partial class SnipWindow : Window
     private readonly SnipSettings _settings;
     private readonly ICaptureService _captureService = CaptureFactory.Create();
 
+    // Single-flight export guard spanning the whole confirm/copy/save
+    // operation (build + encode + clipboard/file write), not just the encode.
+    // Cancel()/close invalidate it, so a late completion after Esc cannot
+    // write the clipboard, write a file, or overwrite Result.
+    private readonly ExportOperationGuard _exportGuard = new();
+
     private System.Windows.Media.Imaging.WriteableBitmap? _source;
     private Size _logicalSize;
 
@@ -125,7 +131,8 @@ public sealed partial class SnipWindow : Window
     // cleanup compares by reference. A lock is deliberately not held across
     // Window.Show/Close (dispatcher affinity / re-entrancy).
     private volatile bool _disposed;
-    private bool _exportBusy;
+
+    private bool ExportBusy => _exportGuard.IsBusy;
 
     /// <summary>Modeless OCR/translate window opened without ending the snip session.</summary>
     private volatile Window? _sessionChild;
@@ -272,19 +279,41 @@ public sealed partial class SnipWindow : Window
         };
         _toolbar.UndoClicked += (sender, e) => _annoCanvas.Undo();
         _toolbar.RedoClicked += (sender, e) => _annoCanvas.Redo();
+        _toolbar.FontSizeStepClicked += (sender, steps) => _annoCanvas.AdjustFontSize(steps);
+        _annoCanvas.FontSizeChanged += (sender, size) => _toolbar.SetFontSize(size);
+        _toolbar.HelpClicked += (sender, e) => ToggleShortcutHelp();
 
         // Not async lambdas: an async void handler would let any fault escape
         // to the Dispatcher. SafeFireAndForget observes and logs instead.
+        // Actions that read the annotations first commit any inline text
+        // being edited: toolbar clicks do not move keyboard focus, so the
+        // text box would otherwise still be open (and its text missing
+        // from the export) when the action runs.
         _toolbar.SaveClicked += (sender, e) =>
+        {
+            _annoCanvas.CommitInlineText();
             SafeFireAndForget.Run(() => DoSaveAsync(), "SnipWindow.DoSaveAsync", typeof(SnipWindow));
+        };
         _toolbar.ExtractTextClicked += (sender, e) =>
+        {
+            _annoCanvas.CommitInlineText();
             SafeFireAndForget.Run(() => DoExtractTextAsync(), "SnipWindow.DoExtractTextAsync", typeof(SnipWindow));
+        };
         _toolbar.ScanQrClicked += (sender, e) =>
+        {
+            _annoCanvas.CommitInlineText();
             SafeFireAndForget.Run(() => DoExtractTextAsync(), "SnipWindow.DoExtractTextAsync (scan QR)", typeof(SnipWindow));
+        };
         _toolbar.TranslateImageClicked += (sender, e) =>
+        {
+            _annoCanvas.CommitInlineText();
             SafeFireAndForget.Run(() => DoTranslateImageAsync(), "SnipWindow.DoTranslateImageAsync", typeof(SnipWindow));
+        };
         _toolbar.PinClicked += (sender, e) =>
+        {
+            _annoCanvas.CommitInlineText();
             SafeFireAndForget.Run(() => DoPinAsync(), "SnipWindow.DoPinAsync", typeof(SnipWindow));
+        };
         _toolbar.CancelClicked += (sender, e) =>
         {
             // After scroll stop: Cancel discards frames only (same as Esc), not the whole snip.
@@ -300,7 +329,10 @@ public sealed partial class SnipWindow : Window
             Cancel();
         };
         _toolbar.ConfirmClicked += (sender, e) =>
+        {
+            _annoCanvas.CommitInlineText();
             SafeFireAndForget.Run(() => DoConfirmAsync(), "SnipWindow.DoConfirmAsync", typeof(SnipWindow));
+        };
         _toolbar.ScrollCaptureClicked += OnScrollCaptureToggled;
         _toolbar.ScrollUpCaptureClicked += OnScrollUpCaptureToggled;
         _toolbar.RecordGifClicked += OnRecordGifToggled;
@@ -477,6 +509,14 @@ public sealed partial class SnipWindow : Window
                 ? AspectRatioMode.Square
                 : AspectRatioMode.Free;
 
+    /// <summary>Effective lock ratio value (custom included); 0 when free.</summary>
+    private double EffectiveAspectRatioValue
+        => _toolbar.AspectRatio != AspectRatioMode.Free
+            ? _toolbar.AspectRatioValue
+            : (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift
+                ? 1.0
+                : 0;
+
     private void OnAspectRatioChanged(object? sender, AspectRatioMode mode)
     {
         // Picking a ratio with a selection already up shrinks it to that
@@ -484,7 +524,7 @@ public sealed partial class SnipWindow : Window
         // keeps the old rect (the lock still applies to the next drag/resize).
         if (mode != AspectRatioMode.Free && _hasSelection)
         {
-            var adjusted = SelectionGeometry.AdjustExisting(_selection, mode, SelectionBounds);
+            var adjusted = SelectionGeometry.AdjustExisting(_selection, _toolbar.AspectRatioValue, SelectionBounds);
             if (adjusted.Width >= LastSelectionResolver.MinSize
                 && adjusted.Height >= LastSelectionResolver.MinSize)
             {
@@ -512,13 +552,13 @@ public sealed partial class SnipWindow : Window
                     $"{widthPx} × {heightPx}")
                 : string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
-                    $"{widthPx} × {heightPx} · {SnipToolbar.AspectRatioLabel(mode)}");
+                    $"{widthPx} × {heightPx} · {(mode == AspectRatioMode.Square && _toolbar.AspectRatio == AspectRatioMode.Free ? "1:1" : _toolbar.CurrentAspectRatioLabel)}");
         }
         else if (_toolbar.AspectRatio != AspectRatioMode.Free)
         {
             labelText = Properties.Resources.aspect_locked_hint.Replace(
                 "{0}",
-                SnipToolbar.AspectRatioLabel(_toolbar.AspectRatio),
+                _toolbar.CurrentAspectRatioLabel,
                 StringComparison.Ordinal);
         }
         else
@@ -785,6 +825,10 @@ public sealed partial class SnipWindow : Window
         }
 
         _disposed = true;
+
+        // Any export still in flight is now stale: its late completion must
+        // not write the clipboard/file or overwrite Result.
+        _exportGuard.Invalidate();
 
         CancelGifSessionDiscard();
 

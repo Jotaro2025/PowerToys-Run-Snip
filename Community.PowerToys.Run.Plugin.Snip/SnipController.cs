@@ -1046,7 +1046,10 @@ public static class SnipController
     /// <see cref="System.InvalidOperationException"/> (Freezable/style seal) during mouse-over.
     /// Screenshot / editor flow stays on the dedicated STA via <see cref="Start"/>.
     /// </remarks>
-    public static void ShowSettingsWindow(SnipSettings settings, Action onSaved)
+    public static void ShowSettingsWindow(
+        SnipSettings settings,
+        Action<SnipSettings> onSaved,
+        Func<SnipSettings>? currentSettings = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
@@ -1058,13 +1061,13 @@ public static class SnipController
             if (host != null)
             {
                 host.BeginInvoke(
-                    new Action(() => ShowSettingsWindowCore(settings, onSaved, setOwner: true)),
+                    new Action(() => ShowSettingsWindowCore(settings, onSaved, currentSettings, setOwner: true)),
                     DispatcherPriority.Normal);
                 return;
             }
 
             // Unit tests / headless: no WPF Application — fall back to dedicated STA.
-            InvokeOnUiThread(() => ShowSettingsWindowCore(settings, onSaved, setOwner: false));
+            InvokeOnUiThread(() => ShowSettingsWindowCore(settings, onSaved, currentSettings, setOwner: false));
         }
         catch (Exception ex)
         {
@@ -1074,23 +1077,24 @@ public static class SnipController
         }
     }
 
-    private static void ShowSettingsWindowCore(SnipSettings settings, Action onSaved, bool setOwner)
+    private static void ShowSettingsWindowCore(
+        SnipSettings settings,
+        Action<SnipSettings> onSaved,
+        Func<SnipSettings>? currentSettings,
+        bool setOwner)
     {
         // Construction, ShowDialog and the save callback all run inside a
         // dispatcher callback: an escape here would be an unhandled Dispatcher
-        // exception in the host, so the whole sequence is guarded.
-        bool saved;
-        bool applied = false;
+        // exception in the host, so the whole sequence is guarded. The
+        // window reports every Apply/Save through onApplied with the fresh
+        // settings instance, so no post-dialog callback is needed.
         try
         {
             UiLanguageHelper.Apply(settings.UiLanguage);
             var window = new SnipSettingsWindow(
                 settings,
-                onApplied: () =>
-                {
-                    applied = true;
-                    onSaved?.Invoke();
-                });
+                onApplied: applied => onSaved?.Invoke(applied),
+                currentSettings: currentSettings);
             if (setOwner)
             {
                 // Only set Owner on the same thread as MainWindow (never cross-dispatcher).
@@ -1101,24 +1105,12 @@ public static class SnipController
                 }
             }
 
-            saved = window.ShowDialog() == true;
+            _ = window.ShowDialog();
         }
         catch (Exception ex)
         {
             Log.Exception($"Snip settings window failed: {ex.Message}", ex, typeof(SnipController));
             return;
-        }
-
-        if (saved && !applied)
-        {
-            try
-            {
-                onSaved?.Invoke();
-            }
-            catch (Exception ex)
-            {
-                Log.Exception($"Snip settings onSaved failed: {ex.Message}", ex, typeof(SnipController));
-            }
         }
     }
 
@@ -1796,6 +1788,7 @@ public static class SnipController
             }
 
             notify(Properties.Resources.msg_saved, result.SavedPath ?? string.Empty);
+            ScreenshotFileSaver.MaybeOpenFolderAfterSave(settings, result.SavedPath);
             return;
         }
 
@@ -1808,16 +1801,42 @@ public static class SnipController
 
         if (settings.AutoSaveAfterCapture)
         {
-            var (ok, path, error) = await ScreenshotFileSaver.SavePngAsync(
-                result.PngBytes,
+            // Encode in the configured default format (PNG keeps the
+            // already-encoded bytes; other formats encode the result
+            // bitmap, falling back to PNG bytes if it is unavailable).
+            byte[] saveBytes = result.PngBytes;
+            string saveExtension = ".png";
+            if (settings.DefaultSaveFormat != ImageFileFormat.Png && result.Result != null)
+            {
+                try
+                {
+                    using var buffer = new System.IO.MemoryStream();
+                    PngEncoder.EncodeToStream(result.Result, buffer, settings.DefaultSaveFormat, settings.JpegQuality);
+                    saveBytes = buffer.ToArray();
+                    saveExtension = PngEncoder.ExtensionFor(settings.DefaultSaveFormat);
+                }
+                catch (Exception ex)
+                {
+                    // Codec unavailable/failure: report instead of losing
+                    // the capture silently (clipboard copy already ran).
+                    Log.Exception($"Snip auto-save encode failed: {ex.Message}", ex, typeof(SnipController));
+                    notify(Properties.Resources.msg_failed, ex.Message);
+                    return;
+                }
+            }
+
+            var (ok, path, error) = await ScreenshotFileSaver.SaveAsync(
+                saveBytes,
                 settings.SaveDirectory,
                 SnipSettings.DefaultSaveFolder,
                 settings.FileNameTemplate,
                 result.Result?.PixelWidth ?? 0,
-                result.Result?.PixelHeight ?? 0).ConfigureAwait(true);
+                result.Result?.PixelHeight ?? 0,
+                saveExtension).ConfigureAwait(true);
             if (ok)
             {
                 notify(Properties.Resources.msg_saved, path ?? string.Empty);
+                ScreenshotFileSaver.MaybeOpenFolderAfterSave(settings, path);
                 return;
             }
 

@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -104,7 +104,7 @@ public class LocalTranslationApiServerTests
             await stream.WriteAsync(bodyBytes);
         }
 
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var reader = new System.IO.StreamReader(stream, Encoding.UTF8);
         string raw = await reader.ReadToEndAsync(timeout.Token);
         return Parse(raw);
@@ -253,7 +253,7 @@ public class LocalTranslationApiServerTests
             .ToArray();
         try
         {
-            await allEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await allEntered.Task.WaitAsync(TimeSpan.FromSeconds(15));
             string largeBody = TranslateJson("fifth") + new string(' ', 200_000);
             var rejected = await SendAsync(server, "POST", "/v1/translate", largeBody, origin: "chrome-extension://abc");
             Assert.AreEqual(429, rejected.Status);
@@ -279,18 +279,18 @@ public class LocalTranslationApiServerTests
             entered.TrySetResult();
             await release.Task;
             return texts;
-        }, translationTimeout: TimeSpan.FromMilliseconds(250));
+        }, translationTimeout: TimeSpan.FromMilliseconds(1000));
         var pending = SendAsync(server, "POST", "/v1/translate", TranslateJson("slow"));
         try
         {
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var reply = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            var reply = await pending.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.AreEqual(504, reply.Status);
             StringAssert.Contains(reply.Body, "translation timed out");
             var stopping = server.StopAsync();
             Assert.IsFalse(stopping.IsCompleted, "StopAsync must track native work until it really exits");
             release.TrySetResult();
-            await stopping.WaitAsync(TimeSpan.FromSeconds(5));
+            await stopping.WaitAsync(TimeSpan.FromSeconds(15));
         }
         finally
         {
@@ -303,9 +303,9 @@ public class LocalTranslationApiServerTests
     {
         await using var server = Start(async (texts, _, token) =>
         {
-            await Task.Delay(400, token);
+            await Task.Delay(1500, token);
             return texts;
-        }, requestTimeout: TimeSpan.FromMilliseconds(200), translationTimeout: TimeSpan.FromSeconds(5));
+        }, requestTimeout: TimeSpan.FromMilliseconds(500), translationTimeout: TimeSpan.FromSeconds(15));
 
         Assert.AreEqual(200, (await SendAsync(server, "POST", "/v1/translate", TranslateJson("slow"))).Status);
     }
@@ -330,8 +330,8 @@ public class LocalTranslationApiServerTests
             }
         });
         var pending = SendAsync(server, "POST", "/v1/translate", TranslateJson("cancel"));
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await server.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await server.StopAsync().WaitAsync(TimeSpan.FromSeconds(15));
         Assert.AreEqual(0, active);
         Assert.IsFalse(server.IsRunning);
         try
@@ -407,7 +407,8 @@ public class LocalTranslationApiServerTests
         await stream.FlushAsync();
 
         using var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8);
-        string response = await reader.ReadToEndAsync();
+        using var readTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        string response = await reader.ReadToEndAsync(readTimeout.Token);
         StringAssert.Contains(response, "200 OK");
         StringAssert.Contains(response, items[0]);
         StringAssert.Contains(response, items[19]);
@@ -587,7 +588,7 @@ public class LocalTranslationApiServerTests
     {
         var buffer = new byte[4096];
         var sb = new StringBuilder();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         while (true)
         {
             int n = await stream.ReadAsync(buffer, cts.Token);

@@ -130,10 +130,17 @@ public sealed partial class AnnotationCanvas
             }
         }
 
+        // Drag preview renders downsampled (≤1 MP, compositor upscales) so a
+        // full-screen mosaic/blur does not recompute every pixel per frame;
+        // committed/export rendering below stays full-resolution.
+        int previewFactor = preview ? MosaicBlocks.ComputePreviewFactor(regionW, regionH) : 1;
+        int targetW = MosaicBlocks.PreviewDimension(regionW, previewFactor);
+        int targetH = MosaicBlocks.PreviewDimension(regionH, previewFactor);
+
         WriteableBitmap target;
         if (preview)
         {
-            EnsureMosaicOverlay(regionW, regionH);
+            EnsureMosaicOverlay(targetW, targetH);
             target = _mosaicOverlay!;
         }
         else
@@ -161,7 +168,41 @@ public sealed partial class AnnotationCanvas
                 if (m.Effect == MosaicEffectKind.GaussianBlur)
                 {
                     int radius = preview ? Math.Max(2, bs / 2) : Math.Max(3, bs);
-                    MosaicBlocks.FillGaussianBlur(
+                    if (preview)
+                    {
+                        MosaicBlocks.FillGaussianBlurPreviewDownsampled(
+                            (byte*)src.BackBuffer,
+                            src.BackBufferStride,
+                            sw,
+                            sh,
+                            (byte*)target.BackBuffer,
+                            target.BackBufferStride,
+                            x0,
+                            y0,
+                            x1,
+                            y1,
+                            radius,
+                            previewFactor);
+                    }
+                    else
+                    {
+                        MosaicBlocks.FillGaussianBlur(
+                            (byte*)src.BackBuffer,
+                            src.BackBufferStride,
+                            sw,
+                            sh,
+                            (byte*)target.BackBuffer,
+                            target.BackBufferStride,
+                            x0,
+                            y0,
+                            x1,
+                            y1,
+                            radius);
+                    }
+                }
+                else if (preview)
+                {
+                    MosaicBlocks.FillPreviewDownsampled(
                         (byte*)src.BackBuffer,
                         src.BackBufferStride,
                         sw,
@@ -172,7 +213,8 @@ public sealed partial class AnnotationCanvas
                         y0,
                         x1,
                         y1,
-                        radius);
+                        bs,
+                        previewFactor);
                 }
                 else
                 {
@@ -192,7 +234,7 @@ public sealed partial class AnnotationCanvas
                 }
             }
 
-            target.AddDirtyRect(new Int32Rect(0, 0, regionW, regionH));
+            target.AddDirtyRect(new Int32Rect(0, 0, targetW, targetH));
         }
         finally
         {
@@ -202,8 +244,9 @@ public sealed partial class AnnotationCanvas
 
         if (preview)
         {
-            // Draw only the used sub-rect when the scratch bitmap is larger.
-            var crop = new CroppedBitmap(_mosaicOverlay, new Int32Rect(0, 0, regionW, regionH));
+            // Draw only the used sub-rect when the scratch bitmap is larger;
+            // the downsampled preview is upscaled into the region rect.
+            var crop = new CroppedBitmap(_mosaicOverlay, new Int32Rect(0, 0, targetW, targetH));
             dc.DrawImage(crop, dest);
         }
         else
@@ -229,16 +272,25 @@ public sealed partial class AnnotationCanvas
         if (_mosaicOverlay != null
             && _mosaicOverlay.PixelWidth >= width
             && _mosaicOverlay.PixelHeight >= height
-            && _mosaicOverlay.Format == PixelFormats.Bgra32)
+            && _mosaicOverlay.Format == PixelFormats.Bgra32
+            && (long)_mosaicOverlay.PixelWidth * _mosaicOverlay.PixelHeight
+                <= 4L * width * height)
         {
             return;
         }
 
-        // Grow with a little slack so drag resize reallocates less often.
-        int allocW = Math.Max(width, _mosaicOverlay?.PixelWidth ?? 0);
-        int allocH = Math.Max(height, _mosaicOverlay?.PixelHeight ?? 0);
-        allocW = Math.Max(allocW, width);
-        allocH = Math.Max(allocH, height);
+        // Oversized scratch (a previous huge preview) is released instead of
+        // staying resident for the whole session; the 4x hysteresis avoids
+        // reallocating on every drag-resize oscillation.
+
+        // Grow with a little slack so drag resize reallocates less often,
+        // unless the old scratch is oversized for this preview (shrink to
+        // exact instead of keeping the huge buffer).
+        bool oversized = _mosaicOverlay != null
+            && (long)_mosaicOverlay.PixelWidth * _mosaicOverlay.PixelHeight
+                > 4L * width * height;
+        int allocW = oversized ? width : Math.Max(width, _mosaicOverlay?.PixelWidth ?? 0);
+        int allocH = oversized ? height : Math.Max(height, _mosaicOverlay?.PixelHeight ?? 0);
         _mosaicOverlay = new WriteableBitmap(allocW, allocH, 96, 96, PixelFormats.Bgra32, null);
     }
 

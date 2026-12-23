@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!--
     Microsoft ResX Schema
@@ -78,7 +78,7 @@
     <value>Region snip</value>
   </data>
   <data name="cmd_region_subtitle" xml:space="preserve">
-    <value>Drag to select an area, annotate it, then copy or save</value>
+    <value>Drag to select an area, annotate, OCR text, record a GIF, then copy or save</value>
   </data>
   <data name="cmd_window_title" xml:space="preserve">
     <value>Capture active window</value>
@@ -90,7 +90,7 @@
     <value>Capture full screen</value>
   </data>
   <data name="cmd_fullscreen_subtitle" xml:space="preserve">
-    <value>Screenshot the display, selection already filled</value>
+    <value>Screenshot the whole virtual desktop (all monitors pre-selected; gaps between monitors are black)</value>
   </data>
   <data name="opt_save_dir_label" xml:space="preserve">
     <value>Save directory</value>
@@ -126,34 +126,34 @@
     <value>No suitable active window to capture.</value>
   </data>
   <data name="tip_select" xml:space="preserve">
-    <value>Select / move / edit</value>
+    <value>Select / move / edit (1)</value>
   </data>
   <data name="tip_rect" xml:space="preserve">
-    <value>Rectangle</value>
+    <value>Rectangle (2)</value>
   </data>
   <data name="tip_ellipse" xml:space="preserve">
-    <value>Ellipse</value>
+    <value>Ellipse (3)</value>
   </data>
   <data name="tip_arrow" xml:space="preserve">
-    <value>Arrow</value>
+    <value>Arrow (4)</value>
   </data>
   <data name="tip_pen" xml:space="preserve">
-    <value>Pen</value>
+    <value>Pen (6)</value>
   </data>
   <data name="tip_text" xml:space="preserve">
-    <value>Text</value>
+    <value>Text (7) — Shift+Enter for a new line, Ctrl+= / Ctrl+- for size</value>
   </data>
   <data name="tip_mosaic" xml:space="preserve">
     <value>Mosaic</value>
   </data>
   <data name="tip_line" xml:space="preserve">
-    <value>Straight line</value>
+    <value>Straight line (5)</value>
   </data>
   <data name="tip_highlight" xml:space="preserve">
-    <value>Highlight</value>
+    <value>Highlight (8)</value>
   </data>
   <data name="tip_step" xml:space="preserve">
-    <value>Numbered step</value>
+    <value>Numbered step (9)</value>
   </data>
   <data name="tip_undo" xml:space="preserve">
     <value>Undo (Ctrl+Z)</value>
@@ -177,7 +177,7 @@
     <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp|TIFF (*.tiff;*.tif)|*.tiff;*.tif|GIF (*.gif)|*.gif</value>
   </data>
   <data name="tip_ocr" xml:space="preserve">
-    <value>Extract text (OCR)</value>
+    <value>Extract text (OCR) (O)</value>
   </data>
   <data name="ocr_window_title" xml:space="preserve">
     <value>Text Extraction</value>
@@ -198,7 +198,7 @@
     <value>Exported</value>
   </data>
   <data name="tip_record_gif" xml:space="preserve">
-    <value>Record GIF (region)</value>
+    <value>Record GIF (region) (Shift+R)</value>
   </data>
   <data name="gif_recording" xml:space="preserve">
     <value>Recording GIF…</value>
@@ -237,10 +237,10 @@
     <value>Text extraction failed:</value>
   </data>
   <data name="tip_translate" xml:space="preserve">
-    <value>Image translate</value>
+    <value>Image translate (T)</value>
   </data>
   <data name="tip_pin" xml:space="preserve">
-    <value>Pin image</value>
+    <value>Pin image (P)</value>
   </data>
   <data name="capture_countdown_text" xml:space="preserve">
     <value>Capturing in {0}…</value>
@@ -444,10 +444,10 @@
     <value>Region snip hotkey</value>
   </data>
   <data name="opt_hotkey_desc" xml:space="preserve">
-    <value>Global hotkey for this action, active while the plugin is loaded. Leave empty to disable (default). Example: Ctrl+Shift+S. The same combination cannot be assigned to two Snip actions; combinations owned by other apps or PowerToys cannot be detected in advance and are reported if registration fails.</value>
+    <value>Global hotkey for this action, active while the plugin is loaded. Leave empty to disable (default). Example: Ctrl+Alt+A. The same combination cannot be assigned to two Snip actions, and Ctrl+Shift+S is reserved for opening Snip settings from a Run result, so it cannot be used here; combinations owned by other apps or PowerToys cannot be detected in advance and are reported if registration fails.</value>
   </data>
   <data name="opt_hotkey_placeholder" xml:space="preserve">
-    <value>Empty = disabled (e.g. Ctrl+Shift+S)</value>
+    <value>Empty = disabled (e.g. Ctrl+Alt+A)</value>
   </data>
   <data name="opt_check_updates_label" xml:space="preserve">
     <value>Check for plugin updates</value>
@@ -523,10 +523,10 @@
   </data>
 
   <data name="tip_scroll" xml:space="preserve">
-    <value>Scroll capture</value>
+    <value>Scroll capture (G)</value>
   </data>
   <data name="tip_scroll_up" xml:space="preserve">
-    <value>Scroll capture (upward)</value>
+    <value>Scroll capture (upward) (Shift+G)</value>
   </data>
   <data name="tip_scroll_stop" xml:space="preserve">
     <value>Stop scroll capture</value>
@@ -655,7 +655,7 @@
     <value>Partially translated ({0}/{1} lines kept original text due to timeout/error)</value>
   </data>
   <data name="toolbar_scan_qr" xml:space="preserve">
-    <value>Scan QR / Barcode</value>
+    <value>Scan QR / Barcode (Q)</value>
   </data>
   <data name="qr_detected_prefix" xml:space="preserve">
     <value>QR / Barcode: </value>
@@ -667,13 +667,13 @@
     <value>Open Link</value>
   </data>
   <data name="mosaic_effect_pixelate" xml:space="preserve">
-    <value>Mosaic · Pixelate (click again for blur)</value>
+    <value>Mosaic (0) · Pixelate (click again for blur)</value>
   </data>
   <data name="mosaic_effect_blur" xml:space="preserve">
-    <value>Mosaic · Gaussian blur (click again for redact)</value>
+    <value>Mosaic (0) · Gaussian blur (click again for redact)</value>
   </data>
   <data name="mosaic_effect_redact" xml:space="preserve">
-    <value>Mosaic · Solid redact (click again for pixelate)</value>
+    <value>Mosaic (0) · Solid redact (click again for pixelate)</value>
   </data>
   <data name="settings_section_interface" xml:space="preserve">
     <value>Interface</value>
@@ -865,7 +865,7 @@
     <value>Adjusted to the allowed range: {0}</value>
   </data>
   <data name="hotkey_err_need_modifier_and_key" xml:space="preserve">
-    <value>Hotkey needs at least one modifier and one key (e.g. Ctrl+Shift+S).</value>
+    <value>Hotkey needs at least one modifier and one key (e.g. Ctrl+Alt+A).</value>
   </data>
   <data name="hotkey_err_one_key" xml:space="preserve">
     <value>Hotkey may contain only one non-modifier key.</value>
@@ -990,6 +990,15 @@
   <data name="history_drop_hint" xml:space="preserve">
     <value>Drop an image file here to edit it</value>
   </data>
+  <data name="history_search_label" xml:space="preserve">
+    <value>Search</value>
+  </data>
+  <data name="history_search_hint" xml:space="preserve">
+    <value>Date, size or source — e.g. 2026-12, 1920x1080, today, clipboard</value>
+  </data>
+  <data name="history_no_matches" xml:space="preserve">
+    <value>No history entries match the search.</value>
+  </data>
   <data name="history_action_edit" xml:space="preserve">
     <value>Edit</value>
   </data>
@@ -1033,10 +1042,22 @@
     <value>Free</value>
   </data>
   <data name="tip_aspect_ratio" xml:space="preserve">
-    <value>Aspect ratio: {0} (click or press R to cycle Free / 16:9 / 4:3 / 1:1; hold Shift while dragging for 1:1)</value>
+    <value>Aspect ratio: {0} (click or press R to cycle Free / 16:9 / 4:3 / 1:1 / custom; right-click to enter a custom width:height; hold Shift while dragging for 1:1)</value>
   </data>
   <data name="aspect_locked_hint" xml:space="preserve">
     <value>{0} locked — drag to select, R to change</value>
+  </data>
+  <data name="aspect_custom_title" xml:space="preserve">
+    <value>Custom aspect ratio</value>
+  </data>
+  <data name="aspect_custom_hint" xml:space="preserve">
+    <value>Width : height, e.g. 21:9 or 2.39:1</value>
+  </data>
+  <data name="aspect_custom_invalid" xml:space="preserve">
+    <value>Enter width:height with both sides above 0 (ratio between 1:10 and 10:1).</value>
+  </data>
+  <data name="common_cancel" xml:space="preserve">
+    <value>Cancel</value>
   </data>
   <data name="opt_hotkey_fullscreen_label" xml:space="preserve">
     <value>Full-screen hotkey</value>
@@ -1096,10 +1117,10 @@
     <value>Recent</value>
   </data>
   <data name="tip_custom_color" xml:space="preserve">
-    <value>Custom color...</value>
+    <value>Custom color... (Shift+8)</value>
   </data>
   <data name="tip_text_background" xml:space="preserve">
-    <value>Text background</value>
+    <value>Text background (Shift+T)</value>
   </data>
   <data name="opt_text_bg_label" xml:space="preserve">
     <value>Text annotation background</value>
@@ -1139,5 +1160,111 @@
   </data>
   <data name="msg_beautify_failed_fallback" xml:space="preserve">
     <value>Beautify failed, so the original image will be exported instead.</value>
+  </data>
+  <data name="tip_help" xml:space="preserve">
+    <value>Keyboard shortcuts (?)</value>
+  </data>
+  <data name="tip_font_smaller" xml:space="preserve">
+    <value>Smaller text (Ctrl+-)</value>
+  </data>
+  <data name="tip_font_larger" xml:space="preserve">
+    <value>Larger text (Ctrl+=)</value>
+  </data>
+  <data name="font_size_label" xml:space="preserve">
+    <value>Text font size {0}</value>
+  </data>
+  <data name="color_chip_name" xml:space="preserve">
+    <value>Color {0} (Shift+{1})</value>
+  </data>
+  <data name="color_chip_name_recent" xml:space="preserve">
+    <value>Recent color {0}</value>
+  </data>
+  <data name="width_chip_name" xml:space="preserve">
+    <value>Stroke width {0} ([ / ])</value>
+  </data>
+  <data name="text_editor_name" xml:space="preserve">
+    <value>Text annotation editor. Enter commits, Shift+Enter adds a line, Esc cancels.</value>
+  </data>
+  <data name="help_title" xml:space="preserve">
+    <value>Keyboard shortcuts</value>
+  </data>
+  <data name="help_close" xml:space="preserve">
+    <value>Close</value>
+  </data>
+  <data name="help_body" xml:space="preserve">
+    <value>Enter — Done        Esc / Right-click — Cancel
+Ctrl+C — Copy       Ctrl+S — Save
+Ctrl+Z — Undo       Ctrl+Y — Redo
+Delete — Delete selected annotation
+1–9, 0 — Select / Rectangle / Ellipse / Arrow / Line / Pen / Text / Highlight / Step / Mosaic
+Shift+1–7 — Palette color    Shift+8 — Custom color
+[ / ] — Stroke width          Ctrl+= / Ctrl+- — Text size
+O — Extract text (OCR)   Q — Scan QR / barcode
+T — Image translate      P — Pin image
+G — Scroll capture       Shift+G — Scroll capture upward
+Shift+R — Record GIF     Shift+T — Text background
+R — Cycle aspect-ratio lock (Shift while dragging: 1:1)
+Arrow keys — Nudge selection 1px (Ctrl: 10px, Shift: resize)
+C / Shift+C — Copy magnifier color (hex / RGB)
+Text editing: Enter commits, Shift+Enter adds a line, Esc cancels the edit
+Tab / Arrow keys — Move between toolbar buttons; Enter / Space activates
+? or F1 — This help</value>
+  </data>
+  <data name="settings_hotkey_reserved" xml:space="preserve">
+    <value>{0}: {1} is reserved for opening Snip settings from a Run result (context-menu accelerator) and cannot be a global hotkey; pick another combination, e.g. Ctrl+Alt+A.</value>
+  </data>
+  <data name="opt_default_save_format_label" xml:space="preserve">
+    <value>Default save format</value>
+  </data>
+  <data name="opt_default_save_format_desc" xml:space="preserve">
+    <value>Format used by auto-save and preselected in save dialogs. PNG is the previous behavior.</value>
+  </data>
+  <data name="opt_open_folder_after_save_label" xml:space="preserve">
+    <value>Open folder after saving</value>
+  </data>
+  <data name="opt_open_folder_after_save_desc" xml:space="preserve">
+    <value>After a save (auto-save, Save As, or GIF recording), open the containing folder with the file selected. Default off.</value>
+  </data>
+  <data name="opt_gif_interval_label" xml:space="preserve">
+    <value>GIF frame interval (ms)</value>
+  </data>
+  <data name="opt_gif_interval_desc" xml:space="preserve">
+    <value>Target time between recorded GIF frames (20-1000 ms). Default 80.</value>
+  </data>
+  <data name="opt_gif_max_dimension_label" xml:space="preserve">
+    <value>GIF max dimension (px)</value>
+  </data>
+  <data name="opt_gif_max_dimension_desc" xml:space="preserve">
+    <value>Longest output edge; larger selections are scaled down (240-2560 px). Default 960.</value>
+  </data>
+  <data name="opt_gif_max_frames_label" xml:space="preserve">
+    <value>GIF max frames</value>
+  </data>
+  <data name="opt_gif_max_frames_desc" xml:space="preserve">
+    <value>Recording stops at this many frames (10-600). Default 300.</value>
+  </data>
+  <data name="settings_search_placeholder" xml:space="preserve">
+    <value>Search settings</value>
+  </data>
+  <data name="settings_search_no_results" xml:space="preserve">
+    <value>No settings match &quot;{0}&quot;.</value>
+  </data>
+  <data name="settings_reset_defaults" xml:space="preserve">
+    <value>Restore defaults</value>
+  </data>
+  <data name="settings_reset_defaults_confirm" xml:space="preserve">
+    <value>Restore every setting on this page to its default (including hotkeys and the local API token)? Nothing is saved until you choose Apply or Save.</value>
+  </data>
+  <data name="settings_reset_defaults_done" xml:space="preserve">
+    <value>Defaults restored (not saved yet).</value>
+  </data>
+  <data name="settings_local_api_show_token" xml:space="preserve">
+    <value>Show</value>
+  </data>
+  <data name="settings_local_api_hide_token" xml:space="preserve">
+    <value>Hide</value>
+  </data>
+  <data name="settings_section_gif" xml:space="preserve">
+    <value>GIF recording</value>
   </data>
 </root>

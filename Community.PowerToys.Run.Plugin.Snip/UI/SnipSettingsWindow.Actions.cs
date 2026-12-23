@@ -33,6 +33,11 @@ public sealed partial class SnipSettingsWindow
         _saveDir.Text = _draft.SaveDirectory ?? string.Empty;
         _fileNameTemplate.Text = _draft.FileNameTemplate ?? string.Empty;
         _jpegQuality.Text = _draft.JpegQuality.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        SelectDefaultSaveFormat(_draft.DefaultSaveFormat);
+        _openFolderAfterSave.IsChecked = _draft.OpenFolderAfterSave;
+        _gifIntervalMs.Text = _draft.GifFrameIntervalMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _gifMaxDimension.Text = _draft.GifMaxDimension.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _gifMaxFrames.Text = _draft.GifMaxFrames.ToString(System.Globalization.CultureInfo.InvariantCulture);
         UpdateFileNamePreview();
         _textBackground.IsChecked = _draft.TextBackgroundEnabled;
         _textBackgroundColor.Text = _draft.TextBackgroundColorHex ?? "#000000";
@@ -74,7 +79,7 @@ public sealed partial class SnipSettingsWindow
         {
             _localApiEnabled.IsChecked = _draft.LocalApiEnabled;
             _localApiPort.Text = _draft.LocalApiPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            _localApiToken.Text = _draft.LocalApiToken ?? string.Empty;
+            TokenText = _draft.LocalApiToken ?? string.Empty;
             _localApiOrigins.Text = _draft.LocalApiAllowedOrigins ?? string.Empty;
         }
         finally
@@ -106,7 +111,7 @@ public sealed partial class SnipSettingsWindow
             return;
         }
 
-        string name = ScreenshotFileSaver.BuildFileName(_fileNameTemplate.Text, 1920, 1080);
+        string name = ScreenshotFileSaver.BuildFileName(_fileNameTemplate.Text, 1920, 1080, PngEncoder.ExtensionFor(SelectedDefaultSaveFormat()));
         _fileNamePreview.Text = Properties.Resources.settings_filename_preview
             .Replace("{0}", name, StringComparison.Ordinal);
     }
@@ -143,12 +148,19 @@ public sealed partial class SnipSettingsWindow
             return;
         }
 
-        _target.CopyFrom(_draft);
-        UiLanguageHelper.Apply(_target.UiLanguage);
+        // Publish a fresh instance wholesale; the previously applied
+        // snapshot is never mutated. Hidden editor-owned options keep the
+        // latest known values (Main re-takes them from its current
+        // snapshot too, covering picks made after this window opened).
+        var applied = _draft.Clone();
+        applied.RecentColors = _target.RecentColors;
+        applied.LastSelection = _target.LastSelection;
+        _target = applied;
+        UiLanguageHelper.Apply(applied.UiLanguage);
 
         // Guarded: saving from a window that outlived plugin Dispose must
         // not resurrect the local API past teardown.
-        LocalTranslationApi.TryApplyUnlessStopped(_target);
+        LocalTranslationApi.TryApplyUnlessStopped(applied);
         UpdateLocalApiStatus();
 
         // Apply must take effect now (hotkey registration, idle unload,
@@ -157,7 +169,7 @@ public sealed partial class SnipSettingsWindow
         // settings while the running plugin kept the old hotkeys.
         try
         {
-            _onApplied?.Invoke();
+            _onApplied?.Invoke(applied);
         }
         catch (Exception ex)
         {
@@ -214,6 +226,11 @@ public sealed partial class SnipSettingsWindow
         _draft.SaveDirectory = _saveDir.Text?.Trim() ?? string.Empty;
         _draft.FileNameTemplate = _fileNameTemplate.Text?.Trim() ?? string.Empty;
         _draft.JpegQuality = ReadNumber(_jpegQuality, Properties.Resources.opt_jpeg_quality_label, 1, 100, _draft.JpegQuality);
+        _draft.DefaultSaveFormat = SelectedDefaultSaveFormat();
+        _draft.OpenFolderAfterSave = _openFolderAfterSave.IsChecked == true;
+        _draft.GifFrameIntervalMs = ReadNumber(_gifIntervalMs, Properties.Resources.opt_gif_interval_label, 20, 1000, _draft.GifFrameIntervalMs);
+        _draft.GifMaxDimension = ReadNumber(_gifMaxDimension, Properties.Resources.opt_gif_max_dimension_label, 240, 2560, _draft.GifMaxDimension);
+        _draft.GifMaxFrames = ReadNumber(_gifMaxFrames, Properties.Resources.opt_gif_max_frames_label, 10, 600, _draft.GifMaxFrames);
         _draft.TextBackgroundEnabled = _textBackground.IsChecked == true;
         _draft.TextBackgroundColorHex = string.IsNullOrWhiteSpace(_textBackgroundColor.Text)
             ? "#000000"
@@ -252,11 +269,11 @@ public sealed partial class SnipSettingsWindow
         _draft.PrewarmTranslatorOnTranslate = _prewarmTranslator.IsChecked == true;
         _draft.LocalApiEnabled = _localApiEnabled.IsChecked == true;
         _draft.LocalApiPort = ReadNumber(_localApiPort, Properties.Resources.opt_local_api_port_label, 1024, 65535, _draft.LocalApiPort);
-        _draft.LocalApiToken = _localApiToken.Text?.Trim() ?? string.Empty;
+        _draft.LocalApiToken = TokenText.Trim();
         if (_draft.LocalApiEnabled && string.IsNullOrEmpty(_draft.LocalApiToken))
         {
             _draft.LocalApiToken = LocalTranslationApi.GenerateToken();
-            _localApiToken.Text = _draft.LocalApiToken;
+            TokenText = _draft.LocalApiToken;
         }
 
         _draft.LocalApiAllowedOrigins = _localApiOrigins.Text?.Trim() ?? string.Empty;
@@ -266,6 +283,85 @@ public sealed partial class SnipSettingsWindow
         _draft.FirefoxNmtSourceLanguage = SelectedFirefoxNmtSourceLanguage();
         _draft.FirefoxNmtOfflineMode = _fnmtOfflineMode.IsChecked == true;
         _draft.FirefoxNmtIdleUnloadMinutes = ReadNumber(_fnmtIdleUnload, Properties.Resources.opt_tr_fnmt_idle_label, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes, _draft.FirefoxNmtIdleUnloadMinutes);
+    }
+
+    private void SelectDefaultSaveFormat(ImageFileFormat format)
+    {
+        for (int i = 0; i < _defaultSaveFormat.Items.Count; i++)
+        {
+            if (_defaultSaveFormat.Items[i] is ComboBoxItem item
+                && item.Tag is ImageFileFormat tag
+                && tag == format)
+            {
+                _defaultSaveFormat.SelectedIndex = i;
+                return;
+            }
+        }
+
+        _defaultSaveFormat.SelectedIndex = 0;
+    }
+
+    private ImageFileFormat SelectedDefaultSaveFormat()
+        => _defaultSaveFormat?.SelectedItem is ComboBoxItem item && item.Tag is ImageFileFormat format
+            ? format
+            : ImageFileFormat.Png;
+
+    /// <summary>
+    /// Restores the draft to factory defaults (hidden editor-owned options
+    /// and the UI language are kept so the window does not flip language
+    /// mid-edit). Nothing is persisted or applied until Apply/Save, except
+    /// the local-API live preview, which follows the draft as usual and
+    /// reverts on Cancel.
+    /// </summary>
+    private void OnResetDefaults()
+    {
+        var confirm = MessageBox.Show(
+            this,
+            Properties.Resources.settings_reset_defaults_confirm,
+            Title,
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        var defaults = new SnipSettings();
+        string recentColors = _draft.RecentColors;
+        string lastSelection = _draft.LastSelection;
+        string uiLanguage = _draft.UiLanguage;
+        _draft.CopyFrom(defaults);
+        _draft.RecentColors = recentColors;
+        _draft.LastSelection = lastSelection;
+        _draft.UiLanguage = uiLanguage;
+        SetTokenVisible(false);
+        LoadDraftIntoUi();
+        UpdateTranslateVisibility();
+        LocalTranslationApi.TryApplyUnlessStopped(_draft);
+        if (_footerStatus != null)
+        {
+            _footerStatus.Text = Properties.Resources.settings_reset_defaults_done;
+        }
+    }
+
+    private void BrowseSaveDirectory()
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = Properties.Resources.opt_save_dir_label,
+        };
+        string current = ScreenshotFileSaver.ResolveDirectory(
+            _saveDir.Text?.Trim() ?? string.Empty,
+            SnipSettings.DefaultSaveFolder);
+        if (Directory.Exists(current))
+        {
+            dialog.InitialDirectory = current;
+        }
+
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        {
+            _saveDir.Text = dialog.FolderName;
+        }
     }
 
     private void OnUiLanguageSelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -8,6 +8,7 @@ using System.IO;
 using System.Windows.Media;
 
 using Community.PowerToys.Run.Plugin.Snip.Models;
+using Community.PowerToys.Run.Plugin.Snip.Services;
 
 namespace Community.PowerToys.Run.Plugin.Snip;
 
@@ -42,6 +43,25 @@ public sealed class SnipSettings
     public int JpegQuality { get; set; } = 92;
 
     /// <summary>
+    /// Format auto-save writes and save dialogs preselect. Default PNG,
+    /// the previous hard-coded behavior; a settings file from an older
+    /// version has no such key and keeps PNG.
+    /// </summary>
+    public ImageFileFormat DefaultSaveFormat { get; set; } = ImageFileFormat.Png;
+
+    /// <summary>Open the containing folder (file selected) after a save. Default off.</summary>
+    public bool OpenFolderAfterSave { get; set; }
+
+    /// <summary>Target milliseconds between recorded GIF frames (20-1000). Default 80, the previous hard-coded value.</summary>
+    public int GifFrameIntervalMs { get; set; } = 80;
+
+    /// <summary>Longest GIF output edge in pixels (240-2560); larger selections scale down. Default 960.</summary>
+    public int GifMaxDimension { get; set; } = 960;
+
+    /// <summary>Maximum frames in one GIF recording (10-600). Default 300.</summary>
+    public int GifMaxFrames { get; set; } = 300;
+
+    /// <summary>
     /// Keep newly captured images in the local screenshot history (most
     /// recent 50, DPAPI-encrypted under LocalAppData; see
     /// <see cref="Services.ScreenshotHistoryStore"/>). Default OFF: history
@@ -74,7 +94,8 @@ public sealed class SnipSettings
 
     /// <summary>
     /// Global hotkey to start a region snip without typing in Run
-    /// (e.g. <c>Ctrl+Shift+S</c>). Empty = disabled (default).
+    /// (e.g. <c>Ctrl+Alt+A</c>). Empty = disabled (default). <c>Ctrl+Shift+S</c> is
+    /// reserved for the Run settings accelerator and rejected by validation.
     /// </summary>
     public string GlobalHotkey { get; set; } = string.Empty;
 
@@ -284,6 +305,11 @@ public sealed class SnipSettings
             AutoSaveAfterCapture = AutoSaveAfterCapture,
             FileNameTemplate = FileNameTemplate,
             JpegQuality = JpegQuality,
+            DefaultSaveFormat = DefaultSaveFormat,
+            OpenFolderAfterSave = OpenFolderAfterSave,
+            GifFrameIntervalMs = GifFrameIntervalMs,
+            GifMaxDimension = GifMaxDimension,
+            GifMaxFrames = GifMaxFrames,
             HistoryEnabled = HistoryEnabled,
             CaptureDelayMs = CaptureDelayMs,
             ScrollIntervalMs = ScrollIntervalMs,
@@ -345,6 +371,11 @@ public sealed class SnipSettings
         AutoSaveAfterCapture = other.AutoSaveAfterCapture;
         FileNameTemplate = other.FileNameTemplate;
         JpegQuality = other.JpegQuality;
+        DefaultSaveFormat = other.DefaultSaveFormat;
+        OpenFolderAfterSave = other.OpenFolderAfterSave;
+        GifFrameIntervalMs = other.GifFrameIntervalMs;
+        GifMaxDimension = other.GifMaxDimension;
+        GifMaxFrames = other.GifMaxFrames;
         HistoryEnabled = other.HistoryEnabled;
         CaptureDelayMs = other.CaptureDelayMs;
         ScrollIntervalMs = other.ScrollIntervalMs;

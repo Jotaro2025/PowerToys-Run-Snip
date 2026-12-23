@@ -5,6 +5,7 @@
 #nullable enable
 
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
@@ -105,8 +106,13 @@ public static class ScreenshotFileSaver
     }
 
     /// <summary>Suggested PNG file name for a translated image (Save File dialog default).</summary>
-    public static string BuildTranslatedFileName()
-        => string.Format(CultureInfo.InvariantCulture, "{0}_{1:yyyyMMdd_HHmmss_fff}.png", TranslatedFileNamePrefix, DateTime.Now);
+    public static string BuildTranslatedFileName(string extension = ".png")
+        => string.Format(
+            CultureInfo.InvariantCulture,
+            "{0}_{1:yyyyMMdd_HHmmss_fff}{2}",
+            TranslatedFileNamePrefix,
+            DateTime.Now,
+            NormalizeExtension(extension));
 
     public static string BuildUniquePath(string directory)
         => BuildUniquePath(directory, template: null, width: 0, height: 0);
@@ -165,13 +171,28 @@ public static class ScreenshotFileSaver
     // like a file does, so both count as taken.
     private static bool PathTaken(string path) => File.Exists(path) || Directory.Exists(path);
 
-    public static async Task<(bool Ok, string? Path, string? Error)> SavePngAsync(
+    public static Task<(bool Ok, string? Path, string? Error)> SavePngAsync(
         byte[] pngBytes,
         string configuredDirectory,
         string fallbackDirectory,
         string? fileNameTemplate = null,
         int width = 0,
         int height = 0)
+        => SaveAsync(pngBytes, configuredDirectory, fallbackDirectory, fileNameTemplate, width, height, ".png");
+
+    /// <summary>
+    /// Writes already-encoded image bytes in any supported format
+    /// (<paramref name="extension"/> picks the file name suffix; the bytes
+    /// must already be encoded in that format).
+    /// </summary>
+    public static async Task<(bool Ok, string? Path, string? Error)> SaveAsync(
+        byte[] imageBytes,
+        string configuredDirectory,
+        string fallbackDirectory,
+        string? fileNameTemplate = null,
+        int width = 0,
+        int height = 0,
+        string extension = ".png")
     {
         var directory = ResolveDirectory(configuredDirectory, fallbackDirectory);
         try
@@ -197,7 +218,7 @@ public static class ScreenshotFileSaver
             const int maxAttempts = 100;
             for (int attempt = 1; ; attempt++)
             {
-                var path = BuildUniquePath(directory, fileNameTemplate, width, height);
+                var path = BuildUniquePath(directory, fileNameTemplate, width, height, extension);
                 FileStream fs;
                 try
                 {
@@ -211,7 +232,7 @@ public static class ScreenshotFileSaver
 
                 await using (fs.ConfigureAwait(false))
                 {
-                    await fs.WriteAsync(pngBytes).ConfigureAwait(false);
+                    await fs.WriteAsync(imageBytes).ConfigureAwait(false);
                     await fs.FlushAsync().ConfigureAwait(false);
                 }
 
@@ -229,6 +250,42 @@ public static class ScreenshotFileSaver
         catch (Exception ex)
         {
             return (false, null, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Opens Explorer with <paramref name="path"/> selected. Best-effort:
+    /// a failure (no shell, file already moved) never fails the save.
+    /// </summary>
+    public static bool OpenFolderForFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = "/select,\"" + path + "\"",
+                UseShellExecute = true,
+            });
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Opens the containing folder after a save when the user opted in.</summary>
+    public static void MaybeOpenFolderAfterSave(SnipSettings? settings, string? path)
+    {
+        if (settings?.OpenFolderAfterSave == true)
+        {
+            OpenFolderForFile(path);
         }
     }
 }

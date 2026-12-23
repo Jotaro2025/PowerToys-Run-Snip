@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -36,6 +38,13 @@ public sealed class PinImageWindow : Window
     private static readonly SolidColorBrush NormalBorderBrush = CreateFrozenBrush(72, 210, 110);
     private static readonly SolidColorBrush ClickThroughBorderBrush = CreateFrozenBrush(56, 189, 248);
 
+    // Total-pixel budget across all live pins (full-resolution bitmaps stay
+    // resident): registering a pin over budget closes the oldest pins.
+    private static readonly PinPixelBudget PixelBudget = new();
+    private static readonly Dictionary<long, PinImageWindow> LivePins = new();
+    private static readonly object LivePinsLock = new();
+    private static long _nextPinId;
+
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
     {
         var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
@@ -43,6 +52,7 @@ public sealed class PinImageWindow : Window
         return brush;
     }
 
+    private readonly long _pinId = Interlocked.Increment(ref _nextPinId);
     private readonly BitmapSource _bitmap;
     private readonly SnipSettings? _settings;
     private readonly Image _imageView;
@@ -148,6 +158,7 @@ public sealed class PinImageWindow : Window
         SizeChanged += (sender, e) => RepositionStatusBadge();
         Closed += (sender, e) =>
         {
+            UnregisterPin();
             _statusBadgeTimer?.Stop();
             CloseClickThroughBadge();
             CloseStatusBadge();
@@ -159,6 +170,60 @@ public sealed class PinImageWindow : Window
         };
 
         Loaded += (sender, e) => PlaceNearCursor();
+
+        RegisterPin();
+    }
+
+    /// <summary>
+    /// Registers this pin against the shared total-pixel budget and closes
+    /// any oldest pins evicted to fit it (on their own dispatchers, deferred
+    /// so construction of this window finishes first).
+    /// </summary>
+    private void RegisterPin()
+    {
+        long pixels = (long)_bitmap.PixelWidth * _bitmap.PixelHeight;
+        IReadOnlyList<long> evicted;
+        lock (LivePinsLock)
+        {
+            LivePins[_pinId] = this;
+            evicted = PixelBudget.Register(_pinId, pixels);
+        }
+
+        foreach (long evictedId in evicted)
+        {
+            PinImageWindow? victim;
+            lock (LivePinsLock)
+            {
+                LivePins.TryGetValue(evictedId, out victim);
+                LivePins.Remove(evictedId);
+            }
+
+            if (victim == null)
+            {
+                continue;
+            }
+
+            Log.Info(
+                $"Snip pin budget ({PinPixelBudget.DefaultMaxTotalPixels} px) exceeded; closing oldest pin.",
+                typeof(PinImageWindow));
+            try
+            {
+                victim.Dispatcher.BeginInvoke(new Action(victim.Close));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Snip pin eviction close failed: {ex.Message}", typeof(PinImageWindow));
+            }
+        }
+    }
+
+    private void UnregisterPin()
+    {
+        lock (LivePinsLock)
+        {
+            LivePins.Remove(_pinId);
+            PixelBudget.Unregister(_pinId);
+        }
     }
 
     /// <summary>Applies a mouse-wheel zoom factor; clamps to <see cref="MinZoom"/>..<see cref="MaxZoom"/>.</summary>
@@ -272,12 +337,14 @@ public sealed class PinImageWindow : Window
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
                 Title = Properties.Resources.save_dialog_title,
-                DefaultExt = ".png",
+                DefaultExt = PngEncoder.ExtensionFor(_settings?.DefaultSaveFormat ?? ImageFileFormat.Png),
                 FileName = ScreenshotFileSaver.BuildFileName(
                     _settings?.FileNameTemplate,
                     _bitmap.PixelWidth,
-                    _bitmap.PixelHeight),
+                    _bitmap.PixelHeight,
+                    PngEncoder.ExtensionFor(_settings?.DefaultSaveFormat ?? ImageFileFormat.Png)),
                 Filter = Properties.Resources.save_dialog_filter,
+                FilterIndex = PngEncoder.SaveDialogFilterIndex(_settings?.DefaultSaveFormat ?? ImageFileFormat.Png),
                 AddExtension = true,
                 OverwritePrompt = true,
             };
@@ -290,6 +357,7 @@ public sealed class PinImageWindow : Window
             string path = dialog.FileName;
             var format = PngEncoder.FormatFromPath(path);
             await PngEncoder.EncodeToFileAsync(_bitmap, path, format, _settings?.JpegQuality ?? 92).ConfigureAwait(true);
+            ScreenshotFileSaver.MaybeOpenFolderAfterSave(_settings, path);
             ShowTransientBadge(
                 $"{Properties.Resources.pin_saved}: {System.IO.Path.GetFileName(path)}",
                 Color.FromRgb(48, 175, 85));

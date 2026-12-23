@@ -1,4 +1,4 @@
-// Copyright (c) Microsoft Corporation
+﻿// Copyright (c) Microsoft Corporation
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
@@ -43,7 +43,7 @@ public class ImageTranslateRendererTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
         if (failure != null)
         {
             throw failure;
@@ -67,7 +67,7 @@ public class ImageTranslateRendererTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
         if (failure != null)
         {
             throw failure;
@@ -824,7 +824,7 @@ public class ImageTranslateRendererTests
         });
         thread.SetApartmentState(System.Threading.ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
         if (failure != null)
         {
             throw failure;
