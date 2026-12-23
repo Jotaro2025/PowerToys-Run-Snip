@@ -129,7 +129,7 @@ Assert-Exists "Community.PowerToys.Run.Plugin.Snip.deps.json"
 # Sdcb.SimdPaddleOCR.dll / ChineseV6Tiny model assembly without guessing
 # file names). Keep the list identical in pack-release.sh / build-installer.ps1.
 $deps = Get-Content -Raw -Path (Join-Path $StagePlugin "Community.PowerToys.Run.Plugin.Snip.deps.json") | ConvertFrom-Json
-foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "ZstdSharp.Port")) {
+foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "Sdcb.SimdCodecs", "Sdcb.SimdCodecs.Heif", "Sdcb.SimdCodecs.Webp", "ZstdSharp.Port")) {
     $libKeys = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$libName/*" })
     if ($libKeys.Count -eq 0) {
         throw "Self-check failed: deps.json does not list $libName"
@@ -164,6 +164,9 @@ Assert-Exists "Images\Snip.dark.png"
 Assert-Exists "Images\Snip.light.png"
 Assert-Exists "Microsoft.ML.OnnxRuntime.dll"
 Assert-Exists "Sdcb.SimdPaddleOCR.dll"
+Assert-Exists "Sdcb.SimdCodecs.dll"
+Assert-Exists "Sdcb.SimdCodecs.Heif.dll"
+Assert-Exists "Sdcb.SimdCodecs.Webp.dll"
 Assert-Exists "ZstdSharp.dll"
 Assert-Exists "zh-CN\Community.PowerToys.Run.Plugin.Snip.resources.dll"
 

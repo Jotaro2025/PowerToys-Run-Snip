@@ -13,13 +13,15 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
 /// <summary>
 /// Seam for WebP encoding. The default implementation
-/// (<see cref="WicWebPEncoder"/>) uses whatever WIC WebP encoder is
-/// registered on the system; a future bundled codec (e.g. libwebp) can be
-/// dropped in here without touching the save paths.
+/// (<see cref="SimdWebPEncoder"/>) uses the bundled Sdcb.SimdCodecs codec,
+/// so no system WIC WebP encoder is required.
 /// </summary>
 public interface IWebPEncoder
 {
     /// <summary>Encodes <paramref name="bitmap"/> as WebP into <paramref name="stream"/>.</summary>
     /// <exception cref="WebPEncoderUnavailableException">No usable WebP encoder.</exception>
-    void Encode(BitmapSource bitmap, Stream stream);
+    /// <param name="bitmap">Image to encode.</param>
+    /// <param name="stream">Destination stream.</param>
+    /// <param name="quality">Lossy quality, 1-100.</param>
+    void Encode(BitmapSource bitmap, Stream stream, int quality);
 }

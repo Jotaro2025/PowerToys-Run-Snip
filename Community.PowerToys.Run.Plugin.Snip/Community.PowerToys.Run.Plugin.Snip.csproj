@@ -77,6 +77,18 @@
       download step. Chinese-only dictionary for now.
     -->
     <PackageReference Include="Sdcb.SimdPaddleOCR" Version="3.0.0" />
+
+    <!--
+      Pure-managed SIMD image codecs (MIT, same author as SimdPaddleOCR):
+      bundled WebP encode/decode plus HEIC/TIFF/GIF/ICO/QOI/Netpbm/JPEG 2000
+      opening, so saving WebP no longer depends on a system WIC encoder.
+      The facade pulls every format package except HEIF (~2.1 MB of managed
+      DLLs total); HEIF is opt-in upstream because HEVC is patent-encumbered
+      and MIT conveys no patent licence — referenced explicitly here and
+      registered once in SimdImageCodec.
+    -->
+    <PackageReference Include="Sdcb.SimdCodecs" Version="2.1.0" />
+    <PackageReference Include="Sdcb.SimdCodecs.Heif" Version="2.1.0" />
     <PackageReference Include="Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny" Version="1.0.1" />
 
     <!--

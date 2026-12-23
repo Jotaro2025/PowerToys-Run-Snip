@@ -66,7 +66,7 @@ public static class PngEncoder
         CancellationToken cancellationToken = default)
         => EncodeToFileAsync(bitmap, path, FormatFromPath(path), cancellationToken);
 
-    /// <summary>Encodes to a file; format from extension (.png default, .jpg/.jpeg, .webp, .bmp).</summary>
+    /// <summary>Encodes to a file; format from extension (.png default, .jpg/.jpeg, .webp, .bmp, .tif/.tiff, .gif).</summary>
     public static Task EncodeToFileAsync(
         BitmapSource bitmap,
         string path,
@@ -90,11 +90,11 @@ public static class PngEncoder
             () =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (format == ImageFileFormat.WebP)
+                if (format is ImageFileFormat.WebP or ImageFileFormat.Tiff or ImageFileFormat.Gif)
                 {
-                    // Encode fully in memory first: when no WebP encoder is
-                    // registered this throws before any file is created, so
-                    // a failed WebP save never leaves an empty .webp behind.
+                    // Encode fully in memory first: a codec failure throws
+                    // before any file is created, so a failed save never
+                    // leaves an empty or partial file behind.
                     using var buffer = new MemoryStream();
                     EncodeToStream(frozen, buffer, format, jpegQuality);
                     File.WriteAllBytes(path, buffer.ToArray());
@@ -123,6 +123,8 @@ public static class PngEncoder
             ".jpg" or ".jpeg" => ImageFileFormat.Jpeg,
             ".webp" => ImageFileFormat.WebP,
             ".bmp" => ImageFileFormat.Bmp,
+            ".tif" or ".tiff" => ImageFileFormat.Tiff,
+            ".gif" => ImageFileFormat.Gif,
             _ => ImageFileFormat.Png,
         };
     }
@@ -133,10 +135,12 @@ public static class PngEncoder
         ImageFileFormat.Jpeg => ".jpg",
         ImageFileFormat.WebP => ".webp",
         ImageFileFormat.Bmp => ".bmp",
+        ImageFileFormat.Tiff => ".tiff",
+        ImageFileFormat.Gif => ".gif",
         _ => ".png",
     };
 
-    /// <summary>Clamps a configured JPEG quality into the encoder's 1-100 range.</summary>
+    /// <summary>Clamps a configured JPEG/WebP quality into the encoder's 1-100 range.</summary>
     public static int ClampJpegQuality(int quality) => Math.Clamp(quality, 1, 100);
 
     public static void EncodeToStream(BitmapSource bitmap, Stream stream, ImageFileFormat format)
@@ -149,7 +153,13 @@ public static class PngEncoder
 
         if (format == ImageFileFormat.WebP)
         {
-            WebPEncoding.Encoder.Encode(bitmap, stream);
+            WebPEncoding.Encoder.Encode(bitmap, stream, ClampJpegQuality(jpegQuality));
+            return;
+        }
+
+        if (format is ImageFileFormat.Tiff or ImageFileFormat.Gif)
+        {
+            SimdImageCodec.Encode(bitmap, stream, format, jpegQuality);
             return;
         }
 
@@ -214,6 +224,12 @@ public enum ImageFileFormat
     Jpeg,
     Bmp,
 
-    /// <summary>Encoded via the system WIC registry when an encoder is registered; see <see cref="WicWebPEncoder"/>.</summary>
+    /// <summary>Encoded via the bundled codec; see <see cref="SimdWebPEncoder"/>.</summary>
     WebP,
+
+    /// <summary>Encoded via the bundled codec; see <see cref="SimdImageCodec"/>.</summary>
+    Tiff,
+
+    /// <summary>Encoded via the bundled codec (palette-quantized); see <see cref="SimdImageCodec"/>.</summary>
+    Gif,
 }

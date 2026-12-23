@@ -167,6 +167,9 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
             "Images/Snip.light.png",
             "Microsoft.ML.OnnxRuntime.dll",
             "Sdcb.SimdPaddleOCR.dll",
+            "Sdcb.SimdCodecs.dll",
+            "Sdcb.SimdCodecs.Heif.dll",
+            "Sdcb.SimdCodecs.Webp.dll",
             "ZstdSharp.dll",
             "zh-CN/Community.PowerToys.Run.Plugin.Snip.resources.dll")) {
         Assert-Exists $To $rel
@@ -194,7 +197,7 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
     # guessing file names). Keep the list identical in
     # scripts/pack-release.sh/.ps1.
     $deps = Get-Content -Raw -Path (Join-Path $To "Community.PowerToys.Run.Plugin.Snip.deps.json") | ConvertFrom-Json
-    foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "ZstdSharp.Port")) {
+    foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "Sdcb.SimdCodecs", "Sdcb.SimdCodecs.Heif", "Sdcb.SimdCodecs.Webp", "ZstdSharp.Port")) {
         $libKeys = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$libName/*" })
         if ($libKeys.Count -eq 0) {
             throw "Self-check failed: deps.json does not list $libName"

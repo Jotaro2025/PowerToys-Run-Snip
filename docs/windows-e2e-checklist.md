@@ -128,9 +128,9 @@
 - [ ] **清空翻译记忆**：设置页一键清空后 `translation-memory.json` 与 `.salt` 均消失，后台刷盘不会把旧缓存写回
 - [ ] **命名模板序号**：模板设为 `shot_{seq}` 且保存目录已有 `shot_1.png`、`shot_2.png`：设置页预览显示 `shot_1.png`（预览固定 seq=1），自动保存实际落盘为 `shot_3.png`；模板写 `{sequence}` 或 `{seq:0000000}` 时按字面量保存、重名走 `_1` 后缀，不会误判为序号模板
 - [ ] **并发保存不覆盖**：快速连续自动保存多张（或两个 PowerToys 实例/进程同时保存同一模板）：每张落盘文件名互不相同，无「文件已存在」类失败
-- [ ] **WebP 无编码器**：原生 Windows（无第三方 WIC WebP 编码器）保存 WebP：明确报错、保留编辑会话、不产生空文件；随后安装第三方 WIC WebP 编码器（不重启 PowerToys），等待约 5 分钟后再次保存 WebP 应成功（负缓存过期重探）
+- [ ] **WebP 内置编码**：原生 Windows（无任何 WebP 扩展）保存 WebP 成功，浏览器/看图软件可打开且透明区域保留；另存 TIFF/GIF 成功；打开 HEIC（iPhone 照片，方向摆正）、GIF、TIFF、ICO、QOI 文件可编辑；AVIF 文件明确提示不支持
 - [ ] **快捷键冲突说明**：Run 结果列表中 `Ctrl+Shift+S` 打开设置；把某全局动作也设为 `Ctrl+Shift+S` 后该组合触发全局动作（Run 内加速键被截获）——设置页示例组合已避开此键
-- [ ] **打包自检**：`pack-release.ps1` / `pack-release.sh` / `build-installer.ps1` 输出含 `Sdcb.SimdPaddleOCR.dll` 与 ChineseV6Tiny 模型程序集的自检行；zip 内含 `deps.json` 与 `runtimes/win-x64/native/onnxruntime.dll` + `runtimes/win-arm64/native/onnxruntime.dll` 两份原生库；故意删掉 staging 中任一 Sdcb 程序集再打包应失败
+- [ ] **打包自检**：`pack-release.ps1` / `pack-release.sh` / `build-installer.ps1` 输出含 `Sdcb.SimdPaddleOCR.dll`、ChineseV6Tiny 模型程序集与 `Sdcb.SimdCodecs*.dll` 的自检行；zip 内含 `deps.json` 与 `runtimes/win-x64/native/onnxruntime.dll` + `runtimes/win-arm64/native/onnxruntime.dll` 两份原生库；故意删掉 staging 中任一 Sdcb 程序集再打包应失败
 - [ ] **发布校验**：Release 资产含 `SHA256SUMS`，在下载目录执行 `sha256sum --check SHA256SUMS` 全部 OK；`gh attestation verify Snip-<ver>.zip --repo Jotaro2025/PowerToys-Run-Snip` 通过
 
 ## 安装程序（Inno Setup）

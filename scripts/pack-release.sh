@@ -114,6 +114,9 @@ required = [
     "Microsoft.ML.OnnxRuntime",
     "Sdcb.SimdPaddleOCR",
     "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny",
+    "Sdcb.SimdCodecs",
+    "Sdcb.SimdCodecs.Heif",
+    "Sdcb.SimdCodecs.Webp",
     "ZstdSharp.Port",
 ]
 targets = deps.get("targets") or {}
@@ -142,6 +145,9 @@ assert_exists "Images/Snip.dark.png"
 assert_exists "Images/Snip.light.png"
 assert_exists "Microsoft.ML.OnnxRuntime.dll"
 assert_exists "Sdcb.SimdPaddleOCR.dll"
+assert_exists "Sdcb.SimdCodecs.dll"
+assert_exists "Sdcb.SimdCodecs.Heif.dll"
+assert_exists "Sdcb.SimdCodecs.Webp.dll"
 assert_exists "ZstdSharp.dll"
 assert_exists "zh-CN/Community.PowerToys.Run.Plugin.Snip.resources.dll"
 
