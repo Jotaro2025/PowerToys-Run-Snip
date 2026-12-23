@@ -5,9 +5,6 @@
 #nullable enable
 
 using System;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Windows.Media.Imaging;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 

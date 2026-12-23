@@ -94,28 +94,9 @@ public sealed partial class ScrollCaptureController
 
     public bool HasTiles => _tiles.Count > 0;
 
-    /// <summary>True after capture stopped (manual/auto) while tiles are kept for stitch.</summary>
-    public bool IsStoppedPending => _stoppedPending && _tiles.Count > 0;
-
-    /// <summary>True when capture auto-stopped because the projected stitched height hit the cap.</summary>
-    public bool HeightCapReached => _heightCapReached;
-
     public bool MemoryCapReached => _memoryCapReached;
 
     internal long RetainedBytes => Interlocked.Read(ref _retainedBytes);
-
-    /// <summary>True when this session scrolls content upward (tiles are reversed before stitch).</summary>
-    public bool ScrollUp => _scrollUp;
-
-    /// <summary>True while capture is paused because the cursor left the selection.</summary>
-    public bool IsPaused => _paused;
-
-    /// <summary>
-    /// True when this session uses window-local capture (CreateForWindow/PrintWindow) and keeps
-    /// the snip overlay visible. UI must keep the frozen selection preview (no Opacity=0 hole)
-    /// so the selection does not go blank while the overlay stays on top.
-    /// </summary>
-    public bool PreferWindowCapture => _preferWindowCapture;
 
     public ScrollCaptureController(
         ICaptureService capture,
@@ -154,7 +135,7 @@ public sealed partial class ScrollCaptureController
 
     /// <summary>
     /// Begin auto-scroll capture. Caller should prepare dim/adorners first; when
-    /// <see cref="PreferWindowCapture"/> is true keep the frozen selection preview
+    /// window-local capture is in use keep the frozen selection preview
     /// (do not blank Opacity / punch a white hole). Call <see cref="ProbeWindowCapture"/>
     /// beforehand so the UI can branch before <see cref="Begin"/>.
     /// </summary>

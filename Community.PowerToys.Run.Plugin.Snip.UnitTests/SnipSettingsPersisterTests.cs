@@ -82,6 +82,9 @@ public class SnipSettingsPersisterTests
             TranslatorProvider = TranslatorProvider.FirefoxNmt,
             CaptureDelayMs = 200,
             CopyAfterCapture = false,
+            NotifyOnCopy = true,
+            CheckForUpdates = true,
+            VerboseScrollLogging = true,
             OcrBackend = OcrBackendKind.Vulkan,
             TranslationCacheEnabled = false,
             PrewarmOcrOnCapture = false,
@@ -101,6 +104,9 @@ public class SnipSettingsPersisterTests
         Assert.IsFalse(patches.Any(p => p.Key == "LastSelection"));
         Assert.IsTrue(patches.Any(p => p.Key == "TranslatorProvider" && p.ComboBoxValue == (int)TranslatorProvider.FirefoxNmt));
         Assert.IsTrue(patches.Any(p => p.Key == "CopyAfterCapture" && p.BoolValue == false));
+        Assert.IsTrue(patches.Any(p => p.Key == "NotifyOnCopy" && p.BoolValue == true));
+        Assert.IsTrue(patches.Any(p => p.Key == "CheckForUpdates" && p.BoolValue == true));
+        Assert.IsTrue(patches.Any(p => p.Key == "VerboseScrollLogging" && p.BoolValue == true));
         Assert.IsTrue(patches.Any(p => p.Key == "CaptureDelayMs" && p.NumberValue == 200));
         Assert.IsTrue(patches.Any(p => p.Key == "OcrBackend" && p.ComboBoxValue == (int)OcrBackendKind.Vulkan));
         Assert.IsTrue(patches.Any(p => p.Key == "TranslationCacheEnabled" && p.BoolValue == false));
@@ -134,6 +140,38 @@ public class SnipSettingsPersisterTests
         var patches = SnipSettingsPersister.BuildPatchesFromSettings(settings);
         Assert.IsTrue(patches.Any(p => p.Key == "LastStrokeColorHex" && p.TextValue == "#007AFF"));
         Assert.IsTrue(patches.Any(p => p.Key == "LastStrokeWidth" && p.NumberValue == 5.0));
+    }
+
+    [TestMethod]
+    public void TryPatchRemovesDuplicateKeysKeepingFirst()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "snip-pt-settings-dup-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(path, """
+                {"plugins":[{"Id":"7667E8C5E74948F7B2D6B5E7CED60783","AdditionalOptions":[
+                  {"Key":"CopyAfterCapture","Value":true},
+                  {"Key":"CopyAfterCapture","Value":true},
+                  {"Key":"CopyAfterCapture","Value":true}]}]}
+                """);
+
+            Assert.IsTrue(SnipSettingsPersister.TryPatchPowerToysRunSettings(
+                [SnipSettingsPersister.OptionPatch.Bool("CopyAfterCapture", false)],
+                path));
+
+            var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            var options = root["plugins"]![0]!["AdditionalOptions"]!.AsArray();
+            var matches = options.Where(o => o!["Key"]!.GetValue<string>() == "CopyAfterCapture").ToList();
+            Assert.HasCount(1, matches);
+            Assert.IsFalse(matches[0]!["Value"]!.GetValue<bool>());
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
     }
 
     [TestMethod]

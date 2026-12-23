@@ -40,12 +40,6 @@ internal static partial class QrAndBarcodeScanner
         { 216, 274, 122, 154 }, // V10
     };
 
-    /// <summary>
-    /// Scans a WPF <see cref="BitmapSource"/> for QR codes and 1D barcodes.
-    /// </summary>
-    public static IReadOnlyList<ScanResult> Scan(BitmapSource bitmap)
-        => Scan(bitmap, CancellationToken.None);
-
     /// <summary>Scans a bitmap and stops promptly when the owner window closes.</summary>
     public static IReadOnlyList<ScanResult> Scan(BitmapSource bitmap, CancellationToken cancellationToken)
     {

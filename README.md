@@ -21,6 +21,7 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 | **[microsoft/PowerToys](https://github.com/microsoft/PowerToys)** | PowerToys Run 插件宿主；引用其自带的 `Wox.Plugin` 等程序集 | MIT |
 | **[LdotJdot/TDS](https://github.com/LdotJdot/TDS)**（[`TDSAot/ScreenShot/`](https://github.com/LdotJdot/TDS/tree/main/TDSAot/ScreenShot)） | 区域截屏的捕获、遮罩、标注、**滚动截屏拼接**等实现思路；本仓库为面向 PowerToys Run 的纯 C#/WPF 重写 | 不依赖 TDS 二进制；不修改 PowerToys |
 | **[Sdcb/SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR)**（[NuGet](https://www.nuget.org/packages/Sdcb.SimdPaddleOCR)） | 内置离线 OCR（纯 C# PP-OCRv6 推理，内嵌 ChineseV6Tiny 模型，无原生依赖） | Apache-2.0 |
+| **[Sdcb.SimdCodecs](https://www.nuget.org/packages/Sdcb.SimdCodecs)**（含 Heif 子包） | 内置纯托管 SIMD 图片编解码：WebP 真编码、TIFF/GIF 保存与 HEIC/HEIF 等格式打开 | MIT（HEIF 为上游 opt-in，HEVC 专利提示，MIT 不含专利授权） |
 | **Mozilla Firefox Translations / Bergamot**（经 [ONNX Runtime](https://github.com/microsoft/onnxruntime) 与 [ZstdSharp.Port](https://github.com/oleg-st/ZstdSharp) 运行） | 默认进程内离线神经机器翻译（Firefox NMT）；按语言对从 Mozilla Remote Settings 按需下载并校验 | 模型按需下载，**不随插件捆绑** |
 | 本仓库新增代码 | 插件本体 | [MIT](LICENSE) |
 
@@ -32,10 +33,10 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 - **活动窗口截屏**：直接捕获当前活动窗口
 - **全屏截屏**：直接捕获当前显示器整屏
 - **重复上次选区**：按上次确认的区域再次截屏并预选（也可输入 `snip repeat`）；选区以物理像素 + 显示器身份保存，纯 DPI 变化原样复用、分辨率变化按比例缩放、显示器被移除时钳制进当前桌面，没有记录时提示并回退区域截屏
-- **文本翻译**：打开独立文本翻译窗口；也支持在 Run 中直接输入 `snip t <文本>`、`snip tr <文本>`、`snip translate <文本>` 或 `snip 翻译 <文本>` 快速进入
+- **文本翻译**：打开独立文本翻译窗口；也支持在 Run 中直接输入 `snip t <文本>`、`snip tr <文本>`、`snip translate <文本>` 或 `snip 翻译 <文本>` 快速进入；窗口内按 Ctrl+Enter 触发翻译
 - **截图历史**：确认 / 保存 / 复制的图片保留最近 50 张（最多 200 MB，DPAPI 加密存放在 LocalAppData，不同步），可重新打开再编辑、复制、保存、贴图或删除，也可拖入图片文件编辑；也可输入 `snip history`。默认关闭，需在设置中手动开启；仅记录新截取的图片，剪贴板图片/打开的文件/从历史重开的图片不记录。DPAPI 仅隔离其他 Windows 用户与离线磁盘读取，以你的用户身份运行的程序仍可解密。从默认开启的旧版升级时：已有历史记录则保持开启，否则会被关闭，可在设置中重新开启一次
 - **编辑剪贴板图片**：把剪贴板中的图片（或复制的图片文件）打开到与截屏相同的编辑器，标注 / OCR / 翻译 / 贴图 / 复制 / 保存全可用；也可输入 `snip paste` 或 `snip clipboard`
-- **打开图片文件…**：编辑 PNG / JPEG / WebP / BMP / GIF / TIFF / HEIC / ICO / QOI / Netpbm / JPEG 2000 文件（按文件头识别格式，EXIF/TIFF 方向自动摆正，多帧/多页取第一帧）；也可输入 `snip open <路径>` 直接打开。WebP/HEIC 等由内置 Sdcb.SimdCodecs 编解码，不依赖系统 WIC 扩展
+- **打开图片文件…**：编辑 PNG / JPEG / WebP / BMP / GIF / TIFF / HEIC / HEIF / ICO / CUR / QOI / Netpbm / JPEG 2000 / JBIG2 文件（按文件头识别格式，EXIF/TIFF 方向自动摆正，多帧/多页取第一帧）；也可输入 `snip open <路径>` 直接打开。WebP/HEIC/HEIF 等由内置 Sdcb.SimdCodecs 编解码，不依赖系统 WIC 扩展
 - **设置**：打开 Fluent 风格的 Snip 专用设置窗口（也可在任意 `snip` 结果的右键菜单中打开，或在 Run 结果列表中按 `Ctrl+Shift+S`——这是 Run 内的上下文加速键，不是全局快捷键；不要把 `Ctrl+Shift+S` 再分配给下面的全局动作，否则全局注册会截获它、Run 内加速键失效，插件内冲突检测只比较六个全局动作之间、不含此加速键）
 
 也可在设置中为区域 / 全屏 / 活动窗口 / 截图历史 / 编辑剪贴板图片 / 重复上次选区分别配置**全局快捷键**（默认全部禁用，留空即禁用该动作；同一组合不能分配给两个动作，设置页会实时检测并阻止保存。已被其他应用或 PowerToys 自身占用的组合无法提前检测，注册失败时通知，且只影响该动作；请避开 Run 内设置加速键 `Ctrl+Shift+S`，见上）；设置截屏延迟后，触发时会显示可见倒计时浮层。
@@ -49,17 +50,17 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 - 导出格式支持 **PNG（默认）/ JPEG / WebP（与 JPEG 共用质量设置，默认 92）/ BMP / TIFF / GIF**。WebP/TIFF/GIF 由内置 Sdcb.SimdCodecs 编码（纯托管 SIMD），原生 Windows 无需安装任何编解码扩展即可保存 WebP
 - **保存文件名模板**：设置页可编辑并实时预览，占位符 `{date}` `{time}` `{datetime}` `{ms}` `{width}` `{height}` `{seq}` / `{seq:000}`，应用于自动保存与各另存为默认名；非法字符替换为 `_`，重名自动取下一序号/后缀、永不覆盖（并发保存抢到同一序号时自动顺延下一序号）。设置页预览中 `{seq}` 固定显示为 1，实际保存取第一个空闲序号。留空保持 `snapshot_yyyyMMdd_HHmmss_fff`
 - **导出美化**（默认关）：留白（默认 32px）/ 圆角（12px）/ 阴影 / 背景色（默认白，留空透明）。作用于确认 / 复制 / 保存（含自动保存）；截图历史保存未美化的原图，重开确认时美化一次不叠加；OCR、图片翻译、贴图保持原始像素
-- 快捷键：Enter 完成、Esc 取消、右键取消、Ctrl+C 复制、Ctrl+S 保存、Ctrl+Z 撤销、Ctrl+Y 重做、Delete 删除选中标注、R 循环宽高比锁定、拖拽时 Shift 临时 1:1、**方向键微调选区 1px（Ctrl 10px，Shift 改大小，Ctrl+Shift 改大小 10px；宽高比锁定时保持比例）**
+- 快捷键：Enter 完成、Esc 取消、右键取消、Ctrl+C 复制、Ctrl+S 保存、Ctrl+Z 撤销、Ctrl+Y 重做、Delete 删除选中标注、R 循环宽高比锁定、拖拽时 Shift 临时 1:1、**方向键微调选区 1px（Ctrl 10px，Shift 改大小，Ctrl+Shift 改大小 10px；宽高比锁定时保持比例）**、C 复制放大镜取色值（十六进制）、Shift+C 复制取色值（RGB）
 - **滚动截屏**（思路来自 TDS）：框选后点工具栏「滚动截屏」，选区挖洞露出桌面并自动滚轮逐帧捕获（含实时预览），停止后点完成/保存一次性拼接长图。滚轮优先 `SendInput(MOUSEEVENTF_WHEEL)`（Chromium/Edge 可用），失败再回退 UIA / `WM_MOUSEWHEEL`；会话内遮罩一次隐藏减闪，可用浮动「停止」条 / Esc / 空格中途停并保留已截帧。原始分片保留预算为 256 MiB，达到内存或长图高度上限会自动停止并提示保存
 - **GIF 录制**：内置零依赖 GIF89a 编码器，选区按比例缩小至最长边 960 px，目标采样间隔 80 ms，按实测时间记录帧延迟。点浮动「停止」条或按 Esc / 空格保存；最多 300 帧、保留帧预算 24–256 MiB，达到上限自动保存。保存期间禁止重复录制；关闭截图窗口会取消在途采集和编码
 - **文字提取（OCR）与扫码**：并行执行 OCR 识别与零依赖二维码（含多码递归识别）/ Code-128B 条形码扫描；结果窗可编辑、复制（`Ctrl+C`）或导出为 Markdown 表格 / JSON（`Ctrl+E`）；关闭后回到遮罩可继续标注
-- **钉住图片**：置顶轻量浮窗（拖动移动；Esc / 双击 / 右键关闭），复制/保存后显示自消失状态徽标；不结束截屏会话
-- **图片翻译**：OCR 取框后本地翻译，按字形级背景模型精准擦除原文并重绘译文（保留纯色/渐变/行内代码底色、继承字色粗细与对齐、长译文按段落回流）；结果窗支持滚轮缩放、拖拽平移、自适应尺寸、编辑译文并「重新贴图」、复制译文/原文/双语、钉住与保存图片
+- **钉住图片**：置顶轻量浮窗（拖动移动；Esc / 双击 / 右键关闭；Ctrl+C 复制、Ctrl+S 保存、Ctrl+T 切换鼠标穿透、Ctrl+0 重置缩放与不透明度），复制/保存后显示自消失状态徽标；不结束截屏会话
+- **图片翻译**：OCR 取框后本地翻译，按字形级背景模型精准擦除原文并重绘译文（保留纯色/渐变/行内代码底色、继承字色粗细与对齐、长译文按段落回流）；结果窗支持滚轮缩放、拖拽平移、自适应尺寸（Ctrl+0 复位）、编辑译文并「重新贴图」、复制译文/原文/双语、钉住与保存图片（Ctrl+S）
 - **会话保持**：OCR / 翻译时先隐藏遮罩，关闭结果窗后恢复同一选区与标注；钉住不关遮罩
 - **多显示器 + 高 DPI**：单显示器时只捕获该屏；多显示器时遮罩覆盖整个虚拟桌面，**选区可跨显示器**，按物理像素捕获并在混合缩放（如 100% + 150%）下统一换算；工具栏与滚动提示留在选区所在显示器内。显示器尺寸不同时，虚拟桌面中无显示器的空白区域截出来为黑色
 - **WinRT Graphics Capture**（优先，失败或全黑帧自动回退 GDI BitBlt）：整屏 / 活动窗口更易保留光标与合成内容；跨屏虚拟桌面、滚动分片与任意矩形仍走 GDI。导出为 SDR BGRA32；HDR 显示器改用 FP16 scRGB 捕获并按系统 SDR 白电平做 HDR→SDR 色调映射，避免 8 位合成剪辑导致的发白。需 Windows 10 1903+。详见下方「截图后端」。
 
-设置窗、OCR 窗、图片翻译窗、文本翻译窗与下载窗均采用随系统深浅主题自适应的 **Fluent 界面**。界面语言默认跟随 PowerToys / 系统（内置英文 + 简体中文），可在专用设置窗口「常规」顶部或 AdditionalOptions `UiLanguage`（`system` / `en` / `zh-CN`）手动切换，立即生效。
+设置窗、OCR 窗、图片翻译窗与文本翻译窗均采用随系统深浅主题自适应的 **Fluent 界面**。界面语言默认跟随 PowerToys / 系统（内置英文 + 简体中文），可在专用设置窗口「常规」顶部或 AdditionalOptions `UiLanguage`（`system` / `en` / `zh-CN`）手动切换，立即生效。
 
 ## 系统要求
 
@@ -118,13 +119,14 @@ Snip\
 ├── Images\…
 ├── Sdcb.SimdPaddleOCR.dll                                     # 内置离线 PaddleOCR 核心
 ├── Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny.dll                 # PP-OCRv6 tiny 模型（内嵌资源，另有 ModelProvider / TextLineOrientation 等 Sdcb 程序集）
+├── Sdcb.SimdCodecs.dll、Sdcb.SimdCodecs.Abstractions.dll、Sdcb.SimdCodecs.Bmp.dll、Sdcb.SimdCodecs.Color.Icc.dll、Sdcb.SimdCodecs.Gif.dll、Sdcb.SimdCodecs.Heif.dll、Sdcb.SimdCodecs.Ico.dll、Sdcb.SimdCodecs.Jbig2.dll、Sdcb.SimdCodecs.Jpeg.dll、Sdcb.SimdCodecs.Jpeg.GainMap.dll、Sdcb.SimdCodecs.Jpeg2000.dll、Sdcb.SimdCodecs.Png.dll、Sdcb.SimdCodecs.Pnm.dll、Sdcb.SimdCodecs.Qoi.dll、Sdcb.SimdCodecs.Tiff.dll、Sdcb.SimdCodecs.Webp.dll  # 内置 Sdcb.SimdCodecs 编解码（16 个纯托管 DLL）
 ├── Microsoft.ML.OnnxRuntime.dll、ZstdSharp.dll 等               # 进程内 Firefox NMT 运行时
 ├── runtimes\win-x64\native\onnxruntime.dll                     # ONNX Runtime 原生库（zip 同时含 win-arm64 一份）
 ├── runtimes\win-arm64\native\onnxruntime.dll
 └── zh-CN\….resources.dll
 ```
 
-插件以 `DynamicLoading` 加载；`Wox.Plugin` 等由 PowerToys 提供，不会复制到输出目录。打包脚本会自检 `deps.json` 列出的每个必需库（ONNX Runtime、Sdcb.SimdPaddleOCR、ChineseV6Tiny 模型、ZstdSharp）及其程序集是否齐全，缺失即打包失败。
+插件以 `DynamicLoading` 加载；`Wox.Plugin` 等由 PowerToys 提供，不会复制到输出目录。打包脚本会自检 `deps.json` 列出的每个必需库（ONNX Runtime、Sdcb.SimdPaddleOCR、ChineseV6Tiny 模型、16 个 Sdcb.SimdCodecs DLL、ZstdSharp）及其程序集是否齐全，缺失即打包失败。
 
 ## 用法
 
@@ -152,7 +154,7 @@ PowerToys 设置 → PowerToys Run → Snip 的 **AdditionalOptions** 同样可�
 | 复制后通知 | 默认关；开启后截屏复制成功时弹 Run 通知 |
 | 区域截屏后自动保存 | 默认关 |
 | 保存文件名模板 | 留空保持 `snapshot_yyyyMMdd_HHmmss_fff`；占位符见上文「区域截屏编辑器」 |
-| JPEG 质量 | 默认 92 |
+| JPEG / WebP 质量 | 默认 92 |
 | 文字标注背景（开关 / 颜色 / 不透明度） | 默认关；颜色默认 `#000000`，不透明度默认 55% |
 | 导出美化（开关 / 留白 / 圆角 / 阴影 / 背景色） | 默认关；留白默认 32px、圆角 12px、阴影默认开、背景默认 `#FFFFFF`（留空透明） |
 | 保留截图历史 | 默认关（手动开启）；仅新截取；最近 50 张 / 200 MB，DPAPI 加密存 LocalAppData，可在专用设置窗口关闭或清空 |
@@ -243,7 +245,7 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
 
 - **OCR 只有 PaddleOCR**：微信 OCR 与 Windows OCR 已移除，无引擎可选；旧设置中的 OCR 引擎项不再生效。
 - **截图历史**：默认关闭、仅记录新截取的确认/保存/复制图片；DPAPI 仅隔离其他 Windows 用户，以你的用户身份运行的程序仍可解密；超大截图（>100 MP 或单边 >32767 px）不记入历史。
-- **打开已有图片编辑**：滚动截屏 / GIF / 窗口吸附在此模式下禁用；超大图（>100 MP、单边 >32767 px 或文件 >200 MB）会拒绝打开；AVIF 暂不支持打开，HEIC 仅解码（不能保存为 HEIC）。
+- **打开已有图片编辑**：滚动截屏 / GIF / 窗口吸附在此模式下禁用；超大图（>100 MP、单边 >32767 px 或文件 >200 MB）会拒绝打开；AVIF 暂不支持打开，HEIC/HEIF 仅解码（不能保存为 HEIC/HEIF）。
 - **全局快捷键**：已被其他应用或 PowerToys 自身占用的组合无法提前检测，注册失败时通知且只影响该动作；不要占用 Run 内设置加速键 `Ctrl+Shift+S`。
 - **本地翻译 API**：Token 只接受 `Authorization: Bearer <token>` 请求头，不支持自定义请求头的客户端无法通过认证。
 - **多显示器空白区**：虚拟桌面中无显示器覆盖的区域截出来为黑色。

@@ -97,9 +97,12 @@ public sealed partial class AnnotationCanvas
             {
                 _editHandle = h;
                 _editStartPoint = p;
+                _editCurrentPoint = p;
                 _editSnapshot = selected;
                 _editIndex = idx;
                 _editStartBounds = AnnotationEditor.GetBounds(selected);
+                _editDelta = default;
+                ResetTextPreview();
                 _dragging = true;
                 return;
             }
@@ -123,9 +126,12 @@ public sealed partial class AnnotationCanvas
 
             _editHandle = AnnotationEditor.HandleKind.Body;
             _editStartPoint = p;
+            _editCurrentPoint = p;
             _editSnapshot = Items[hit];
             _editIndex = hit;
             _editStartBounds = AnnotationEditor.GetBounds(Items[hit]);
+            _editDelta = default;
+            ResetTextPreview();
             _dragging = true;
             InvalidateVisual();
             return;
@@ -148,10 +154,37 @@ public sealed partial class AnnotationCanvas
             && _editIndex >= 0
             && _editIndex < Items.Count)
         {
-            if (_editHandle == AnnotationEditor.HandleKind.Body)
+            _editCurrentPoint = p;
+            if (_editHandle == AnnotationEditor.HandleKind.Body && _editSnapshot is not MosaicAnnotation)
             {
-                var delta = p - _editStartPoint;
-                Items[_editIndex] = AnnotationEditor.Move(_editSnapshot, delta);
+                // Preview only: Items stays untouched until FinishDrag.
+                _editDelta = p - _editStartPoint;
+            }
+            else if (_editHandle == AnnotationEditor.HandleKind.Body)
+            {
+                // Mosaic resamples live, but keep the delta current so
+                // FinishDrag can recompute the commit from the snapshot.
+                _editDelta = p - _editStartPoint;
+                Items[_editIndex] = AnnotationEditor.Move(_editSnapshot, _editDelta);
+            }
+            else if (_editSnapshot is TextAnnotation text
+                && _editHandle is AnnotationEditor.HandleKind textHandle
+                && AnnotationEditor.TryGetTextHandlePreview(
+                    text,
+                    textHandle,
+                    p,
+                    _editStartBounds,
+                    out double textScale,
+                    out var textOffset,
+                    out var textBounds))
+            {
+                // Preview only (scale + offset transform in RenderCore):
+                // Items stays untouched until FinishDrag commits one
+                // ApplyHandle, so the cached text layout survives the
+                // whole drag instead of re-shaping per move.
+                _editTextScale = textScale;
+                _editTextOffset = textOffset;
+                _editTextPreviewBounds = textBounds;
             }
             else if (_editHandle is AnnotationEditor.HandleKind handle)
             {
@@ -269,27 +302,61 @@ public sealed partial class AnnotationCanvas
         {
             var snapshot = _editSnapshot;
             int editIndex = _editIndex;
+            var editHandle = _editHandle;
+            var editStartPoint = _editStartPoint;
+            var editStartBounds = _editStartBounds;
+            var editDelta = _editDelta;
+            var editCurrentPoint = _editCurrentPoint;
             _editHandle = null;
             _editSnapshot = null;
             _editIndex = -1;
+            _editDelta = default;
+            ResetTextPreview();
             ReleaseMouseCapture();
 
             if (snapshot != null && editIndex >= 0 && editIndex < Items.Count)
             {
                 if (commit)
                 {
-                    // The drag mutated Items[editIndex] live from the
-                    // snapshot; commit the whole move/resize as a single
-                    // undoable modify (no-op when it ended where it
-                    // started).
-                    var final = Items[editIndex];
+                    // Commit exactly once, at the release point: the
+                    // last mouse-move can lag the mouse-up position, and
+                    // both the body translation and handle resizes used
+                    // to drop that final segment. Preview drags (body
+                    // translation, text scale) never mutated Items; live
+                    // drags (mosaic move, shape/endpoint resize) did —
+                    // either way the result is recomputed from the
+                    // snapshot, so one undoable modify covers the drag
+                    // (no-op when it ended where it started).
+                    Annotation final;
+                    if (editHandle == AnnotationEditor.HandleKind.Body)
+                    {
+                        var delta = finalPoint is Point end
+                            ? end - editStartPoint
+                            : editDelta;
+                        final = delta == default
+                            ? snapshot
+                            : AnnotationEditor.Move(snapshot, delta);
+                    }
+                    else if (editHandle is AnnotationEditor.HandleKind handle)
+                    {
+                        final = AnnotationEditor.ApplyHandle(
+                            snapshot,
+                            handle,
+                            finalPoint ?? editCurrentPoint,
+                            editStartBounds);
+                    }
+                    else
+                    {
+                        final = Items[editIndex];
+                    }
+
                     Items[editIndex] = snapshot;
                     ModifyAt(editIndex, final);
                 }
                 else
                 {
                     // Rollback: restore the pre-drag annotation; history
-                    // was never touched by the live mutation.
+                    // was never touched by the live mutation/preview.
                     Items[editIndex] = snapshot;
                 }
             }
@@ -341,6 +408,14 @@ public sealed partial class AnnotationCanvas
         }
 
         InvalidateVisual();
+    }
+
+    /// <summary>Identity text-preview transform (drag begin/end).</summary>
+    private void ResetTextPreview()
+    {
+        _editTextScale = 1;
+        _editTextOffset = default;
+        _editTextPreviewBounds = _editStartBounds;
     }
 
     /// <summary>

@@ -454,7 +454,7 @@ public sealed class ScreenshotHistoryWindow : Window
             }
 
             var (bitmap, _) = ImageFileLoader.DecodeBytes(png);
-            return ((BitmapSource?)bitmap, bitmap == null ? null : png);
+            return (bitmap, bitmap == null ? null : png);
         });
 
     /// <summary>
@@ -547,29 +547,29 @@ public sealed class ScreenshotHistoryWindow : Window
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
-        e.Effects = TryGetDroppedImagePath(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = TryGetDroppedImagePaths(e).Count > 0 ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnDrop(object sender, DragEventArgs e)
     {
-        string? path = TryGetDroppedImagePath(e);
-        if (path != null)
+        var paths = TryGetDroppedImagePaths(e);
+        if (paths.Count > 0)
         {
-            SnipController.StartImageFileEdit(_settings.Clone(), _notify, path);
+            SnipController.StartImageFilesEdit(_settings.Clone(), _notify, paths);
         }
 
         e.Handled = true;
     }
 
-    private static string? TryGetDroppedImagePath(DragEventArgs e)
+    private static System.Collections.Generic.List<string> TryGetDroppedImagePaths(DragEventArgs e)
     {
         try
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop)
                 && e.Data.GetData(DataFormats.FileDrop) is string[] files)
             {
-                return files.FirstOrDefault(ImageFileLoader.IsSupportedExtension);
+                return files.Where(ImageFileLoader.IsSupportedExtension).ToList();
             }
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
@@ -577,6 +577,6 @@ public sealed class ScreenshotHistoryWindow : Window
             Log.Warn($"Snip history drop failed: {ex.Message}", typeof(ScreenshotHistoryWindow));
         }
 
-        return null;
+        return [];
     }
 }

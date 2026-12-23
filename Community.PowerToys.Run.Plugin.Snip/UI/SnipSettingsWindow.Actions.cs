@@ -25,6 +25,8 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 public sealed partial class SnipSettingsWindow
 {
+    private readonly List<string> _numberAdjustments = [];
+
     private void LoadDraftIntoUi()
     {
         SelectUiLanguage(_draft.UiLanguage);
@@ -41,6 +43,9 @@ public sealed partial class SnipSettingsWindow
         _beautifyShadow.IsChecked = _draft.BeautifyShadow;
         _beautifyBackground.Text = _draft.BeautifyBackgroundColorHex ?? string.Empty;
         _copyAfter.IsChecked = _draft.CopyAfterCapture;
+        _notifyOnCopy.IsChecked = _draft.NotifyOnCopy;
+        _checkForUpdates.IsChecked = _draft.CheckForUpdates;
+        _verboseScrollLogging.IsChecked = _draft.VerboseScrollLogging;
         _autoSave.IsChecked = _draft.AutoSaveAfterCapture;
         _historyEnabled.IsChecked = _draft.HistoryEnabled;
         UpdateHistoryStatus(cleared: false);
@@ -139,7 +144,6 @@ public sealed partial class SnipSettingsWindow
         }
 
         _target.CopyFrom(_draft);
-        _appliedOnce = true;
         UiLanguageHelper.Apply(_target.UiLanguage);
 
         // Guarded: saving from a window that outlived plugin Dispose must
@@ -160,6 +164,19 @@ public sealed partial class SnipSettingsWindow
             Log.Exception($"Snip settings onApplied failed: {ex.Message}", ex, typeof(SnipSettingsWindow));
         }
 
+        if (_numberAdjustments.Count > 0)
+        {
+            string adjusted = Properties.Resources.settings_number_adjusted
+                .Replace("{0}", string.Join(", ", _numberAdjustments), StringComparison.Ordinal);
+            if (!closeWindow && _footerStatus != null)
+            {
+                _footerStatus.Text = Properties.Resources.settings_applied + " " + adjusted;
+                return;
+            }
+
+            MessageBox.Show(this, adjusted, Title, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
         if (!closeWindow)
         {
             if (_footerStatus != null)
@@ -174,45 +191,48 @@ public sealed partial class SnipSettingsWindow
         Close();
     }
 
+    // Reads a numeric box, clamping to [min, max]; when the typed value was
+    // out of range or unparseable, the box is rewritten with the value that
+    // will actually be saved and the field is recorded so OnSave can tell
+    // the user instead of silently changing their input.
+    private int ReadNumber(TextBox box, string label, int min, int max, int fallback)
+    {
+        int value = int.TryParse(box.Text?.Trim(), out int parsed) ? Math.Clamp(parsed, min, max) : fallback;
+        string text = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (!string.Equals(box.Text?.Trim(), text, StringComparison.Ordinal))
+        {
+            _numberAdjustments.Add($"{label} \u2192 {text} ({min}\u2013{max})");
+            box.Text = text;
+        }
+
+        return value;
+    }
+
     private void CaptureDraftFromUi(int delay)
     {
+        _numberAdjustments.Clear();
         _draft.SaveDirectory = _saveDir.Text?.Trim() ?? string.Empty;
         _draft.FileNameTemplate = _fileNameTemplate.Text?.Trim() ?? string.Empty;
-        _draft.JpegQuality = int.TryParse(_jpegQuality.Text?.Trim(), out var jpegQuality)
-            ? Math.Clamp(jpegQuality, 1, 100)
-            : _draft.JpegQuality;
+        _draft.JpegQuality = ReadNumber(_jpegQuality, Properties.Resources.opt_jpeg_quality_label, 1, 100, _draft.JpegQuality);
         _draft.TextBackgroundEnabled = _textBackground.IsChecked == true;
         _draft.TextBackgroundColorHex = string.IsNullOrWhiteSpace(_textBackgroundColor.Text)
             ? "#000000"
             : _textBackgroundColor.Text.Trim();
-        _draft.TextBackgroundOpacityPercent = int.TryParse(_textBackgroundOpacity.Text?.Trim(), out var textBgOpacity)
-            ? Math.Clamp(textBgOpacity, 0, 100)
-            : _draft.TextBackgroundOpacityPercent;
+        _draft.TextBackgroundOpacityPercent = ReadNumber(_textBackgroundOpacity, Properties.Resources.opt_text_bg_opacity_label, 0, 100, _draft.TextBackgroundOpacityPercent);
         _draft.BeautifyEnabled = _beautify.IsChecked == true;
-        _draft.BeautifyPadding = int.TryParse(_beautifyPadding.Text?.Trim(), out var beautifyPadding)
-            ? Math.Clamp(beautifyPadding, 0, 256)
-            : _draft.BeautifyPadding;
-        _draft.BeautifyCornerRadius = int.TryParse(_beautifyRadius.Text?.Trim(), out var beautifyRadius)
-            ? Math.Clamp(beautifyRadius, 0, 64)
-            : _draft.BeautifyCornerRadius;
+        _draft.BeautifyPadding = ReadNumber(_beautifyPadding, Properties.Resources.opt_beautify_padding_label, 0, 256, _draft.BeautifyPadding);
+        _draft.BeautifyCornerRadius = ReadNumber(_beautifyRadius, Properties.Resources.opt_beautify_radius_label, 0, 64, _draft.BeautifyCornerRadius);
         _draft.BeautifyShadow = _beautifyShadow.IsChecked == true;
         _draft.BeautifyBackgroundColorHex = _beautifyBackground.Text?.Trim() ?? string.Empty;
         _draft.CopyAfterCapture = _copyAfter.IsChecked == true;
+        _draft.NotifyOnCopy = _notifyOnCopy.IsChecked == true;
+        _draft.CheckForUpdates = _checkForUpdates.IsChecked == true;
+        _draft.VerboseScrollLogging = _verboseScrollLogging.IsChecked == true;
         _draft.AutoSaveAfterCapture = _autoSave.IsChecked == true;
         _draft.HistoryEnabled = _historyEnabled.IsChecked == true;
         _draft.CaptureDelayMs = delay;
-        if (!int.TryParse(_scrollIntervalMs.Text?.Trim(), out var scrollInterval))
-        {
-            scrollInterval = _draft.ScrollIntervalMs;
-        }
-
-        _draft.ScrollIntervalMs = Math.Clamp(scrollInterval, 50, 1000);
-        if (!int.TryParse(_scrollMaxTiles.Text?.Trim(), out var scrollMax))
-        {
-            scrollMax = _draft.ScrollMaxTiles;
-        }
-
-        _draft.ScrollMaxTiles = Math.Clamp(scrollMax, 10, 500);
+        _draft.ScrollIntervalMs = ReadNumber(_scrollIntervalMs, Properties.Resources.opt_scroll_interval_label, 50, 1000, _draft.ScrollIntervalMs);
+        _draft.ScrollMaxTiles = ReadNumber(_scrollMaxTiles, Properties.Resources.opt_scroll_maxtiles_label, 10, 500, _draft.ScrollMaxTiles);
         foreach (var action in HotkeyBindings.All)
         {
             string text = _hotkeyBoxes.TryGetValue(action, out var box)
@@ -231,13 +251,7 @@ public sealed partial class SnipSettingsWindow
         _draft.TranslationCacheEnabled = _translationCache.IsChecked == true;
         _draft.PrewarmTranslatorOnTranslate = _prewarmTranslator.IsChecked == true;
         _draft.LocalApiEnabled = _localApiEnabled.IsChecked == true;
-        _draft.LocalApiPort = int.TryParse(
-            _localApiPort.Text?.Trim(),
-            System.Globalization.NumberStyles.Integer,
-            System.Globalization.CultureInfo.InvariantCulture,
-            out int localApiPort)
-            ? Math.Clamp(localApiPort, 1024, 65535)
-            : _draft.LocalApiPort;
+        _draft.LocalApiPort = ReadNumber(_localApiPort, Properties.Resources.opt_local_api_port_label, 1024, 65535, _draft.LocalApiPort);
         _draft.LocalApiToken = _localApiToken.Text?.Trim() ?? string.Empty;
         if (_draft.LocalApiEnabled && string.IsNullOrEmpty(_draft.LocalApiToken))
         {
@@ -251,12 +265,7 @@ public sealed partial class SnipSettingsWindow
         _draft.FirefoxNmtModelDir = _fnmtModelDir.Text?.Trim() ?? string.Empty;
         _draft.FirefoxNmtSourceLanguage = SelectedFirefoxNmtSourceLanguage();
         _draft.FirefoxNmtOfflineMode = _fnmtOfflineMode.IsChecked == true;
-        if (!int.TryParse(_fnmtIdleUnload.Text?.Trim(), out var fnmtIdleUnload))
-        {
-            fnmtIdleUnload = _draft.FirefoxNmtIdleUnloadMinutes;
-        }
-
-        _draft.FirefoxNmtIdleUnloadMinutes = Math.Clamp(fnmtIdleUnload, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes);
+        _draft.FirefoxNmtIdleUnloadMinutes = ReadNumber(_fnmtIdleUnload, Properties.Resources.opt_tr_fnmt_idle_label, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes, _draft.FirefoxNmtIdleUnloadMinutes);
     }
 
     private void OnUiLanguageSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -383,13 +392,32 @@ public sealed partial class SnipSettingsWindow
         }
 
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (HotkeyParser.IsModifierKey(key) || key == Key.Escape)
+        var mods = HotkeyParser.ModifiersFromKeyboard();
+        if (HotkeyParser.IsModifierKey(key))
         {
             e.Handled = true;
             return;
         }
 
-        if (key is Key.Back or Key.Delete)
+        // Plain Tab / Shift+Tab move focus as usual (keyboard users must be
+        // able to leave the box); with Ctrl/Alt/Win it binds like any key.
+        bool shiftOnly = mods == HotkeyParser.ModShift;
+        if (key == Key.Tab && (mods == 0 || shiftOnly))
+        {
+            return;
+        }
+
+        // Plain Escape leaves the box; modified Escape binds.
+        if (key == Key.Escape && mods == 0)
+        {
+            box.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+            e.Handled = true;
+            return;
+        }
+
+        // Plain Back/Delete clears; modified Back/Delete binds (the parser
+        // has always accepted these from a hand-edited settings.json).
+        if (key is Key.Back or Key.Delete && mods == 0)
         {
             box.Text = string.Empty;
             UpdateHotkeyStatus();
@@ -397,7 +425,6 @@ public sealed partial class SnipSettingsWindow
             return;
         }
 
-        var mods = HotkeyParser.ModifiersFromKeyboard();
         if (mods == 0)
         {
             _hotkeyStatus.Text = Properties.Resources.settings_hotkey_need_modifier;
@@ -590,24 +617,10 @@ public sealed partial class SnipSettingsWindow
             del.Padding = new Thickness(8, 2, 8, 2);
             del.FontSize = 11.5;
             DockPanel.SetDock(del, Dock.Right);
-            del.Click += (_, _) =>
-            {
-                try
-                {
-                    FirefoxNmtTranslatorCache.Unload();
-                    using var mgr = new FirefoxNmt.Models.MozillaModelManager(
-                        EffectiveFirefoxNmtModelDir(),
-                        EffectiveFirefoxNmtConfigDir(),
-                        offline: true);
-                    mgr.RemoveLanguagePair(pack.FromLang, pack.ToLang);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warn($"Delete FirefoxNmt pack failed: {ex.Message}", typeof(SnipSettingsWindow));
-                }
-
-                RefreshInstalledFirefoxNmtPacks();
-            };
+            del.Click += (_, _) => SafeFireAndForget.Run(
+                () => DeleteFirefoxNmtPackAsync(pack.FromLang, pack.ToLang, mb, del),
+                "SnipSettingsWindow.DeleteFirefoxNmtPackAsync",
+                typeof(SnipSettingsWindow));
 
             var label = new TextBlock
             {
@@ -621,6 +634,55 @@ public sealed partial class SnipSettingsWindow
             row.Children.Add(del);
             row.Children.Add(label);
             _fnmtInstalledPacksPanel.Children.Add(row);
+        }
+    }
+
+    private async System.Threading.Tasks.Task DeleteFirefoxNmtPackAsync(string fromLang, string toLang, double mb, Button del)
+    {
+        string pairLabel = $"{fromLang} \u2192 {toLang}";
+        var confirm = MessageBox.Show(
+            this,
+            string.Create(
+                System.Globalization.CultureInfo.CurrentCulture,
+                $"{Properties.Resources.settings_fnmt_packs_delete_confirm.Replace("{0}", pairLabel, StringComparison.Ordinal).Replace("{1:F1}", mb.ToString("F1", System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal)}"),
+            Title,
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        del.IsEnabled = false;
+        string modelDir = EffectiveFirefoxNmtModelDir();
+        string configDir = EffectiveFirefoxNmtConfigDir();
+        bool removed = false;
+        try
+        {
+            // Recursive delete + size enumeration stay off the UI
+            // thread; a large pack must not freeze the settings window.
+            removed = await System.Threading.Tasks.Task.Run(() =>
+            {
+                FirefoxNmtTranslatorCache.Unload();
+                using var mgr = new FirefoxNmt.Models.MozillaModelManager(modelDir, configDir, offline: true);
+                return mgr.RemoveLanguagePair(fromLang, toLang);
+            }).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Delete FirefoxNmt pack failed: {ex.Message}", typeof(SnipSettingsWindow));
+        }
+
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        RefreshInstalledFirefoxNmtPacks();
+        if (!removed && _fnmtPackStatus != null)
+        {
+            _fnmtPackStatus.Text = Properties.Resources.settings_fnmt_packs_delete_failed
+                .Replace("{0}", pairLabel, StringComparison.Ordinal);
         }
     }
 
@@ -657,7 +719,7 @@ public sealed partial class SnipSettingsWindow
                 _fnmtDownloadPair.SelectedIndex = 0;
             }
 
-            _fnmtPackStatus.Text = $"{pairs.Count} pairs loaded.";
+            _fnmtPackStatus.Text = string.Create(System.Globalization.CultureInfo.CurrentCulture, $"{Properties.Resources.settings_pairs_loaded.Replace("{0}", pairs.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal)}");
         }
         catch (Exception ex)
         {

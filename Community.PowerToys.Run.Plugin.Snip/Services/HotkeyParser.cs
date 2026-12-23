@@ -42,7 +42,7 @@ internal static class HotkeyParser
         var parts = text.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2)
         {
-            error = "Hotkey needs at least one modifier and one key (e.g. Ctrl+Shift+S).";
+            error = Properties.Resources.hotkey_err_need_modifier_and_key;
             return false;
         }
 
@@ -58,13 +58,13 @@ internal static class HotkeyParser
 
             if (key.HasValue)
             {
-                error = "Hotkey may contain only one non-modifier key.";
+                error = Properties.Resources.hotkey_err_one_key;
                 return false;
             }
 
             if (!TryParseKey(part, out var parsed))
             {
-                error = $"Unrecognized key: {part}";
+                error = Properties.Resources.hotkey_err_unrecognized_key.Replace("{0}", part, StringComparison.Ordinal);
                 return false;
             }
 
@@ -73,26 +73,26 @@ internal static class HotkeyParser
 
         if (modifiers == 0)
         {
-            error = "Hotkey needs at least one modifier (Ctrl / Alt / Shift / Win).";
+            error = Properties.Resources.hotkey_err_need_modifier;
             return false;
         }
 
         if (!key.HasValue)
         {
-            error = "Hotkey needs a non-modifier key.";
+            error = Properties.Resources.hotkey_err_need_key;
             return false;
         }
 
         if (IsModifierKey(key.Value))
         {
-            error = "Hotkey key cannot be a modifier alone.";
+            error = Properties.Resources.hotkey_err_modifier_alone;
             return false;
         }
 
         virtualKey = (uint)KeyInterop.VirtualKeyFromKey(key.Value);
         if (virtualKey == 0)
         {
-            error = $"Key has no virtual-key mapping: {key.Value}";
+            error = Properties.Resources.hotkey_err_no_vk.Replace("{0}", key.Value.ToString(), StringComparison.Ordinal);
             return false;
         }
 

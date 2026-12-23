@@ -112,11 +112,28 @@ deps = json.load(open(stage / "Community.PowerToys.Run.Plugin.Snip.deps.json", e
 libs = deps.get("libraries") or {}
 required = [
     "Microsoft.ML.OnnxRuntime",
+    "Microsoft.ML.OnnxRuntime.Managed",
     "Sdcb.SimdPaddleOCR",
+    "Sdcb.SimdPaddleOCR.ModelProvider",
     "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny",
+    "Sdcb.SimdPaddleOCR.Models.TextLineOrientation",
     "Sdcb.SimdCodecs",
+    "Sdcb.SimdCodecs.Abstractions",
+    "Sdcb.SimdCodecs.Bmp",
+    "Sdcb.SimdCodecs.Color.Icc",
+    "Sdcb.SimdCodecs.Gif",
     "Sdcb.SimdCodecs.Heif",
+    "Sdcb.SimdCodecs.Ico",
+    "Sdcb.SimdCodecs.Jbig2",
+    "Sdcb.SimdCodecs.Jpeg",
+    "Sdcb.SimdCodecs.Jpeg.GainMap",
+    "Sdcb.SimdCodecs.Jpeg2000",
+    "Sdcb.SimdCodecs.Png",
+    "Sdcb.SimdCodecs.Pnm",
+    "Sdcb.SimdCodecs.Qoi",
+    "Sdcb.SimdCodecs.Tiff",
     "Sdcb.SimdCodecs.Webp",
+    "System.Numerics.Tensors",
     "ZstdSharp.Port",
 ]
 targets = deps.get("targets") or {}

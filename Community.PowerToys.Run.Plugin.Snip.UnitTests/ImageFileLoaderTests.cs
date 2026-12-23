@@ -56,7 +56,7 @@ public class ImageFileLoaderTests
         Assert.IsTrue(ImageFileLoader.IsSupportedExtension("photo.JPEG"));
         Assert.IsTrue(ImageFileLoader.IsSupportedExtension("photo.webp"));
         Assert.IsTrue(ImageFileLoader.IsSupportedExtension("photo.bmp"));
-        Assert.IsFalse(ImageFileLoader.IsSupportedExtension("photo.gif"));
+        Assert.IsTrue(ImageFileLoader.IsSupportedExtension("photo.gif"));
         Assert.IsFalse(ImageFileLoader.IsSupportedExtension("photo.txt"));
         Assert.IsFalse(ImageFileLoader.IsSupportedExtension("photo"));
         Assert.IsFalse(ImageFileLoader.IsSupportedExtension(null));
@@ -139,7 +139,7 @@ public class ImageFileLoaderTests
         byte[][] malformed =
         [
             [],
-            "GIF89a not a supported container"u8.ToArray(),
+            "GIF89a"u8.ToArray(), // truncated: no logical screen descriptor
             MakePngHeader(1920, 1080).AsSpan(0, 20).ToArray(), // cut inside IHDR height
             MakePngHeader(0, 1080),
             MakeJpegHeader(1920, 1080).AsSpan(0, 15).ToArray(), // cut inside SOF width
@@ -345,6 +345,29 @@ public class ImageFileLoaderTests
     }
 
     [TestMethod]
+    public void CoerceExifOrientationAcceptsNumericTypes()
+    {
+        // SHORT is the spec type; LONG/other integer storage must coerce too.
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation((ushort)6));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation((short)6));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation(6u));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation(6));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation(6L));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation((byte)6));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation((ushort)1));
+        Assert.AreEqual(8, ImageFileLoader.CoerceExifOrientation(8L));
+
+        // Missing, non-numeric, or out-of-range values mean upright.
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(null));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation("6"));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(0));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(9));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(-6));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(uint.MaxValue));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(long.MaxValue));
+    }
+
+    [TestMethod]
     public void NormalizePathArgumentStripsQuotesAndWhitespace()
     {
         Assert.AreEqual(@"C:\a b\shot.png", ImageFileLoader.NormalizePathArgument("  \"C:\\a b\\shot.png\"  "));
@@ -368,6 +391,114 @@ public class ImageFileLoaderTests
             Assert.IsTrue(bitmap.IsFrozen, "decoded bitmaps cross threads frozen");
         });
     }
+
+    [TestMethod]
+    public void DecodeBytesAppliesExifOrientationEndToEnd()
+    {
+        RunOnStaThread(() =>
+        {
+            // 40x20, left half red, right half blue.
+            byte[] jpeg = EncodeTwoToneJpeg(40, 20);
+
+            // Orientation 6 (rotate 90 CW): axes swap, red half goes on top.
+            var (bitmap, error) = ImageFileLoader.DecodeBytes(WithExifOrientation(jpeg, 6));
+            Assert.AreEqual(ImageLoadError.None, error);
+            Assert.IsNotNull(bitmap);
+            Assert.AreEqual(20, bitmap.PixelWidth);
+            Assert.AreEqual(40, bitmap.PixelHeight);
+            Assert.IsTrue(SampleRed(bitmap, 10, 5) > 150, "top should be red after 90 CW");
+            Assert.IsTrue(SampleBlue(bitmap, 10, 35) > 150, "bottom should be blue after 90 CW");
+
+            // Orientation 2 (flip horizontal): size unchanged, halves swap.
+            (bitmap, error) = ImageFileLoader.DecodeBytes(WithExifOrientation(jpeg, 2));
+            Assert.AreEqual(ImageLoadError.None, error);
+            Assert.IsNotNull(bitmap);
+            Assert.AreEqual(40, bitmap.PixelWidth);
+            Assert.AreEqual(20, bitmap.PixelHeight);
+            Assert.IsTrue(SampleBlue(bitmap, 5, 10) > 150, "left should be blue after flip");
+            Assert.IsTrue(SampleRed(bitmap, 35, 10) > 150, "right should be red after flip");
+
+            // Orientation 3 (rotate 180): halves swap without axis change.
+            (bitmap, error) = ImageFileLoader.DecodeBytes(WithExifOrientation(jpeg, 3));
+            Assert.AreEqual(ImageLoadError.None, error);
+            Assert.IsNotNull(bitmap);
+            Assert.IsTrue(SampleBlue(bitmap, 5, 10) > 150, "left should be blue after 180");
+
+            // Orientation stored as LONG (type 4) instead of SHORT: some
+            // writers do this and WIC surfaces a wider CLR type, which
+            // must not be dropped (same result as SHORT orientation 6).
+            (bitmap, error) = ImageFileLoader.DecodeBytes(WithExifOrientation(jpeg, 6, type: 4));
+            Assert.AreEqual(ImageLoadError.None, error);
+            Assert.IsNotNull(bitmap);
+            Assert.AreEqual(20, bitmap.PixelWidth);
+            Assert.AreEqual(40, bitmap.PixelHeight);
+            Assert.IsTrue(SampleRed(bitmap, 10, 5) > 150, "top should be red after LONG-typed 90 CW");
+            Assert.IsTrue(SampleBlue(bitmap, 10, 35) > 150, "bottom should be blue after LONG-typed 90 CW");
+        });
+    }
+
+    private static byte[] EncodeTwoToneJpeg(int width, int height)
+    {
+        var bmp = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+        byte[] pixels = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int i = ((y * width) + x) * 4;
+                if (x < width / 2)
+                {
+                    pixels[i + 2] = 255; // red (BGRA)
+                }
+                else
+                {
+                    pixels[i] = 255; // blue
+                }
+
+                pixels[i + 3] = 255;
+            }
+        }
+
+        bmp.WritePixels(new Int32Rect(0, 0, width, height), pixels, width * 4, 0);
+        var encoder = new JpegBitmapEncoder { QualityLevel = 100 };
+        encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    // Inserts a minimal EXIF APP1 segment (one Orientation tag) after SOI.
+    // Type 3 is SHORT (the spec type); type 4 is LONG, which some writers
+    // use instead. The 4-byte value field holds either little-endian.
+    private static byte[] WithExifOrientation(byte[] jpeg, ushort orientation, ushort type = 3)
+    {
+        byte[] app1 =
+        [
+            0xFF, 0xE1, 0x00, 0x22, // APP1, length 34
+            (byte)'E', (byte)'x', (byte)'i', (byte)'f', 0, 0,
+            (byte)'I', (byte)'I', 42, 0, 8, 0, 0, 0, // TIFF header, IFD at 8
+            1, 0, // one entry
+            0x12, 0x01, (byte)type, (byte)(type >> 8), 1, 0, 0, 0, // tag 0x0112, count 1
+            (byte)orientation, (byte)(orientation >> 8), 0, 0, // value (+ padding for SHORT)
+            0, 0, 0, 0, // next IFD: none
+        ];
+        byte[] result = new byte[jpeg.Length + app1.Length];
+        jpeg.AsSpan(0, 2).CopyTo(result);
+        app1.CopyTo(result, 2);
+        jpeg.AsSpan(2).CopyTo(result.AsSpan(2 + app1.Length));
+        return result;
+    }
+
+    private static byte SampleChannel(BitmapSource bitmap, int x, int y, int channel)
+    {
+        byte[] pixel = new byte[4];
+        bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+        return pixel[channel];
+    }
+
+    private static byte SampleRed(BitmapSource bitmap, int x, int y) => SampleChannel(bitmap, x, y, 2);
+
+    private static byte SampleBlue(BitmapSource bitmap, int x, int y) => SampleChannel(bitmap, x, y, 0);
 
     [TestMethod]
     public void DecodeBytesRejectsNonImageAndTruncatedData()

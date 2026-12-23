@@ -74,13 +74,6 @@ public static partial class ScrollStitcher
         }
     }
 
-    public static int MeasureTopSkip(WriteableBitmap prev, WriteableBitmap next, int hintPx = 0)
-    {
-        var (skip, _, relation) = AlignVerticalTilesLocked(prev, next, hintPx);
-        if (relation is TileRelation.FullDuplicate or TileRelation.NoOverlap) return 0;
-        return skip;
-    }
-
     private static (int topSkip, string mode, TileRelation relation) AlignVerticalTilesLocked(
         WriteableBitmap prev, WriteableBitmap next, int scrollHintPx = 0)
     {

@@ -82,6 +82,42 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     private Annotation? _editSnapshot;
     private int _editIndex = -1;
     private Rect _editStartBounds;
+
+    // Body-drag translation preview: Items is not mutated during the drag,
+    // RenderCore draws the dragged annotation under this transform, and
+    // FinishDrag applies Move(snapshot, delta) once. Mutating Items per
+    // mouse-move created a new annotation instance each frame, invalidating
+    // every per-instance cache (pen geometry, text layout, arrowhead) and
+    // copying pen point arrays. Mosaic is excluded: it must resample at the
+    // new rect, so it keeps the live-mutation path.
+    private Vector _editDelta;
+
+    // Text resize-handle preview, same idea as the body translation
+    // above: Items is not mutated during the drag, RenderCore draws the
+    // snapshot under this uniform scale + offset (replicating
+    // ApplyTextHandle's clamped isotropic scale and origin anchoring via
+    // AnnotationEditor.TryGetTextHandlePreview), and FinishDrag commits
+    // one ApplyHandle at the release point. Mutating Items per move
+    // minted a new TextAnnotation each frame, invalidating its cached
+    // FormattedText layout and re-shaping the text on every mouse move.
+    private double _editTextScale = 1;
+    private Vector _editTextOffset;
+    private Rect _editTextPreviewBounds;
+
+    // Last drag point seen (begin/move), so a commit that arrives
+    // without a final point still applies the previewed position.
+    private Point _editCurrentPoint;
+
+    private bool IsBodyDragTransformActive =>
+        _dragging
+        && _editHandle == AnnotationEditor.HandleKind.Body
+        && _editSnapshot is not null and not MosaicAnnotation;
+
+    private bool IsTextHandlePreviewActive =>
+        _dragging
+        && _editHandle is not null and not AnnotationEditor.HandleKind.Body
+        && _editSnapshot is TextAnnotation;
+
     private DateTime _lastClickUtc;
     private int _lastClickIndex = -1;
 
@@ -204,8 +240,6 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         }
     }
 
-    public event EventHandler<Annotation>? Committed;
-
     /// <summary>Raised when undo/redo availability changes. Argument is unused; query <see cref="UndoDepth"/> / <see cref="RedoDepth"/>.</summary>
     public event EventHandler? HistoryChanged;
 
@@ -233,7 +267,6 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         int index = Items.Count;
         Items.Add(a);
         Record(new HistoryEntry(HistoryKind.Add, index, Before: null, After: a));
-        Committed?.Invoke(this, a);
         NotifyHistory();
         InvalidateVisual();
     }
@@ -512,10 +545,37 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     {
         for (int i = 0; i < Items.Count; i++)
         {
-            DrawAnnotation(drawingContext, Items[i], allowMosaicPreview, pixelsPerDip);
-            if (includeChrome && SelectedIndex == i)
+            bool bodyTransformed = includeChrome && IsBodyDragTransformActive && i == _editIndex;
+            bool textTransformed = includeChrome && IsTextHandlePreviewActive && i == _editIndex;
+            if (bodyTransformed)
             {
+                drawingContext.PushTransform(new TranslateTransform(_editDelta.X, _editDelta.Y));
+            }
+            else if (textTransformed)
+            {
+                drawingContext.PushTransform(new MatrixTransform(
+                    _editTextScale, 0, 0, _editTextScale, _editTextOffset.X, _editTextOffset.Y));
+            }
+
+            DrawAnnotation(drawingContext, Items[i], allowMosaicPreview, pixelsPerDip);
+            if (includeChrome && SelectedIndex == i && !textTransformed)
+            {
+                // Body drag: chrome rides the translation with the
+                // annotation. Text preview: chrome is drawn after the
+                // pop below, unscaled, around the preview bounds —
+                // inside the scale transform the handles and dashes
+                // would grow/shrink with the text.
                 DrawSelectionChrome(drawingContext, Items[i]);
+            }
+
+            if (bodyTransformed || textTransformed)
+            {
+                drawingContext.Pop();
+            }
+
+            if (textTransformed && SelectedIndex == i)
+            {
+                DrawSelectionChrome(drawingContext, Items[i], _editTextPreviewBounds);
             }
         }
 
@@ -560,14 +620,25 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     }
 
     private void DrawSelectionChrome(DrawingContext drawingContext, Annotation a)
+        => DrawSelectionChrome(drawingContext, a, boundsOverride: null);
+
+    /// <summary>
+    /// Selection chrome; with <paramref name="boundsOverride"/> (the text
+    /// resize preview) the bounds and the eight handle centers come from
+    /// that rect instead of the annotation's current bounds.
+    /// </summary>
+    private void DrawSelectionChrome(DrawingContext drawingContext, Annotation a, Rect? boundsOverride)
     {
-        var bounds = AnnotationEditor.GetBounds(a);
+        var bounds = boundsOverride ?? AnnotationEditor.GetBounds(a);
         if (bounds.Width > 0)
         {
             drawingContext.DrawRectangle(null, SelectionBoundsPen, bounds);
         }
 
-        foreach (var (kind, center) in AnnotationEditor.GetHandleCenters(a))
+        var centers = boundsOverride is Rect preview
+            ? AnnotationEditor.GetHandleCenters(preview)
+            : AnnotationEditor.GetHandleCenters(a);
+        foreach (var (kind, center) in centers)
         {
             var fill = kind is AnnotationEditor.HandleKind.StartPoint or AnnotationEditor.HandleKind.EndPoint
                 ? SelectionEndpointFill

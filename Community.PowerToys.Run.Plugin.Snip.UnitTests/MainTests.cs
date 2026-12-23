@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -21,6 +22,7 @@ public class MainTests
 {
     private CultureInfo originalCulture;
     private CultureInfo originalUiCulture;
+    private Main createdMain;
 
     [TestInitialize]
     public void Setup()
@@ -31,23 +33,41 @@ public class MainTests
         originalUiCulture = CultureInfo.CurrentUICulture;
         CultureInfo.CurrentCulture = new CultureInfo("en-us", false);
         CultureInfo.CurrentUICulture = new CultureInfo("en-us", false);
+
+        // Never read or write the real PowerToys settings.json from tests:
+        // point the history migration at a nonexistent temp file (fresh
+        // install semantics, in-memory value trusted).
+        Main.HistorySettingsPathOverrideForTests = Path.Combine(
+            Path.GetTempPath(),
+            "snip-main-tests-" + Guid.NewGuid().ToString("N") + ".json");
     }
 
     [TestCleanup]
     public void Cleanup()
     {
+        // Dispose the instance CreateMain built so its hotkey/lifetime
+        // registrations do not leak into the next test.
+        createdMain?.Dispose();
+        createdMain = null;
         CultureInfo.CurrentCulture = originalCulture;
         CultureInfo.CurrentUICulture = originalUiCulture;
+        if (Main.HistorySettingsPathOverrideForTests is string path && File.Exists(path))
+        {
+            File.Delete(path);
+        }
+
+        Main.HistorySettingsPathOverrideForTests = null;
     }
 
-    private static Main CreateMain()
+    private Main CreateMain()
     {
         var api = new Mock<IPublicAPI>();
         api.Setup(a => a.GetCurrentTheme()).Returns(Theme.Dark);
 
-        var main = new Main();
-        main.Init(new PluginInitContext { API = api.Object });
-        return main;
+        createdMain?.Dispose();
+        createdMain = new Main();
+        createdMain.Init(new PluginInitContext { API = api.Object });
+        return createdMain;
     }
 
     [TestMethod]
@@ -145,8 +165,11 @@ public class MainTests
 
         var results = main.Query(new Query("region"));
 
-        Assert.HasCount(1, results);
+        // "region" also matches the repeat command's English subtitle
+        // ("Capture the same region as last time").
+        Assert.HasCount(2, results);
         Assert.AreEqual(Properties.Resources.cmd_region_title, results[0].Title);
+        Assert.AreEqual(Properties.Resources.cmd_repeat_title, results[1].Title);
     }
 
     [TestMethod]
@@ -244,13 +267,10 @@ public class MainTests
 
         main.UpdateSettings(null);
 
-        // Keep in sync with the option list in Main.AdditionalOptions
-        // (+1 CheckForUpdates #79, +1 VerboseScrollLogging #82 since the original 21,
-        //  +OcrBackend, +TranslationCacheEnabled, +PrewarmOcrOnCapture,
-        //  +PrewarmTranslatorOnTranslate, +LocalApiEnabled/Port/Token/Origins,
-        //  +5 FirefoxNmt options; HyMT/HTTP/Bilibili removed; +HistoryEnabled;
-        //  +5 per-action global hotkeys beside the legacy GlobalHotkey).
-        Assert.HasCount(34, main.AdditionalOptions.ToList());
+        // Keep in sync with the option list in Main.AdditionalOptions:
+        // 19 general/save options + 6 per-action global hotkeys
+        // + 17 OCR/translation/API/history options.
+        Assert.HasCount(42, main.AdditionalOptions.ToList());
     }
 
     [TestMethod]

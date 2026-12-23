@@ -392,7 +392,7 @@ public sealed class TextTranslateWindow : Window
     private void UpdateCharCount()
     {
         int len = _sourceBox.Text?.Length ?? 0;
-        _charCount.Text = string.Create(CultureInfo.CurrentCulture, $"{len} chars");
+        _charCount.Text = Properties.Resources.settings_chars.Replace("{0}", len.ToString(CultureInfo.CurrentCulture), StringComparison.Ordinal);
     }
 
     private void CopyTarget()

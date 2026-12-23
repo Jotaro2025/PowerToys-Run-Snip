@@ -20,7 +20,4 @@ public readonly record struct LocalApiStatus(
 {
     /// <summary>Base URL shown to the user, or null when disabled.</summary>
     public string? BaseUrl => Enabled && Port > 0 ? $"http://127.0.0.1:{Port}" : null;
-
-    /// <summary>Endpoint shown to the user, or null when disabled.</summary>
-    public string? Address => BaseUrl != null ? $"{BaseUrl}/v1/translate" : null;
 }

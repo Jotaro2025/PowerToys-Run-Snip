@@ -210,6 +210,8 @@ public sealed class FileNameTemplateTests
         // Only one trailing known extension is stripped.
         Assert.AreEqual("name.png", FileNameTemplate.SanitizeBaseName("name.png.png"));
         Assert.AreEqual("name.txt", FileNameTemplate.SanitizeBaseName("name.txt"));
+        Assert.AreEqual("shot", FileNameTemplate.SanitizeBaseName("shot.tiff"));
+        Assert.AreEqual("shot", FileNameTemplate.SanitizeBaseName("shot.TIF"));
 
         // Reserved names: exact head match only, case-insensitive, and a
         // trailing dot does not dodge the check.

@@ -49,10 +49,14 @@ public enum ImageLoadError
 }
 
 /// <summary>
-/// Loads an existing image (file or clipboard) into the bitmap form the snip
-/// editor expects: an unfrozen BGRA32 <see cref="WriteableBitmap"/> at the
-/// image's original resolution. Format probing and size validation are pure
-/// functions so they can be unit-tested without WPF decoding.
+/// Loads an existing image (file or clipboard) as a frozen
+/// <see cref="BitmapSource"/> at the image's original resolution, in
+/// whatever pixel format the decoder produced; the editor materializes its
+/// unfrozen BGRA32 working copy from it exactly once
+/// (<see cref="ToEditorBitmap"/>), so opening an image costs one full-frame
+/// copy past the decoder instead of two. Format probing and size
+/// validation are pure functions so they can be unit-tested without WPF
+/// decoding.
 /// </summary>
 /// <remarks>
 /// Supported containers are PNG, JPEG, WebP, BMP, GIF, TIFF, HEIF/HEIC,
@@ -331,7 +335,7 @@ public static class ImageFileLoader
     /// returned bitmap is frozen so it can cross to the editor STA, where
     /// <see cref="ToEditorBitmap"/> materializes the unfrozen working copy.
     /// </summary>
-    public static (WriteableBitmap? Bitmap, ImageLoadError Error) LoadFile(string path)
+    public static (BitmapSource? Bitmap, ImageLoadError Error) LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         try
@@ -364,7 +368,7 @@ public static class ImageFileLoader
     /// cap and the header dimension preflight also run before decoding, so
     /// an oversized payload — file or clipboard — never reaches the decoder.
     /// </summary>
-    public static (WriteableBitmap? Bitmap, ImageLoadError Error) DecodeBytes(byte[] bytes)
+    public static (BitmapSource? Bitmap, ImageLoadError Error) DecodeBytes(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         if (bytes.Length == 0 || DetectFormat(bytes) == DetectedImageFormat.Unknown)
@@ -404,7 +408,7 @@ public static class ImageFileLoader
         // orientation may swap the axes).
         bool simdFirst = DetectFormat(bytes) is not (DetectedImageFormat.Png
             or DetectedImageFormat.Jpeg or DetectedImageFormat.Bmp);
-        WriteableBitmap? bitmap = simdFirst
+        BitmapSource? bitmap = simdFirst
             ? TryDecodeSimd(bytes) ?? TryDecodeWic(bytes)
             : TryDecodeWic(bytes) ?? TryDecodeSimd(bytes);
         if (bitmap == null)
@@ -421,20 +425,31 @@ public static class ImageFileLoader
         return (Freeze(bitmap), ImageLoadError.None);
     }
 
-    private static WriteableBitmap? TryDecodeSimd(byte[] bytes)
+    private static BitmapSource? TryDecodeSimd(byte[] bytes)
     {
+        // No copy to save here, unlike the WIC path: the codec's pixel
+        // buffer is disposed with the decode, so materializing it into a
+        // WriteableBitmap is the decode output itself, and that bitmap
+        // must then be frozen to cross from the decode thread to the
+        // editor STA — a frozen bitmap cannot become the editor's
+        // unfrozen working copy, so the editor's one ToEditorBitmap copy
+        // remains. (Decoding on the STA instead would trade that copy
+        // for blocking the hotkey/overlay thread on a full decode.)
         try
         {
             return SimdImageCodec.DecodeToEditorBitmap(bytes);
         }
-        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException
+            or InvalidDataException or OverflowException or IndexOutOfRangeException)
         {
+            // InvalidDataException is the codec's corrupt-data signal; without
+            // it here the WIC fallback below would never run.
             Log.Warn($"Snip image decode (bundled codec) failed: {ex.Message}", typeof(ImageFileLoader));
             return null;
         }
     }
 
-    private static WriteableBitmap? TryDecodeWic(byte[] bytes)
+    private static BitmapSource? TryDecodeWic(byte[] bytes)
     {
         try
         {
@@ -454,9 +469,16 @@ public static class ImageFileLoader
                 return null;
             }
 
-            return ToEditorBitmap(ApplyExifOrientation(frame));
+            // Return the decoded frame itself (frozen, so it can cross to
+            // the editor STA) instead of copying it into an editor bitmap
+            // here: the editor makes that copy once, on its own thread.
+            // Only a frame that cannot freeze — and so cannot cross
+            // threads — takes the old copy-then-freeze path.
+            BitmapSource oriented = ApplyExifOrientation(frame);
+            return oriented.CanFreeze ? Freeze(oriented) : Freeze(ToEditorBitmap(oriented));
         }
-        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException
+            or InvalidDataException or OverflowException or IndexOutOfRangeException)
         {
             // Includes "no WIC codec for this container" and corrupt files.
             Log.Warn($"Snip image decode (WIC) failed: {ex.Message}", typeof(ImageFileLoader));
@@ -481,7 +503,14 @@ public static class ImageFileLoader
         }
 
         long boxSize = ReadUInt32BigEndian(header, 0);
-        long limit = boxSize >= 16 && boxSize <= header.Length ? boxSize : header.Length;
+        if (boxSize < 16)
+        {
+            // 0/1 (extends-to-EOF / largesize) is not a legal ftyp box; do
+            // not scan the whole file for brands that may sit in mdat.
+            return false;
+        }
+
+        long limit = boxSize <= header.Length ? boxSize : header.Length;
         for (int offset = 16; offset + 4 <= limit; offset += 4)
         {
             if (IsHeifBrandCode(header, offset))
@@ -507,117 +536,6 @@ public static class ImageFileLoader
             || brand.SequenceEqual("hevm"u8) || brand.SequenceEqual("hevs"u8)
             || brand.SequenceEqual("mif1"u8) || brand.SequenceEqual("mif2"u8)
             || brand.SequenceEqual("msf1"u8);
-    }
-
-    /// <summary>
-    /// Takes the current clipboard image, if any. The returned bitmap is
-    /// frozen; materialize it with <see cref="ToEditorBitmap"/> on the editor
-    /// STA before use. Prefers a PNG clipboard
-    /// payload (lossless, keeps alpha), then the standard bitmap, then the
-    /// first supported image in a copied file list. Must run on an STA thread.
-    /// </summary>
-    public static (WriteableBitmap? Bitmap, ImageLoadError Error, bool FromFile) LoadClipboard()
-    {
-        try
-        {
-            IDataObject? data = Clipboard.GetDataObject();
-            if (data == null)
-            {
-                return (null, ImageLoadError.NoClipboardImage, false);
-            }
-
-            // Many apps (browsers, other screenshot tools) place a "PNG" stream
-            // next to CF_DIB; it preserves alpha that DIB round-trips lose.
-            if (data.GetDataPresent("PNG") && data.GetData("PNG") is Stream pngStream)
-            {
-                // Bounded read: at most MaxImageFileBytes+1 bytes are ever
-                // materialized, however large (or dishonest about its
-                // length) the clipboard stream is. DecodeBytes re-checks
-                // the cap and preflights the header dimensions.
-                byte[]? png = ReadStreamCapped(pngStream, MaxImageFileBytes);
-                if (png == null)
-                {
-                    return (null, ImageLoadError.TooLarge, false);
-                }
-
-                if (png.Length > 0 && DetectFormat(png) == DetectedImageFormat.Png)
-                {
-                    var (bitmap, error) = DecodeBytes(png);
-                    if (bitmap != null)
-                    {
-                        return (bitmap, ImageLoadError.None, false);
-                    }
-
-                    if (error == ImageLoadError.TooLarge)
-                    {
-                        return (null, error, false);
-                    }
-                }
-            }
-
-            // CF_DIB preflight, as far as the clipboard allows: when the
-            // DIB is exposed as a stream, check its byte count and its
-            // BITMAPINFOHEADER dimensions from the first header bytes
-            // only, before Clipboard.GetImage() materializes a bitmap (and
-            // ToEditorBitmap a second, editor-sized copy). OLE may already
-            // have copied the DIB into that stream — that copy is the
-            // clipboard's, not ours — but an over-cap DIB is rejected
-            // without any bitmap allocation on top of it. When no stream
-            // is exposed, GetImage() is the first materialization and its
-            // dimensions are validated immediately, before any copy.
-            var dibError = PreflightClipboardDib(data);
-            if (dibError != ImageLoadError.None)
-            {
-                return (null, dibError, false);
-            }
-
-            if (Clipboard.ContainsImage())
-            {
-                BitmapSource? image = Clipboard.GetImage();
-                if (image != null)
-                {
-                    var sizeError = ValidateDimensions(image.PixelWidth, image.PixelHeight);
-                    if (sizeError != ImageLoadError.None)
-                    {
-                        // Drop the only reference before returning: the
-                        // over-cap bitmap must not be kept alive by this
-                        // frame, and no editor copy is made from it.
-                        image = null;
-                        return (null, sizeError, false);
-                    }
-
-                    return (Freeze(ToEditorBitmap(image)), ImageLoadError.None, false);
-                }
-            }
-
-            if (data.GetDataPresent(DataFormats.FileDrop)
-                && data.GetData(DataFormats.FileDrop) is string[] files)
-            {
-                foreach (string file in files)
-                {
-                    if (!IsSupportedExtension(file))
-                    {
-                        continue;
-                    }
-
-                    var (bitmap, error) = LoadFile(file);
-                    if (bitmap != null)
-                    {
-                        return (bitmap, ImageLoadError.None, true);
-                    }
-
-                    return (null, error, true);
-                }
-            }
-
-            return (null, ImageLoadError.NoClipboardImage, false);
-        }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
-        {
-            // Clipboard locked by another process or unavailable.
-            Log.Warn($"Snip clipboard image load failed: {ex.Message}", typeof(ImageFileLoader));
-            return (null, ImageLoadError.NoClipboardImage, false);
-        }
     }
 
     /// <summary>
@@ -767,50 +685,6 @@ public static class ImageFileLoader
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// Byte/dimension preflight for the clipboard's CF_DIB when it is
-    /// exposed as a stream; <see cref="ImageLoadError.None"/> when there
-    /// is no DIB stream to check (the caller then validates the
-    /// materialized bitmap immediately) or the DIB is within caps. Only
-    /// the header bytes are read, never the whole payload.
-    /// </summary>
-    private static ImageLoadError PreflightClipboardDib(IDataObject data)
-    {
-        if (!data.GetDataPresent(DataFormats.Dib) || data.GetData(DataFormats.Dib) is not Stream dibStream)
-        {
-            return ImageLoadError.None;
-        }
-
-        long totalBytes = -1;
-        if (dibStream.CanSeek)
-        {
-            totalBytes = dibStream.Length;
-            if (ValidateByteCount(totalBytes) == ImageLoadError.TooLarge)
-            {
-                return ImageLoadError.TooLarge;
-            }
-
-            dibStream.Position = 0;
-        }
-
-        // Largest DIB header (BITMAPV5HEADER) is 124 bytes.
-        byte[] header = new byte[124];
-        int headerBytes = 0;
-        int read;
-        while (headerBytes < header.Length
-            && (read = dibStream.Read(header, headerBytes, header.Length - headerBytes)) > 0)
-        {
-            headerBytes += read;
-        }
-
-        if (headerBytes == 0)
-        {
-            return ImageLoadError.None;
-        }
-
-        return ValidateDibHeader(header.AsSpan(0, headerBytes), totalBytes);
     }
 
     /// <summary>
@@ -1088,9 +962,9 @@ public static class ImageFileLoader
         => bytes[offset] | ((uint)bytes[offset + 1] << 8)
             | ((uint)bytes[offset + 2] << 16) | ((uint)bytes[offset + 3] << 24);
 
-    private static WriteableBitmap Freeze(WriteableBitmap bitmap)
+    private static BitmapSource Freeze(BitmapSource bitmap)
     {
-        if (bitmap.CanFreeze)
+        if (!bitmap.IsFrozen && bitmap.CanFreeze)
         {
             bitmap.Freeze();
         }
@@ -1139,6 +1013,15 @@ public static class ImageFileLoader
 
         var rendered = new RenderTargetBitmap(newWidth, newHeight, 96, 96, PixelFormats.Pbgra32);
         rendered.Render(visual);
+
+        // Freeze here so the rotated result is directly returnable as the
+        // cross-thread decode output (TryDecodeWic also freezes, but the
+        // orientation render is the one place a fresh bitmap is created).
+        if (rendered.CanFreeze)
+        {
+            rendered.Freeze();
+        }
+
         return rendered;
     }
 
@@ -1149,11 +1032,7 @@ public static class ImageFileLoader
             if (frame.Metadata is BitmapMetadata metadata)
             {
                 // JPEG APP1 IFD0 orientation tag (0x0112).
-                object? value = metadata.GetQuery("/app1/ifd/{ushort=274}");
-                if (value is ushort orientation)
-                {
-                    return orientation;
-                }
+                return CoerceExifOrientation(metadata.GetQuery("/app1/ifd/{ushort=274}"));
             }
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException)
@@ -1162,5 +1041,27 @@ public static class ImageFileLoader
         }
 
         return 1;
+    }
+
+    /// <summary>
+    /// Coerces a raw EXIF orientation metadata value to 1-8, defaulting to
+    /// 1 (upright). The tag is normally SHORT (<see cref="ushort"/>), but
+    /// some writers store it as LONG or another integer type and WIC then
+    /// surfaces that CLR type instead; accepting only
+    /// <see cref="ushort"/> silently dropped those orientations.
+    /// </summary>
+    internal static int CoerceExifOrientation(object? value)
+    {
+        long orientation = value switch
+        {
+            ushort v => v,
+            short v => v,
+            uint v => v,
+            int v => v,
+            long v => v,
+            byte v => v,
+            _ => 1,
+        };
+        return orientation is >= 1 and <= 8 ? (int)orientation : 1;
     }
 }

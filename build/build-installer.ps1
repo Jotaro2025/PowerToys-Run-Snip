@@ -197,7 +197,7 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
     # guessing file names). Keep the list identical in
     # scripts/pack-release.sh/.ps1.
     $deps = Get-Content -Raw -Path (Join-Path $To "Community.PowerToys.Run.Plugin.Snip.deps.json") | ConvertFrom-Json
-    foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "Sdcb.SimdCodecs", "Sdcb.SimdCodecs.Heif", "Sdcb.SimdCodecs.Webp", "ZstdSharp.Port")) {
+    foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Microsoft.ML.OnnxRuntime.Managed", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.ModelProvider", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "Sdcb.SimdPaddleOCR.Models.TextLineOrientation", "Sdcb.SimdCodecs", "Sdcb.SimdCodecs.Abstractions", "Sdcb.SimdCodecs.Bmp", "Sdcb.SimdCodecs.Color.Icc", "Sdcb.SimdCodecs.Gif", "Sdcb.SimdCodecs.Heif", "Sdcb.SimdCodecs.Ico", "Sdcb.SimdCodecs.Jbig2", "Sdcb.SimdCodecs.Jpeg", "Sdcb.SimdCodecs.Jpeg.GainMap", "Sdcb.SimdCodecs.Jpeg2000", "Sdcb.SimdCodecs.Png", "Sdcb.SimdCodecs.Pnm", "Sdcb.SimdCodecs.Qoi", "Sdcb.SimdCodecs.Tiff", "Sdcb.SimdCodecs.Webp", "System.Numerics.Tensors", "ZstdSharp.Port")) {
         $libKeys = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$libName/*" })
         if ($libKeys.Count -eq 0) {
             throw "Self-check failed: deps.json does not list $libName"

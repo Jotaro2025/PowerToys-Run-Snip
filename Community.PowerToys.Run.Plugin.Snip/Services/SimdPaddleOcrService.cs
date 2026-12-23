@@ -48,9 +48,6 @@ public static class SimdPaddleOcrService
     /// <summary>True when another recognition currently holds the process-wide gate.</summary>
     public static bool IsBusy => Gate.CurrentCount == 0;
 
-    /// <summary>Backend of the currently loaded pipeline (CPU until first use).</summary>
-    public static OcrBackendKind ActiveBackend => _activeBackend;
-
     /// <summary>True when a model pipeline is currently loaded (test/diagnostics).</summary>
     internal static bool IsPipelineLoaded => _sharedOcr != null;
 
@@ -194,6 +191,35 @@ public static class SimdPaddleOcrService
             cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Recognizes lines from a caller-owned BGRA32 buffer (shared with the
+    /// QR scanner so the frame is copied once). The buffer must stay valid
+    /// until the returned task completes.
+    /// </summary>
+    public static async Task<IReadOnlyList<OcrTextLine>> RecognizeLinesAsync(
+        ReadOnlyMemory<byte> bgra,
+        int width,
+        int height,
+        int stride,
+        OcrBackendKind backend,
+        CancellationToken cancellationToken = default)
+    {
+        return await Task.Run(
+            async () =>
+            {
+                await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    return RunOcrLines(bgra.Span, width, height, stride, backend, cancellationToken);
+                }
+                finally
+                {
+                    Gate.Release();
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
     private static IReadOnlyList<OcrTextLine> RunOcrLines(
         BitmapSource source,
         OcrBackendKind backend,
@@ -218,22 +244,47 @@ public static class SimdPaddleOcrService
             try
             {
                 bgra.CopyPixels(pixels, stride, 0);
-
-                var ocr = GetOrCreateOcr(backend);
-                cancellationToken.ThrowIfCancellationRequested();
-                PaddleOcrResult result = ocr.Run(
+                return RunOcrLines(
                     pixels.AsSpan(0, byteCount),
                     bgra.PixelWidth,
                     bgra.PixelHeight,
                     stride,
-                    ImagePixelFormat.Bgra32,
-                    new PaddleOcrRunOptions { ReturnCtcAlignment = true });
-                return ExtractLines(result);
+                    backend,
+                    cancellationToken);
             }
             finally
             {
                 ArrayPool<byte>.Shared.Return(pixels);
             }
+        }
+        catch (Exception ex) when (ex is not OcrException && ex is not OperationCanceledException)
+        {
+            Log.Exception($"Snip Paddle OCR failed: {ex.Message}", ex, typeof(SimdPaddleOcrService));
+            throw new OcrException(FailedMessage(ex.Message), ex);
+        }
+    }
+
+    private static IReadOnlyList<OcrTextLine> RunOcrLines(
+        ReadOnlySpan<byte> bgra,
+        int width,
+        int height,
+        int stride,
+        OcrBackendKind backend,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var ocr = GetOrCreateOcr(backend);
+            cancellationToken.ThrowIfCancellationRequested();
+            PaddleOcrResult result = ocr.Run(
+                bgra,
+                width,
+                height,
+                stride,
+                ImagePixelFormat.Bgra32,
+                new PaddleOcrRunOptions { ReturnCtcAlignment = true });
+            return ExtractLines(result);
         }
         catch (Exception ex) when (ex is not OcrException && ex is not OperationCanceledException)
         {

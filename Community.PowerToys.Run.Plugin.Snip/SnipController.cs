@@ -218,6 +218,59 @@ public static class SnipController
     }
 
     /// <summary>
+    /// Opens the first readable image from a dropped/copied file list,
+    /// trying each supported file in order (a corrupt first file must not
+    /// block a valid second one). Returns immediately.
+    /// </summary>
+    public static void StartImageFilesEdit(
+        SnipSettings settings,
+        Action<string, string> notify,
+        System.Collections.Generic.IReadOnlyList<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+        ArgumentNullException.ThrowIfNull(paths);
+        StartImageEdit(settings, notify, () => RunImageFilesEditAsync(settings, notify, paths));
+    }
+
+    private static async Task RunImageFilesEditAsync(
+        SnipSettings settings,
+        Action<string, string> notify,
+        System.Collections.Generic.IReadOnlyList<string> paths)
+    {
+        try
+        {
+            ImageLoadError firstError = ImageLoadError.Unsupported;
+            string? firstPath = null;
+            foreach (string path in paths)
+            {
+                var (bitmap, error) = await Task.Run(() => ImageFileLoader.LoadFile(path)).ConfigureAwait(true);
+                if (bitmap != null)
+                {
+                    await RunImageEditorAsync(bitmap, settings, notify, ImageEditOrigin.File).ConfigureAwait(true);
+                    return;
+                }
+
+                if (firstPath == null)
+                {
+                    firstError = error;
+                    firstPath = path;
+                }
+            }
+
+            if (firstPath != null)
+            {
+                notify(ImageLoadErrorMessage(firstError), firstPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip image files edit failed: {ex.Message}", ex, typeof(SnipController));
+            notify(Properties.Resources.msg_failed, ex.Message);
+        }
+    }
+
+    /// <summary>
     /// Reopens a screenshot-history entry in the editor. Returns immediately.
     /// </summary>
     public static void StartHistoryEntryEdit(SnipSettings settings, Action<string, string> notify, string entryId)
@@ -358,7 +411,7 @@ public static class SnipController
             {
                 byte[]? png = ScreenshotHistoryStore.Default.GetImagePng(entryId);
                 return png == null
-                    ? ((System.Windows.Media.Imaging.WriteableBitmap?)null, ImageLoadError.Unreadable)
+                    ? ((System.Windows.Media.Imaging.BitmapSource?)null, ImageLoadError.Unreadable)
                     : ImageFileLoader.DecodeBytes(png);
             }).ConfigureAwait(true);
             if (bitmap == null)
@@ -441,7 +494,7 @@ public static class SnipController
         }
     }
 
-    private static async Task<(System.Windows.Media.Imaging.WriteableBitmap? Bitmap, ImageLoadError Error, bool FromFile)>
+    private static async Task<(System.Windows.Media.Imaging.BitmapSource? Bitmap, ImageLoadError Error, bool FromFile)>
         LoadClipboardImageAsync()
     {
         try
@@ -487,7 +540,7 @@ public static class SnipController
                 {
                     byte[]? bmp = WrapClipboardDibAsBmp(dib);
                     return bmp == null
-                        ? ((System.Windows.Media.Imaging.WriteableBitmap?)null, ImageLoadError.Unsupported)
+                        ? ((System.Windows.Media.Imaging.BitmapSource?)null, ImageLoadError.Unsupported)
                         : ImageFileLoader.DecodeBytes(bmp);
                 }).ConfigureAwait(true);
                 if (bitmap != null)
@@ -505,8 +558,10 @@ public static class SnipController
             }
 
             // 3) Fallback bitmap read for clipboards with no usable raw
-            // payload (e.g. CF_BITMAP only). Reading/freezing stays on
-            // the STA; the BGRA conversion copy runs off it.
+            // payload (e.g. CF_BITMAP only). The read already returns a
+            // frozen bitmap; hand it to the editor as-is — it makes the
+            // single BGRA working copy there, so converting (and
+            // re-freezing) a second full frame here was pure waste.
             var frozen = ReadClipboardBitmapOnSta(out var bitmapError);
             if (bitmapError == ImageLoadError.TooLarge)
             {
@@ -515,27 +570,33 @@ public static class SnipController
 
             if (frozen != null)
             {
-                var converted = await Task.Run(() =>
-                {
-                    var editor = ImageFileLoader.ToEditorBitmap(frozen);
-                    if (editor.CanFreeze)
-                    {
-                        editor.Freeze();
-                    }
-
-                    return editor;
-                }).ConfigureAwait(true);
-                return (converted, ImageLoadError.None, false);
+                return (frozen, ImageLoadError.None, false);
             }
 
-            // 4) Copied file list: read the paths on the STA, decode the
-            // file off it (same as the open-file path).
-            string? file = ReadClipboardImageFileOnSta();
-            if (file != null)
+            // 4) Copied file list: read the paths on the STA, decode off it,
+            // trying each supported file in order.
+            var files = ReadClipboardImageFilesOnSta();
+            ImageLoadError firstError = ImageLoadError.Unsupported;
+            bool anyFile = false;
+            foreach (string file in files)
             {
                 var (bitmap, error) = await Task.Run(() => ImageFileLoader.LoadFile(file))
                     .ConfigureAwait(true);
-                return (bitmap, error, true);
+                if (bitmap != null)
+                {
+                    return (bitmap, ImageLoadError.None, true);
+                }
+
+                if (!anyFile)
+                {
+                    firstError = error;
+                    anyFile = true;
+                }
+            }
+
+            if (anyFile)
+            {
+                return (null, firstError, true);
             }
 
             return (null, ImageLoadError.NoClipboardImage, false);
@@ -606,9 +667,10 @@ public static class SnipController
     }
 
     /// <summary>
-    /// WPF bitmap fallback read. STA only; returns a frozen bitmap (safe
-    /// to convert on a background thread) or null when the clipboard
-    /// holds no bitmap. Over-cap dimensions report TooLarge.
+    /// WPF bitmap fallback read. STA only; returns a frozen bitmap (the
+    /// editor's working copy is made from it on the editor STA) or null
+    /// when the clipboard holds no bitmap. Over-cap dimensions report
+    /// TooLarge.
     /// </summary>
     private static System.Windows.Media.Imaging.BitmapSource? ReadClipboardBitmapOnSta(
         out ImageLoadError error)
@@ -648,9 +710,10 @@ public static class SnipController
         return image;
     }
 
-    /// <summary>First supported image path in a copied file list, if any. STA only.</summary>
-    private static string? ReadClipboardImageFileOnSta()
+    /// <summary>Supported image paths in a copied file list, in order. STA only.</summary>
+    private static System.Collections.Generic.List<string> ReadClipboardImageFilesOnSta()
     {
+        var result = new System.Collections.Generic.List<string>();
         System.Windows.IDataObject? data = System.Windows.Clipboard.GetDataObject();
         if (data != null
             && data.GetDataPresent(System.Windows.DataFormats.FileDrop)
@@ -660,12 +723,12 @@ public static class SnipController
             {
                 if (ImageFileLoader.IsSupportedExtension(file))
                 {
-                    return file;
+                    result.Add(file);
                 }
             }
         }
 
-        return null;
+        return result;
     }
 
     /// <summary>

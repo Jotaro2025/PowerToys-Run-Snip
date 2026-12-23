@@ -211,8 +211,9 @@ public sealed class SnipSettings
 
     /// <summary>
     /// Beautify final exports (padding / rounded corners / shadow).
-    /// Applies to confirm / copy / save — and therefore auto-save and
-    /// screenshot history — but not OCR, image translate or pinning.
+    /// Applies to confirm / copy / save (including auto-save), but not OCR,
+    /// image translate or pinning. Screenshot history stores the
+    /// un-beautified original so re-opening beautifies exactly once.
     /// Default off: exports stay pixel-exact until opted in.
     /// </summary>
     public bool BeautifyEnabled { get; set; }

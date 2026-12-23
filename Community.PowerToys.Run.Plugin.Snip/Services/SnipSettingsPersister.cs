@@ -351,7 +351,9 @@ internal static class SnipSettingsPersister
                     string? key = GetString(opt, "key", "Key");
                     if (string.Equals(key, HistoryEnabledKey, StringComparison.Ordinal))
                     {
-                        enabled = GetBool(opt, "value", "Value");
+                        // First occurrence wins, matching the main settings
+                        // reader; duplicate keys are removed on next write.
+                        enabled ??= GetBool(opt, "value", "Value");
                     }
                     else if (string.Equals(key, HistoryOptInVersionKey, StringComparison.Ordinal))
                     {
@@ -486,6 +488,9 @@ internal static class SnipSettingsPersister
         [
             OptionPatch.Text("SaveDirectory", settings.SaveDirectory ?? string.Empty),
             OptionPatch.Bool("CopyAfterCapture", settings.CopyAfterCapture),
+            OptionPatch.Bool("NotifyOnCopy", settings.NotifyOnCopy),
+            OptionPatch.Bool("CheckForUpdates", settings.CheckForUpdates),
+            OptionPatch.Bool("VerboseScrollLogging", settings.VerboseScrollLogging),
             OptionPatch.Bool("AutoSaveAfterCapture", settings.AutoSaveAfterCapture),
             OptionPatch.Text("FileNameTemplate", settings.FileNameTemplate ?? string.Empty),
             OptionPatch.Number("JpegQuality", Math.Clamp(settings.JpegQuality, 1, 100)),
@@ -698,13 +703,24 @@ internal static class SnipSettingsPersister
     private static void UpsertOption(JsonArray options, OptionPatch patch)
     {
         JsonObject? target = null;
-        foreach (var node in options)
+        for (int i = options.Count - 1; i >= 0; i--)
         {
-            if (node is JsonObject opt
+            if (options[i] is JsonObject opt
                 && string.Equals(GetString(opt, "key", "Key"), patch.Key, StringComparison.Ordinal))
             {
+                if (target != null)
+                {
+                    // Duplicate key from a hand-edited settings.json: keep
+                    // the first (the one readers take) and drop later stale
+                    // copies so the file self-heals on write and first/last
+                    // readers agree. Scanning backwards, every match after
+                    // the first one found is an earlier duplicate to remove
+                    // only once a still-earlier match exists; handled by
+                    // reassigning target and removing the previous one.
+                    options.Remove(target);
+                }
+
                 target = opt;
-                break;
             }
         }
 

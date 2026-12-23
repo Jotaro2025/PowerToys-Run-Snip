@@ -52,13 +52,32 @@ public class GifRecordingSessionTests
         1.0,
         IsPrimary: true);
 
+    // Poll instead of a fixed delay: a loaded CI machine may not schedule
+    // the capture loop within an arbitrary sleep, but frames must arrive
+    // well inside the timeout once it runs.
+    private static async Task WaitForFramesAsync(GifRecordingSession session, int count)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            while (session.FrameCount < count)
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            Assert.Fail($"expected >={count} frames within 5s, got {session.FrameCount}");
+        }
+    }
+
     [TestMethod]
     public async System.Threading.Tasks.Task StartCapturesFramesThenStopEncodes()
     {
         var capture = new FakeCapture();
         using var session = new GifRecordingSession(new Int32Rect(0, 0, 8, 8), capture);
         session.Start();
-        await System.Threading.Tasks.Task.Delay(300);
+        await WaitForFramesAsync(session, 2);
         Assert.IsTrue(session.IsRunning, "loop should still run before stop");
 
         byte[] gif = await session.StopAndEncodeAsync();
@@ -73,16 +92,19 @@ public class GifRecordingSessionTests
         var capture = new FakeCapture();
         var session = new GifRecordingSession(new Int32Rect(0, 0, 8, 8), capture);
         session.Start();
-        await System.Threading.Tasks.Task.Delay(200);
-        int countAtDispose = Volatile.Read(ref capture.CaptureCount);
+        await WaitForFramesAsync(session, 2);
 
         session.Dispose(); // cancel / close path: no StopAndEncodeAsync call
 
-        // Give the loop time to unwind; it must stop grabbing frames.
-        await System.Threading.Tasks.Task.Delay(400);
+        // Read after Dispose so a capture already in flight (counted at
+        // entry) is included; once Completion finishes the loop has
+        // exited, so the count must match exactly — no further frames.
+        int countAtDispose = Volatile.Read(ref capture.CaptureCount);
+        await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
         int countAfter = Volatile.Read(ref capture.CaptureCount);
-        Assert.IsTrue(
-            countAfter <= countAtDispose + 2,
+        Assert.AreEqual(
+            countAtDispose,
+            countAfter,
             $"capture loop kept running after Dispose: {countAtDispose} -> {countAfter}");
         Assert.IsFalse(session.IsRunning);
     }
@@ -93,9 +115,9 @@ public class GifRecordingSessionTests
         var capture = new FakeCapture();
         var session = new GifRecordingSession(new Int32Rect(0, 0, 8, 8), capture);
         session.Start();
-        await System.Threading.Tasks.Task.Delay(120);
         session.Dispose();
         session.Dispose();
+        await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.IsFalse(session.IsRunning);
     }
 
@@ -166,7 +188,12 @@ public class GifRecordingSessionTests
         session.Start();
         await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual(2, session.FrameCount);
-        Assert.IsTrue(session.FrameDelays[0] >= 130, $"capture time was lost: {session.FrameDelays[0]} ms");
+        // Capture alone (140 ms) exceeds the frame interval, so the
+        // recorded delay must exceed it too; an absolute threshold near
+        // the sleep length flakes under timer/scheduling jitter.
+        Assert.IsTrue(
+            session.FrameDelays[0] > GifRecordingSession.Interval.TotalMilliseconds,
+            $"capture time was lost: {session.FrameDelays[0]} ms");
     }
 
     [TestMethod]
@@ -178,7 +205,7 @@ public class GifRecordingSessionTests
         await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => session.StopAndSaveAsync(path, cts.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => session.StopAndSaveAsync(path, cts.Token));
         Assert.IsFalse(File.Exists(path));
         Assert.AreEqual(0, Directory.GetFiles(Path.GetDirectoryName(path), Path.GetFileName(path) + ".*.tmp").Length);
     }

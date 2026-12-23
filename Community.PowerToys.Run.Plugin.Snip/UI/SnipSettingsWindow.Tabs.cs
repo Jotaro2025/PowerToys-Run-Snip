@@ -62,6 +62,9 @@ public sealed partial class SnipSettingsWindow
         _beautifyBackground.Width = 120;
         _beautifyBackground.HorizontalAlignment = HorizontalAlignment.Right;
         _copyAfter = CreateToggle(Properties.Resources.opt_copy_label);
+        _notifyOnCopy = CreateToggle(Properties.Resources.opt_notify_copy_label);
+        _checkForUpdates = CreateToggle(Properties.Resources.opt_check_updates_label);
+        _verboseScrollLogging = CreateToggle(Properties.Resources.opt_verbose_scroll_label);
         _autoSave = CreateToggle(Properties.Resources.opt_autosave_label);
         _historyEnabled = CreateToggle(Properties.Resources.opt_history_label);
         _historyStatus = Hint(string.Empty);
@@ -109,6 +112,8 @@ public sealed partial class SnipSettingsWindow
             SettingsCard(
                 SettingsRow("\uE8C8", Properties.Resources.opt_copy_label, _copyAfter)),
             SettingsCard(
+                SettingsRow("\uE7E7", Properties.Resources.opt_notify_copy_label, _notifyOnCopy, Properties.Resources.opt_notify_copy_desc)),
+            SettingsCard(
                 SettingsRow("\uE74E", Properties.Resources.opt_autosave_label, _autoSave)),
             SettingsCard(
                 SettingsRow("\uE81C", Properties.Resources.opt_history_label, _historyEnabled, Properties.Resources.opt_history_desc),
@@ -124,7 +129,11 @@ public sealed partial class SnipSettingsWindow
             SettingsCard(
                 SettingsRow("\uE7F4", Properties.Resources.opt_ocr_backend_label, _ocrBackend, Properties.Resources.opt_ocr_backend_desc)),
             SettingsCard(
-                SettingsRow("\uE945", Properties.Resources.opt_prewarm_ocr_label, _prewarmOcr, Properties.Resources.opt_prewarm_ocr_desc)));
+                SettingsRow("\uE945", Properties.Resources.opt_prewarm_ocr_label, _prewarmOcr, Properties.Resources.opt_prewarm_ocr_desc)),
+            SettingsCard(
+                SettingsRow("\uE895", Properties.Resources.opt_check_updates_label, _checkForUpdates, Properties.Resources.opt_check_updates_desc)),
+            SettingsCard(
+                SettingsRow("\uE9D9", Properties.Resources.opt_verbose_scroll_label, _verboseScrollLogging, Properties.Resources.opt_verbose_scroll_desc)));
     }
 
     private UIElement BuildHotkeyTab()
@@ -642,7 +651,7 @@ public sealed partial class SnipSettingsWindow
     }
 
     /// <summary>
-    /// Drops the «HTTP ·» / «HyMT ·» / «翻译 ·» prefixes the PowerToys settings page needs
+    /// Drops the engine prefixes the PowerToys settings page needs
     /// for flat lists; inside an engine card the header already says which engine it is.
     /// </summary>
     private static string StripEnginePrefix(string label, params string[] engines)
