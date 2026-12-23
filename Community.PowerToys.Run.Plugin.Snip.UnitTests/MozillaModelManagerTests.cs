@@ -37,10 +37,27 @@ public class MozillaModelManagerTests
         string pairDir = Path.Combine(_modelDir, "en_zh-Hans");
         Directory.CreateDirectory(pairDir);
 
-        // Model file already installed and valid; onnx prebuilt so the test
-        // never runs the graph builder. Only the vocab needs downloading.
+        // Model file already installed and valid; onnx prebuilt (with its
+        // integrity sidecar, as a post-upgrade install would have) so the
+        // test never runs the graph builder. Only the vocab needs
+        // downloading.
         File.WriteAllBytes(Path.Combine(pairDir, "model.en.zhhans.bin"), ModelBytes);
-        File.WriteAllBytes(Path.Combine(pairDir, "model.onnx"), [1, 2, 3]);
+        SeedOnnx(pairDir, [1, 2, 3]);
+    }
+
+    private static void SeedOnnx(string pairDir, byte[] onnxBytes)
+    {
+        File.WriteAllBytes(Path.Combine(pairDir, "model.onnx"), onnxBytes);
+        string metadata = JsonSerializer.Serialize(new
+        {
+            FormatVersion = 1,
+            ConverterVersion = 1,
+            Sha256 = Sha256Hex(onnxBytes),
+            Size = onnxBytes.Length,
+            ModelSourceHash = Sha256Hex(ModelBytes),
+            LexSourceHash = (string)null,
+        });
+        File.WriteAllText(Path.Combine(pairDir, "model.onnx.metadata.json"), metadata);
     }
 
     [TestCleanup]
@@ -63,27 +80,32 @@ public class MozillaModelManagerTests
             _vocabCompressed = vocabCompressed;
         }
 
-        public int RecordsRequests { get; private set; }
+        private int _recordsRequests;
+        private int _attachmentRequests;
 
-        public int AttachmentRequests { get; private set; }
+        public int RecordsRequests => Volatile.Read(ref _recordsRequests);
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public int AttachmentRequests => Volatile.Read(ref _attachmentRequests);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             string url = request.RequestUri.ToString();
             if (url.Contains("/records", StringComparison.Ordinal))
             {
-                RecordsRequests++;
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                Interlocked.Increment(ref _recordsRequests);
+                return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(_recordsJson, Encoding.UTF8, "application/json"),
-                });
+                };
             }
 
-            AttachmentRequests++;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            Interlocked.Increment(ref _attachmentRequests);
+            // Widen the race window so concurrent Ensures really overlap.
+            await Task.Delay(50, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(_vocabCompressed),
-            });
+            };
         }
     }
 
@@ -211,6 +233,131 @@ public class MozillaModelManagerTests
         var offlineHandler = new FakeHandler(BuildRecordsJson(vocabCompressed), vocabCompressed);
         using var offline = CreateManager(offlineHandler, offline: true);
         await Assert.ThrowsExactlyAsync<FileNotFoundException>(() => offline.EnsureModelAsync("en", "zh-Hans"));
+    }
+
+    [TestMethod]
+    public async Task EnsureModel_TamperedOnnxIsDeletedAndReconversionAttempted()
+    {
+        byte[] vocabCompressed = ZstdHelper.Compress(VocabBytes);
+        var handler = new FakeHandler(BuildRecordsJson(vocabCompressed), vocabCompressed);
+        using var manager = CreateManager(handler);
+        await manager.EnsureModelAsync("en", "zh-Hans");
+
+        // Same size, different bytes: only the recorded SHA-256 catches it.
+        string pairDir = Path.Combine(_modelDir, "en_zh-Hans");
+        File.WriteAllBytes(Path.Combine(pairDir, "model.onnx"), [9, 9, 9]);
+
+        // Re-conversion from the (fake) source fails, which proves the
+        // tampered file was not silently used; it must also be gone, so
+        // nothing downstream can load it.
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => manager.EnsureModelAsync("en", "zh-Hans"));
+        Assert.IsFalse(File.Exists(Path.Combine(pairDir, "model.onnx")));
+        Assert.IsFalse(File.Exists(Path.Combine(pairDir, "model.onnx.metadata.json")));
+    }
+
+    [TestMethod]
+    public async Task EnsureModel_LegacyOnnxWithoutMetadataIsNotTrusted()
+    {
+        byte[] vocabCompressed = ZstdHelper.Compress(VocabBytes);
+        string pairDir = Path.Combine(_modelDir, "en_zh-Hans");
+        File.Delete(Path.Combine(pairDir, "model.onnx.metadata.json"));
+
+        var handler = new FakeHandler(BuildRecordsJson(vocabCompressed), vocabCompressed);
+        using var manager = CreateManager(handler);
+
+        // No recorded hash (pre-upgrade install): re-convert from the
+        // verified sources instead of blessing the file as-is. The fake
+        // source cannot convert, so this surfaces as an error and the
+        // unrecorded file is removed.
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => manager.EnsureModelAsync("en", "zh-Hans"));
+        Assert.IsFalse(File.Exists(Path.Combine(pairDir, "model.onnx")));
+    }
+
+    [TestMethod]
+    public async Task EnsureModel_ConcurrentManagersDownloadOnlyOnce()
+    {
+        byte[] vocabCompressed = ZstdHelper.Compress(VocabBytes);
+        var handler = new FakeHandler(BuildRecordsJson(vocabCompressed), vocabCompressed);
+        using var first = CreateManager(handler);
+        using var second = CreateManager(handler);
+
+        // Two manager instances (as the settings window and the translator
+        // create) ensuring the same pair at once must serialize on the
+        // path lock: one downloads, the other re-verifies and reuses.
+        var results = await Task.WhenAll(
+            Task.Run(() => first.EnsureModelAsync("en", "zh-Hans")),
+            Task.Run(() => second.EnsureModelAsync("en", "zh-Hans")));
+
+        Assert.AreEqual(1, handler.AttachmentRequests);
+        CollectionAssert.AreEqual(VocabBytes, File.ReadAllBytes(results[0].SourceVocabPath));
+        Assert.AreEqual(results[0].OnnxModelPath, results[1].OnnxModelPath);
+    }
+
+    [TestMethod]
+    public void EvaluateOnnxIntegrity_DecidesByRecordedHashSizeAndSources()
+    {
+        byte[] onnx = [1, 2, 3];
+        var metadata = new OnnxMetadata
+        {
+            FormatVersion = OnnxMetadata.CurrentFormatVersion,
+            ConverterVersion = OnnxMetadata.CurrentConverterVersion,
+            Sha256 = Sha256Hex(onnx),
+            Size = onnx.Length,
+            ModelSourceHash = Sha256Hex(ModelBytes),
+            LexSourceHash = null,
+        };
+        string modelHash = Sha256Hex(ModelBytes);
+
+        Assert.AreEqual(
+            OnnxIntegrityDecision.UseExisting,
+            MozillaModelManager.EvaluateOnnxIntegrity(true, metadata, 3, Sha256Hex(onnx), modelHash, null));
+        Assert.AreEqual(
+            OnnxIntegrityDecision.Missing,
+            MozillaModelManager.EvaluateOnnxIntegrity(false, metadata, 0, null, modelHash, null));
+        Assert.AreEqual(
+            OnnxIntegrityDecision.Unrecorded,
+            MozillaModelManager.EvaluateOnnxIntegrity(true, null, 3, Sha256Hex(onnx), modelHash, null),
+            "legacy install without a record must re-convert, not TOFU");
+        Assert.AreEqual(
+            OnnxIntegrityDecision.Mismatch,
+            MozillaModelManager.EvaluateOnnxIntegrity(true, metadata, 3, Sha256Hex([9, 9, 9]), modelHash, null),
+            "same-size tampering is caught by the hash");
+        Assert.AreEqual(
+            OnnxIntegrityDecision.Mismatch,
+            MozillaModelManager.EvaluateOnnxIntegrity(true, metadata, 4, null, modelHash, null),
+            "size mismatch is rejected without hashing");
+        Assert.AreEqual(
+            OnnxIntegrityDecision.SourceChanged,
+            MozillaModelManager.EvaluateOnnxIntegrity(true, metadata, 3, Sha256Hex(onnx), Sha256Hex(VocabBytes), null),
+            "converted from superseded sources must re-convert");
+        Assert.AreEqual(
+            OnnxIntegrityDecision.SourceChanged,
+            MozillaModelManager.EvaluateOnnxIntegrity(true, metadata, 3, Sha256Hex(onnx), modelHash, Sha256Hex(VocabBytes)),
+            "a lex file appearing/disappearing changes the conversion");
+    }
+
+    [TestMethod]
+    public void OnnxMetadata_RoundTripsAndCorruptSidecarParsesAsNull()
+    {
+        var metadata = new OnnxMetadata
+        {
+            FormatVersion = 1,
+            ConverterVersion = 1,
+            Sha256 = Sha256Hex([1, 2, 3]),
+            Size = 3,
+            ModelSourceHash = Sha256Hex(ModelBytes),
+            LexSourceHash = null,
+        };
+
+        var parsed = MozillaModelManager.TryParseOnnxMetadata(
+            MozillaModelManager.SerializeOnnxMetadata(metadata));
+        Assert.IsNotNull(parsed);
+        Assert.AreEqual(metadata.Sha256, parsed.Sha256);
+        Assert.AreEqual(metadata.Size, parsed.Size);
+        Assert.AreEqual(metadata.ModelSourceHash, parsed.ModelSourceHash);
+        Assert.IsNull(parsed.LexSourceHash);
+
+        Assert.IsNull(MozillaModelManager.TryParseOnnxMetadata("{not json"));
     }
 
     [TestMethod]

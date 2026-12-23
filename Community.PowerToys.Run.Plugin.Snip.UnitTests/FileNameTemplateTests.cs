@@ -74,8 +74,17 @@ public sealed class FileNameTemplateTests
     {
         Assert.IsTrue(FileNameTemplate.UsesSequence("a_{seq}"));
         Assert.IsTrue(FileNameTemplate.UsesSequence("a_{SEQ:00}"));
+        Assert.IsTrue(FileNameTemplate.UsesSequence("a_{seq:000000}"));
         Assert.IsFalse(FileNameTemplate.UsesSequence("a_{date}"));
         Assert.IsFalse(FileNameTemplate.UsesSequence(null));
+
+        // Detection must agree with Expand: these stay literal there, so
+        // they must not count as sequence placeholders here.
+        Assert.IsFalse(FileNameTemplate.UsesSequence("a_{sequence}"));
+        Assert.IsFalse(FileNameTemplate.UsesSequence("a_{seq:0000000}"));
+        Assert.IsFalse(FileNameTemplate.UsesSequence("a_{seq:abc}"));
+        Assert.IsFalse(FileNameTemplate.UsesSequence("a_{seq"));
+        Assert.AreEqual("a_{sequence}", FileNameTemplate.Expand("a_{sequence}", Now, 1, 1));
     }
 
     [TestMethod]
@@ -123,6 +132,56 @@ public sealed class FileNameTemplateTests
         Assert.AreEqual(1, PngEncoder.ClampJpegQuality(0));
         Assert.AreEqual(100, PngEncoder.ClampJpegQuality(250));
         Assert.AreEqual(92, PngEncoder.ClampJpegQuality(92));
+    }
+
+    [TestMethod]
+    public void WebPProbeNegativeCacheExpiresAndInvalidates()
+    {
+        int probes = 0;
+        var originalTtl = WicWebPEncoder.NegativeProbeCacheTtl;
+        try
+        {
+            WicWebPEncoder.ProbeOverrideForTests = () =>
+            {
+                probes++;
+                return null;
+            };
+            WicWebPEncoder.InvalidateProbeCache();
+            WicWebPEncoder.NegativeProbeCacheTtl = TimeSpan.FromMinutes(5);
+
+            Assert.IsNull(WicWebPEncoder.GetContainerFormat());
+            Assert.IsNull(WicWebPEncoder.GetContainerFormat());
+            Assert.AreEqual(1, probes, "negative result is cached within the TTL");
+
+            WicWebPEncoder.NegativeProbeCacheTtl = TimeSpan.Zero;
+            Assert.IsNull(WicWebPEncoder.GetContainerFormat());
+            Assert.AreEqual(2, probes, "expired negative result re-probes (codec may have been installed)");
+
+            WicWebPEncoder.NegativeProbeCacheTtl = TimeSpan.FromMinutes(5);
+            WicWebPEncoder.InvalidateProbeCache();
+            Assert.IsNull(WicWebPEncoder.GetContainerFormat());
+            Assert.AreEqual(3, probes, "explicit invalidation re-probes");
+        }
+        finally
+        {
+            WicWebPEncoder.ProbeOverrideForTests = null;
+            WicWebPEncoder.NegativeProbeCacheTtl = originalTtl;
+            WicWebPEncoder.InvalidateProbeCache();
+        }
+    }
+
+    [TestMethod]
+    public void WebPCodecFailureClassification()
+    {
+        Assert.IsTrue(WicWebPEncoder.IsCodecUnavailableException(
+            new System.Runtime.InteropServices.COMException("component not found")));
+        Assert.IsTrue(WicWebPEncoder.IsCodecUnavailableException(new FileFormatException()));
+        Assert.IsTrue(WicWebPEncoder.IsCodecUnavailableException(new NotSupportedException()));
+
+        // Unrelated failures must not be misreported as a missing codec.
+        Assert.IsFalse(WicWebPEncoder.IsCodecUnavailableException(new ArgumentException()));
+        Assert.IsFalse(WicWebPEncoder.IsCodecUnavailableException(new OutOfMemoryException()));
+        Assert.IsFalse(WicWebPEncoder.IsCodecUnavailableException(new IOException()));
     }
 
     [TestMethod]

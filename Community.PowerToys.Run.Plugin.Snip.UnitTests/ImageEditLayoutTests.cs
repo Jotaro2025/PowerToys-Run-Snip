@@ -65,6 +65,68 @@ public class ImageEditLayoutTests
     }
 
     [TestMethod]
+    [DataRow(30, 32767)]
+    [DataRow(32767, 30)]
+    [DataRow(1, 32767)]
+    [DataRow(32767, 1)]
+    [DataRow(1, 1000)]
+    [DataRow(1000, 1)]
+    [DataRow(1, 1)]
+    public void ExtremeAspectRatioMapsBothAxesThroughOneScale(int imageWidth, int imageHeight)
+    {
+        // Regression: the short display edge used to be clamped up to 1 DIP
+        // independently while the scale came from the width alone, so a
+        // 30x32767 image displayed 1x960 DIP at 30 px/DIP and a full-image
+        // export cropped only 28800 of the 32767 rows. Both axes must map
+        // back to the exact source size through the single scale, including
+        // the rounding SnipExportComposer applies to the selection size.
+        var (rect, pixelsPerDip) = ImageEditLayout.Compute(imageWidth, imageHeight, 1920, 1080, 1.0);
+
+        Assert.IsTrue(rect.Width > 0);
+        Assert.IsTrue(rect.Height > 0);
+        Assert.IsTrue(rect.Width <= 1920 - (2 * ImageEditLayout.SideMarginDip) + 0.001);
+        Assert.IsTrue(rect.Height <= 1080 - ImageEditLayout.TopMarginDip - ImageEditLayout.BottomReserveDip + 0.001);
+        Assert.AreEqual(imageWidth, rect.Width * pixelsPerDip, 0.001);
+        Assert.AreEqual(imageHeight, rect.Height * pixelsPerDip, 0.001);
+        Assert.AreEqual(imageWidth, (int)Math.Round(rect.Width * pixelsPerDip));
+        Assert.AreEqual(imageHeight, (int)Math.Round(rect.Height * pixelsPerDip));
+        Assert.AreEqual(
+            (double)imageWidth / imageHeight,
+            rect.Width / rect.Height,
+            ((double)imageWidth / imageHeight) * 0.001);
+    }
+
+    [TestMethod]
+    public void ExtremeAspectRatioShortEdgeMayBeSubDip()
+    {
+        // The fitted short edge is genuinely below 1 DIP for these shapes;
+        // keeping it sub-DIP (instead of clamping) is what preserves the
+        // long-axis mapping asserted above.
+        var (tall, _) = ImageEditLayout.Compute(30, 32767, 1920, 1080, 1.0);
+        Assert.IsTrue(tall.Width < 1, $"expected sub-DIP width, got {tall.Width}");
+        Assert.AreEqual(960, tall.Height, 0.001);
+
+        var (wide, _) = ImageEditLayout.Compute(32767, 1, 1920, 1080, 1.0);
+        Assert.IsTrue(wide.Height < 1, $"expected sub-DIP height, got {wide.Height}");
+        Assert.AreEqual(1824, wide.Width, 0.001);
+    }
+
+    [TestMethod]
+    [DataRow(30, 32767)]
+    [DataRow(32767, 30)]
+    [DataRow(1, 32767)]
+    [DataRow(32767, 1)]
+    public void ExtremeAspectRatioMapsBothAxesAtHighDpi(int imageWidth, int imageHeight)
+    {
+        // Same round-trip on a 150% monitor (1280x720 DIP viewport).
+        var (rect, pixelsPerDip) = ImageEditLayout.Compute(imageWidth, imageHeight, 1280, 720, 1.5);
+        Assert.AreEqual(imageWidth, (int)Math.Round(rect.Width * pixelsPerDip));
+        Assert.AreEqual(imageHeight, (int)Math.Round(rect.Height * pixelsPerDip));
+        Assert.IsTrue(rect.Right <= 1280 + 0.001);
+        Assert.IsTrue(rect.Bottom <= 720 + 0.001);
+    }
+
+    [TestMethod]
     public void ClampToBoundsIntersectsSelectionWithImage()
     {
         var image = new Rect(100, 50, 800, 600);

@@ -24,6 +24,24 @@ internal static class SnipSettingsPersister
 {
     public const string PluginId = "7667E8C5E74948F7B2D6B5E7CED60783";
 
+    /// <summary>AdditionalOptions key for <see cref="SnipSettings.HistoryEnabled"/>.</summary>
+    public const string HistoryEnabledKey = "HistoryEnabled";
+
+    /// <summary>
+    /// Hidden AdditionalOptions key marking that the screenshot-history
+    /// default migration (<see cref="MigrateLegacyHistoryDefault"/>) has run
+    /// and any persisted <see cref="HistoryEnabledKey"/> value from then on
+    /// is an explicit user choice. Written alongside every settings-window
+    /// save and by the migration itself; never shown in the UI. If the host
+    /// drops unknown option keys when it rewrites settings.json, the
+    /// migration simply re-runs and re-derives the same decision from the
+    /// persisted value plus whether history entries exist.
+    /// </summary>
+    internal const string HistoryOptInVersionKey = "HistoryOptInVersion";
+
+    /// <summary>Current <see cref="HistoryOptInVersionKey"/> value.</summary>
+    internal const int CurrentHistoryOptInVersion = 2;
+
     private static readonly object WriteSync = new();
     private static readonly object QueueSync = new();
     private static readonly Dictionary<string, Dictionary<string, OptionPatch>> Pending = new(StringComparer.OrdinalIgnoreCase);
@@ -34,6 +52,8 @@ internal static class SnipSettingsPersister
     public static void SchedulePersist(IEnumerable<OptionPatch> patches, string? settingsFilePath = null)
     {
         ArgumentNullException.ThrowIfNull(patches);
+        var list = patches as IList<OptionPatch> ?? new List<OptionPatch>(patches);
+        InvalidateHistoryIfDisabling(list, settingsFilePath);
         string path = settingsFilePath ?? PowerToysRunSettingsPath;
         lock (QueueSync)
         {
@@ -43,7 +63,7 @@ internal static class SnipSettingsPersister
                 Pending[path] = values;
             }
 
-            foreach (var patch in patches)
+            foreach (var patch in list)
             {
                 values[patch.Key] = patch;
             }
@@ -195,6 +215,7 @@ internal static class SnipSettingsPersister
             return false;
         }
 
+        InvalidateHistoryIfDisabling(list, settingsFilePath);
         lock (WriteSync)
         {
             return TryPatchPowerToysRunSettings(list, settingsFilePath ?? PowerToysRunSettingsPath);
@@ -219,6 +240,214 @@ internal static class SnipSettingsPersister
         return true;
     }
 
+    /// <summary>
+    /// Pure screenshot-history default decision. History is opt-in
+    /// (default off), but older versions defaulted it on and wrote that
+    /// default into settings.json on every settings-window save
+    /// (<see cref="BuildPatchesFromSettings"/> patches every field) — and
+    /// the PowerToys Settings page likewise persists the then-current
+    /// value — so a legacy persisted <c>true</c> cannot be distinguished
+    /// from an explicit opt-in. Privacy-safe resolution: keep history on
+    /// only when the migration already ran (the persisted value is then an
+    /// explicit choice) or when history entries already exist (the user is
+    /// actually using it; turning it off would surprise them and the data
+    /// is already on disk). A legacy <c>true</c> with no entries, a legacy
+    /// <c>false</c>, and a missing key (fresh install / pre-history
+    /// version) all resolve to off. The cost: a user who explicitly
+    /// enabled history under the old version but never recorded anything
+    /// (or cleared it) must enable it again once; the migration marker
+    /// then makes that choice stick.
+    /// </summary>
+    internal static bool ResolveHistoryEnabled(
+        bool? persistedEnabled,
+        bool migrationDone,
+        bool hasExistingEntries)
+        => persistedEnabled == true && (migrationDone || hasExistingEntries);
+
+    /// <summary>What settings.json currently says about screenshot history.</summary>
+    internal readonly record struct PersistedHistoryState(
+        bool PluginEntryFound,
+        bool? Enabled,
+        bool MigrationDone);
+
+    /// <summary>
+    /// Reads the persisted <see cref="HistoryEnabledKey"/> value and
+    /// migration marker directly from settings.json (key presence matters:
+    /// absent = never set). Best-effort — a missing/unreadable file or a
+    /// plugin entry the host has not written yet reports
+    /// <see cref="PersistedHistoryState.PluginEntryFound"/> = false.
+    /// </summary>
+    internal static PersistedHistoryState ReadPersistedHistoryState(string settingsFilePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(settingsFilePath);
+        try
+        {
+            if (!File.Exists(settingsFilePath))
+            {
+                return new PersistedHistoryState(false, null, false);
+            }
+
+            var root = JsonNode.Parse(File.ReadAllText(settingsFilePath).Trim('\0')) as JsonObject;
+            var plugins = root == null ? null : FindArray(root, "plugins", "Plugins");
+            if (plugins == null)
+            {
+                return new PersistedHistoryState(false, null, false);
+            }
+
+            JsonObject? pluginObj = null;
+            foreach (var node in plugins)
+            {
+                if (node is JsonObject po
+                    && string.Equals(GetString(po, "id", "Id"), PluginId, StringComparison.OrdinalIgnoreCase))
+                {
+                    pluginObj = po;
+                    break;
+                }
+            }
+
+            if (pluginObj == null)
+            {
+                return new PersistedHistoryState(false, null, false);
+            }
+
+            bool? enabled = null;
+            bool migrationDone = false;
+            var options = FindArray(pluginObj, "additionalOptions", "AdditionalOptions");
+            if (options != null)
+            {
+                foreach (var node in options)
+                {
+                    if (node is not JsonObject opt)
+                    {
+                        continue;
+                    }
+
+                    string? key = GetString(opt, "key", "Key");
+                    if (string.Equals(key, HistoryEnabledKey, StringComparison.Ordinal))
+                    {
+                        enabled = GetBool(opt, "value", "Value");
+                    }
+                    else if (string.Equals(key, HistoryOptInVersionKey, StringComparison.Ordinal))
+                    {
+                        migrationDone = GetNumber(opt, "numberValue", "NumberValue")
+                            is { } version && version >= CurrentHistoryOptInVersion;
+                    }
+                }
+            }
+
+            return new PersistedHistoryState(true, enabled, migrationDone);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Warn($"Snip history settings state unreadable: {ex.Message}", typeof(SnipSettingsPersister));
+            return new PersistedHistoryState(false, null, false);
+        }
+    }
+
+    /// <summary>
+    /// Applies the screenshot-history default migration to
+    /// <paramref name="settings"/> and returns the resolved
+    /// <see cref="SnipSettings.HistoryEnabled"/>. Call after settings are
+    /// loaded (and it is safe to call again before recording): once the
+    /// marker is persisted, the persisted value is authoritative and is
+    /// copied into <paramref name="settings"/> — which also repairs a
+    /// stale in-memory <c>true</c> left over from the legacy default.
+    /// When settings.json has no plugin entry yet (fresh install, host has
+    /// not written it) the in-memory value is trusted as-is: the default is
+    /// already off, and an explicit in-memory opt-in must not be undone by
+    /// a file that simply does not exist yet.
+    /// <paramref name="hasExistingEntries"/> is only invoked when the
+    /// decision actually depends on it (legacy <c>true</c>, no marker).
+    /// </summary>
+    public static bool MigrateLegacyHistoryDefault(
+        SnipSettings settings,
+        Func<bool> hasExistingEntries,
+        string? settingsFilePath = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(hasExistingEntries);
+
+        string path = settingsFilePath ?? PowerToysRunSettingsPath;
+        var state = ReadPersistedHistoryState(path);
+        if (!state.PluginEntryFound)
+        {
+            return settings.HistoryEnabled;
+        }
+
+        if (state.MigrationDone)
+        {
+            if (state.Enabled.HasValue)
+            {
+                settings.HistoryEnabled = state.Enabled.Value;
+            }
+
+            return settings.HistoryEnabled;
+        }
+
+        bool resolved = ResolveHistoryEnabled(
+            state.Enabled,
+            migrationDone: false,
+            hasExistingEntries: state.Enabled == true && hasExistingEntries());
+        settings.HistoryEnabled = resolved;
+
+        // Persist the decision plus the marker so it is made exactly once
+        // and a later explicit opt-in (which also writes the marker, see
+        // BuildPatchesFromSettings) is never re-litigated. If this write
+        // fails the next call re-derives the same decision.
+        // Pass the original nullable path through: Persist treats null as
+        // "the real settings file" and invalidates queued recordings when
+        // the migration resolves to off.
+        Persist(
+            [
+                OptionPatch.Bool(HistoryEnabledKey, resolved),
+                OptionPatch.Number(HistoryOptInVersionKey, CurrentHistoryOptInVersion),
+            ],
+            settingsFilePath);
+        return resolved;
+    }
+
+    /// <summary>
+    /// A save that turns screenshot history off must also invalidate
+    /// captures already queued for recording, or a pending recording would
+    /// write its image after the user opted out. Only for the real
+    /// settings file — temp-file saves in tests must not touch the user's
+    /// history store. (Disabling via the PowerToys Settings page bypasses
+    /// this persister; that path needs the same call where the host
+    /// delivers the new value.)
+    /// </summary>
+    private static void InvalidateHistoryIfDisabling(
+        IEnumerable<OptionPatch> patches,
+        string? settingsFilePath)
+    {
+        if (settingsFilePath != null)
+        {
+            return;
+        }
+
+        foreach (var patch in patches)
+        {
+            if (patch.Key == HistoryEnabledKey
+                && patch.Kind == OptionValueKind.Bool
+                && patch.BoolValue == false)
+            {
+                // Only an actual on->off transition (or a not-yet-migrated
+                // legacy value) can have recordings queued. Re-saving
+                // settings while history is already off and migrated must
+                // not churn the generation or create the history directory
+                // for a user who never opted in.
+                var state = ReadPersistedHistoryState(PowerToysRunSettingsPath);
+                if (!state.PluginEntryFound
+                    || (state.Enabled == false && state.MigrationDone))
+                {
+                    return;
+                }
+
+                ScreenshotHistoryStore.Default.InvalidatePendingAdds();
+                return;
+            }
+        }
+    }
+
     /// <summary>Builds patches covering every field of <paramref name="settings"/>.</summary>
     public static IReadOnlyList<OptionPatch> BuildPatchesFromSettings(SnipSettings settings)
     {
@@ -234,7 +463,12 @@ internal static class SnipSettingsPersister
             OptionPatch.Bool("AutoSaveAfterCapture", settings.AutoSaveAfterCapture),
             OptionPatch.Text("FileNameTemplate", settings.FileNameTemplate ?? string.Empty),
             OptionPatch.Number("JpegQuality", Math.Clamp(settings.JpegQuality, 1, 100)),
-            OptionPatch.Bool("HistoryEnabled", settings.HistoryEnabled),
+            OptionPatch.Bool(HistoryEnabledKey, settings.HistoryEnabled),
+
+            // Settings-window save = explicit choice from now on: the
+            // marker stops the legacy-default migration from re-deciding
+            // HistoryEnabled on the next load (see MigrateLegacyHistoryDefault).
+            OptionPatch.Number(HistoryOptInVersionKey, CurrentHistoryOptInVersion),
             OptionPatch.Number("CaptureDelayMs", settings.CaptureDelayMs),
             OptionPatch.Number("ScrollIntervalMs", settings.ScrollIntervalMs),
             OptionPatch.Number("ScrollMaxTiles", settings.ScrollMaxTiles),
@@ -491,6 +725,32 @@ internal static class SnipSettingsPersister
             if (obj[n] is JsonValue v && v.TryGetValue<string>(out var s))
             {
                 return s;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool? GetBool(JsonObject obj, params string[] names)
+    {
+        foreach (var n in names)
+        {
+            if (obj[n] is JsonValue v && v.TryGetValue<bool>(out var b))
+            {
+                return b;
+            }
+        }
+
+        return null;
+    }
+
+    private static double? GetNumber(JsonObject obj, params string[] names)
+    {
+        foreach (var n in names)
+        {
+            if (obj[n] is JsonValue v && v.TryGetValue<double>(out var d))
+            {
+                return d;
             }
         }
 

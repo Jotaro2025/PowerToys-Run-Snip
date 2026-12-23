@@ -48,7 +48,20 @@ public enum ImageLoadError
 /// </summary>
 /// <remarks>
 /// Supported containers are PNG, JPEG, WebP and BMP, detected by magic bytes;
-/// a mismatched extension is ignored in favor of the actual content. WebP
+/// a mismatched extension is ignored in favor of the actual content. Pixel
+/// dimensions are preflighted from the container header before the decoder
+/// runs, so a small compressed file cannot expand into an unbounded bitmap
+/// (decompression bomb). The preflight is fail-closed: a recognized
+/// container whose header dimensions cannot be parsed is rejected as
+/// <see cref="ImageLoadError.Unsupported"/> without invoking the decoder,
+/// so no crafted header can route around the caps into an unbounded
+/// decode (the tradeoff is that exotic-but-valid files the header parser
+/// does not understand — e.g. a JPEG whose height is deferred to a DNL
+/// segment — are refused rather than decoded). Clipboard payloads get the
+/// same treatment as far as the clipboard allows: the PNG stream is read
+/// with a hard byte cap, and CF_DIB is byte/dimension-checked from its
+/// BITMAPINFOHEADER before <see cref="Clipboard.GetImage"/> materializes
+/// a bitmap. WebP
 /// decoding goes through WIC, so it needs the Windows WebP codec; when the
 /// codec is missing the load fails as <see cref="ImageLoadError.Unsupported"/>
 /// instead of throwing into the host. Only the first frame of a multi-frame
@@ -67,7 +80,7 @@ public static class ImageFileLoader
     /// </summary>
     public const long MaxImagePixels = 100_000_000;
 
-    /// <summary>Largest accepted image file, in bytes.</summary>
+    /// <summary>Largest accepted image payload (file or clipboard), in bytes.</summary>
     public const long MaxImageFileBytes = 200L * 1024 * 1024;
 
     /// <summary>Detects the container from magic bytes; <see cref="DetectedImageFormat.Unknown"/> when unrecognized or too short.</summary>
@@ -127,19 +140,45 @@ public static class ImageFileLoader
     /// <see cref="ImageLoadError.None"/> when the image may be materialized.
     /// </summary>
     public static ImageLoadError ValidateDimensions(int pixelWidth, int pixelHeight)
+        => ValidateDimensions((long)pixelWidth, pixelHeight);
+
+    /// <summary>
+    /// Validates an image payload's byte count (file or clipboard) against
+    /// <see cref="MaxImageFileBytes"/>. Returns
+    /// <see cref="ImageLoadError.TooLarge"/> when the cap is exceeded.
+    /// </summary>
+    public static ImageLoadError ValidateByteCount(long byteCount)
+        => byteCount > MaxImageFileBytes ? ImageLoadError.TooLarge : ImageLoadError.None;
+
+    /// <summary>
+    /// Parses pixel dimensions from the container header without decoding:
+    /// PNG IHDR, the first JPEG SOF segment, the BMP DIB header, or the WebP
+    /// VP8/VP8L/VP8X chunk. Returns <c>false</c> when the format is unknown,
+    /// the header is truncated or malformed, or it carries no usable
+    /// dimensions (e.g. a JPEG SOF height of 0, defined later by DNL) — the
+    /// caller must reject the image (fail-closed), never fall back to
+    /// decoding it unchecked. Dimensions are <see cref="long"/> because
+    /// PNG/BMP headers can declare values beyond <see cref="int.MaxValue"/>.
+    /// </summary>
+    public static bool TryParseHeaderDimensions(ReadOnlySpan<byte> header, out long pixelWidth, out long pixelHeight)
     {
-        if (pixelWidth <= 0 || pixelHeight <= 0)
+        pixelWidth = 0;
+        pixelHeight = 0;
+        bool parsed = DetectFormat(header) switch
         {
-            return ImageLoadError.Unsupported;
+            DetectedImageFormat.Png => TryParsePngDimensions(header, out pixelWidth, out pixelHeight),
+            DetectedImageFormat.Jpeg => TryParseJpegDimensions(header, out pixelWidth, out pixelHeight),
+            DetectedImageFormat.WebP => TryParseWebPDimensions(header, out pixelWidth, out pixelHeight),
+            DetectedImageFormat.Bmp => TryParseBmpDimensions(header, out pixelWidth, out pixelHeight),
+            _ => false,
+        };
+        if (!parsed)
+        {
+            pixelWidth = 0;
+            pixelHeight = 0;
         }
 
-        if (pixelWidth > MaxImageEdge || pixelHeight > MaxImageEdge
-            || (long)pixelWidth * pixelHeight > MaxImagePixels)
-        {
-            return ImageLoadError.TooLarge;
-        }
-
-        return ImageLoadError.None;
+        return parsed;
     }
 
     /// <summary>
@@ -196,7 +235,7 @@ public static class ImageFileLoader
                 return (null, ImageLoadError.Unreadable);
             }
 
-            if (info.Length > MaxImageFileBytes)
+            if (ValidateByteCount(info.Length) == ImageLoadError.TooLarge)
             {
                 return (null, ImageLoadError.TooLarge);
             }
@@ -214,7 +253,9 @@ public static class ImageFileLoader
     /// <summary>
     /// Decodes image bytes (any supported container) into an editor bitmap.
     /// The container is probed from magic bytes first, so a text file renamed
-    /// to <c>.png</c> is rejected before the decoder ever sees it.
+    /// to <c>.png</c> is rejected before the decoder ever sees it. The byte
+    /// cap and the header dimension preflight also run before decoding, so
+    /// an oversized payload — file or clipboard — never reaches the decoder.
     /// </summary>
     public static (WriteableBitmap? Bitmap, ImageLoadError Error) DecodeBytes(byte[] bytes)
     {
@@ -222,6 +263,31 @@ public static class ImageFileLoader
         if (bytes.Length == 0 || DetectFormat(bytes) == DetectedImageFormat.Unknown)
         {
             return (null, ImageLoadError.Unsupported);
+        }
+
+        if (ValidateByteCount(bytes.Length) == ImageLoadError.TooLarge)
+        {
+            return (null, ImageLoadError.TooLarge);
+        }
+
+        // Reject decompression bombs from the header alone, fail-closed:
+        // a recognized container whose header dimensions cannot be parsed
+        // is refused here instead of being handed to the decoder, whose
+        // allocation would then be bounded only after the fact. The frame
+        // check below remains as a second line of defense (e.g. a header
+        // that understates the decoded frame).
+        if (!TryParseHeaderDimensions(bytes, out long headerWidth, out long headerHeight))
+        {
+            Log.Warn(
+                $"Snip image rejected: {DetectFormat(bytes)} header dimensions could not be parsed.",
+                typeof(ImageFileLoader));
+            return (null, ImageLoadError.Unsupported);
+        }
+
+        var headerError = ValidateDimensions(headerWidth, headerHeight);
+        if (headerError != ImageLoadError.None)
+        {
+            return (null, headerError);
         }
 
         try
@@ -274,9 +340,18 @@ public static class ImageFileLoader
 
             // Many apps (browsers, other screenshot tools) place a "PNG" stream
             // next to CF_DIB; it preserves alpha that DIB round-trips lose.
-            if (data.GetDataPresent("PNG") && data.GetData("PNG") is MemoryStream pngStream)
+            if (data.GetDataPresent("PNG") && data.GetData("PNG") is Stream pngStream)
             {
-                byte[] png = pngStream.ToArray();
+                // Bounded read: at most MaxImageFileBytes+1 bytes are ever
+                // materialized, however large (or dishonest about its
+                // length) the clipboard stream is. DecodeBytes re-checks
+                // the cap and preflights the header dimensions.
+                byte[]? png = ReadStreamCapped(pngStream, MaxImageFileBytes);
+                if (png == null)
+                {
+                    return (null, ImageLoadError.TooLarge, false);
+                }
+
                 if (png.Length > 0 && DetectFormat(png) == DetectedImageFormat.Png)
                 {
                     var (bitmap, error) = DecodeBytes(png);
@@ -292,6 +367,22 @@ public static class ImageFileLoader
                 }
             }
 
+            // CF_DIB preflight, as far as the clipboard allows: when the
+            // DIB is exposed as a stream, check its byte count and its
+            // BITMAPINFOHEADER dimensions from the first header bytes
+            // only, before Clipboard.GetImage() materializes a bitmap (and
+            // ToEditorBitmap a second, editor-sized copy). OLE may already
+            // have copied the DIB into that stream — that copy is the
+            // clipboard's, not ours — but an over-cap DIB is rejected
+            // without any bitmap allocation on top of it. When no stream
+            // is exposed, GetImage() is the first materialization and its
+            // dimensions are validated immediately, before any copy.
+            var dibError = PreflightClipboardDib(data);
+            if (dibError != ImageLoadError.None)
+            {
+                return (null, dibError, false);
+            }
+
             if (Clipboard.ContainsImage())
             {
                 BitmapSource? image = Clipboard.GetImage();
@@ -300,6 +391,10 @@ public static class ImageFileLoader
                     var sizeError = ValidateDimensions(image.PixelWidth, image.PixelHeight);
                     if (sizeError != ImageLoadError.None)
                     {
+                        // Drop the only reference before returning: the
+                        // over-cap bitmap must not be kept alive by this
+                        // frame, and no editor copy is made from it.
+                        image = null;
                         return (null, sizeError, false);
                     }
 
@@ -338,6 +433,199 @@ public static class ImageFileLoader
     }
 
     /// <summary>
+    /// Reads a stream fully but never materializes more than
+    /// <paramref name="maxBytes"/>+1 bytes: returns <c>null</c> as soon as
+    /// the stream proves longer than the cap, without reading (or
+    /// allocating for) the rest. A seekable stream is rewound first, so a
+    /// clipboard stream left positioned at its end still reads from the
+    /// start. The stream is not disposed (the clipboard owns it).
+    /// </summary>
+    internal static byte[]? ReadStreamCapped(Stream stream, long maxBytes)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        if (stream.CanSeek)
+        {
+            // Length alone can settle the common over-cap case without a
+            // single read; the bounded loop below covers streams whose
+            // length is unavailable or understated.
+            if (stream.Length > maxBytes)
+            {
+                return null;
+            }
+
+            stream.Position = 0;
+        }
+
+        using var buffer = new MemoryStream();
+        byte[] chunk = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
+    }
+
+    /// <summary>
+    /// Validates a CF_DIB payload from its header bytes and total byte
+    /// count, without decoding: <see cref="ImageLoadError.Unsupported"/>
+    /// when the BITMAPINFOHEADER/BITMAPCOREHEADER cannot be parsed
+    /// (fail-closed, same as container headers), and
+    /// <see cref="ImageLoadError.TooLarge"/> when the payload exceeds
+    /// <see cref="MaxImageFileBytes"/>, the declared dimensions exceed the
+    /// pixel caps, or the uncompressed pixel data the header implies
+    /// (stride × height) exceeds the byte cap. A negative
+    /// <paramref name="totalBytes"/> means the length is unknown; the
+    /// header-implied size is still checked.
+    /// </summary>
+    internal static ImageLoadError ValidateDibHeader(ReadOnlySpan<byte> header, long totalBytes)
+    {
+        if (totalBytes > MaxImageFileBytes)
+        {
+            return ImageLoadError.TooLarge;
+        }
+
+        if (!TryParseDibDimensions(
+                header,
+                out long pixelWidth,
+                out long pixelHeight,
+                out int bitCount,
+                out uint compression))
+        {
+            return ImageLoadError.Unsupported;
+        }
+
+        var sizeError = ValidateDimensions(pixelWidth, pixelHeight);
+        if (sizeError != ImageLoadError.None)
+        {
+            return sizeError;
+        }
+
+        // BI_RGB (0) / BI_BITFIELDS (3) are uncompressed: the pixel array
+        // is stride*height bytes, so an over-cap payload is provable from
+        // the header alone even when the stream length is unknown. Other
+        // compressions (BI_JPEG/BI_PNG) carry an embedded image whose size
+        // only the total byte count above can bound; the dimension caps
+        // still bound what decoding it may allocate.
+        if (compression is 0 or 3 && bitCount > 0)
+        {
+            long stride = ((pixelWidth * bitCount) + 31) / 32 * 4;
+            if (stride > MaxImageFileBytes / pixelHeight)
+            {
+                return ImageLoadError.TooLarge;
+            }
+        }
+
+        return ImageLoadError.None;
+    }
+
+    /// <summary>
+    /// Parses dimensions/bit depth/compression from a DIB header (the
+    /// BITMAPINFOHEADER family, without the 14-byte BMP file header).
+    /// </summary>
+    internal static bool TryParseDibDimensions(
+        ReadOnlySpan<byte> header,
+        out long pixelWidth,
+        out long pixelHeight,
+        out int bitCount,
+        out uint compression)
+    {
+        pixelWidth = 0;
+        pixelHeight = 0;
+        bitCount = 0;
+        compression = 0;
+        if (header.Length < 12)
+        {
+            return false;
+        }
+
+        uint dibHeaderSize = ReadUInt32LittleEndian(header, 0);
+        if (dibHeaderSize == 12)
+        {
+            // BITMAPCOREHEADER: 16-bit width/height/planes/bit count.
+            pixelWidth = ReadUInt16LittleEndian(header, 4);
+            pixelHeight = ReadUInt16LittleEndian(header, 6);
+            bitCount = ReadUInt16LittleEndian(header, 10);
+            return pixelWidth > 0 && pixelHeight > 0;
+        }
+
+        if (dibHeaderSize < 16 || header.Length < 16)
+        {
+            return false;
+        }
+
+        int width = (int)ReadUInt32LittleEndian(header, 4);
+        long height = (int)ReadUInt32LittleEndian(header, 8);
+        if (width <= 0 || height == 0)
+        {
+            return false;
+        }
+
+        pixelWidth = width;
+        pixelHeight = height < 0 ? -height : height;
+        bitCount = ReadUInt16LittleEndian(header, 14);
+        if (dibHeaderSize >= 20 && header.Length >= 20)
+        {
+            compression = ReadUInt32LittleEndian(header, 16);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Byte/dimension preflight for the clipboard's CF_DIB when it is
+    /// exposed as a stream; <see cref="ImageLoadError.None"/> when there
+    /// is no DIB stream to check (the caller then validates the
+    /// materialized bitmap immediately) or the DIB is within caps. Only
+    /// the header bytes are read, never the whole payload.
+    /// </summary>
+    private static ImageLoadError PreflightClipboardDib(IDataObject data)
+    {
+        if (!data.GetDataPresent(DataFormats.Dib) || data.GetData(DataFormats.Dib) is not Stream dibStream)
+        {
+            return ImageLoadError.None;
+        }
+
+        long totalBytes = -1;
+        if (dibStream.CanSeek)
+        {
+            totalBytes = dibStream.Length;
+            if (ValidateByteCount(totalBytes) == ImageLoadError.TooLarge)
+            {
+                return ImageLoadError.TooLarge;
+            }
+
+            dibStream.Position = 0;
+        }
+
+        // Largest DIB header (BITMAPV5HEADER) is 124 bytes.
+        byte[] header = new byte[124];
+        int headerBytes = 0;
+        int read;
+        while (headerBytes < header.Length
+            && (read = dibStream.Read(header, headerBytes, header.Length - headerBytes)) > 0)
+        {
+            headerBytes += read;
+        }
+
+        if (headerBytes == 0)
+        {
+            return ImageLoadError.None;
+        }
+
+        return ValidateDibHeader(header.AsSpan(0, headerBytes), totalBytes);
+    }
+
+    /// <summary>
     /// Copies any <see cref="BitmapSource"/> into an unfrozen BGRA32
     /// <see cref="WriteableBitmap"/> (the editor's source form: the magnifier
     /// and mosaic sampler read its back buffer directly).
@@ -368,6 +656,249 @@ public static class ImageFileLoader
 
         return bitmap;
     }
+
+    private static ImageLoadError ValidateDimensions(long pixelWidth, long pixelHeight)
+    {
+        if (pixelWidth <= 0 || pixelHeight <= 0)
+        {
+            return ImageLoadError.Unsupported;
+        }
+
+        // Edge caps are checked first (short-circuit), so the product below
+        // only runs when both edges are <= MaxImageEdge and cannot overflow.
+        if (pixelWidth > MaxImageEdge || pixelHeight > MaxImageEdge
+            || pixelWidth * pixelHeight > MaxImagePixels)
+        {
+            return ImageLoadError.TooLarge;
+        }
+
+        return ImageLoadError.None;
+    }
+
+    private static bool TryParsePngDimensions(ReadOnlySpan<byte> header, out long pixelWidth, out long pixelHeight)
+    {
+        pixelWidth = 0;
+        pixelHeight = 0;
+
+        // Signature (8) + chunk length (4) + "IHDR" (4) + width/height (8).
+        // IHDR is always the first chunk and always 13 bytes of data.
+        if (header.Length < 24
+            || ReadUInt32BigEndian(header, 8) != 13
+            || header[12] != (byte)'I' || header[13] != (byte)'H'
+            || header[14] != (byte)'D' || header[15] != (byte)'R')
+        {
+            return false;
+        }
+
+        pixelWidth = ReadUInt32BigEndian(header, 16);
+        pixelHeight = ReadUInt32BigEndian(header, 20);
+        return pixelWidth > 0 && pixelHeight > 0;
+    }
+
+    private static bool TryParseJpegDimensions(ReadOnlySpan<byte> header, out long pixelWidth, out long pixelHeight)
+    {
+        pixelWidth = 0;
+        pixelHeight = 0;
+
+        // Walk marker segments past SOI (FF D8), skipping each segment by its
+        // declared length so marker-like bytes inside APPn payloads (e.g. an
+        // EXIF thumbnail) are never mistaken for the frame header.
+        int offset = 2;
+        while (offset + 1 < header.Length)
+        {
+            if (header[offset] != 0xFF)
+            {
+                return false;
+            }
+
+            // Skip 0xFF fill bytes before the marker code.
+            int markerOffset = offset + 1;
+            while (markerOffset < header.Length && header[markerOffset] == 0xFF)
+            {
+                markerOffset++;
+            }
+
+            if (markerOffset >= header.Length)
+            {
+                return false;
+            }
+
+            byte marker = header[markerOffset];
+            if (marker == 0x00 || marker == 0xD9 || marker == 0xDA)
+            {
+                // Stuffed byte, EOI, or SOS: entropy data follows and no SOF
+                // was seen, so there is no frame header to preflight.
+                return false;
+            }
+
+            if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8))
+            {
+                // TEM / RSTn / SOI carry no length field.
+                offset = markerOffset + 1;
+                continue;
+            }
+
+            if (markerOffset + 2 >= header.Length)
+            {
+                return false;
+            }
+
+            int segmentLength = ReadUInt16BigEndian(header, markerOffset + 1);
+            if (segmentLength < 2)
+            {
+                return false;
+            }
+
+            // SOF0-SOF15 except DHT (C4), JPG (C8) and DAC (CC).
+            bool isStartOfFrame = marker >= 0xC0 && marker <= 0xCF
+                && marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
+            if (isStartOfFrame)
+            {
+                // Length (2) + precision (1) + height (2) + width (2) must
+                // fit in both the segment and the available bytes. A height
+                // of 0 means "defined by a later DNL segment" — not usable
+                // for preflight, so fall back to the decoder.
+                if (segmentLength < 7 || markerOffset + 7 >= header.Length)
+                {
+                    return false;
+                }
+
+                pixelHeight = ReadUInt16BigEndian(header, markerOffset + 4);
+                pixelWidth = ReadUInt16BigEndian(header, markerOffset + 6);
+                return pixelWidth > 0 && pixelHeight > 0;
+            }
+
+            offset = markerOffset + 1 + segmentLength;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseWebPDimensions(ReadOnlySpan<byte> header, out long pixelWidth, out long pixelHeight)
+    {
+        pixelWidth = 0;
+        pixelHeight = 0;
+
+        // RIFF header (12) + chunk FourCC (4) + chunk size (4). The first
+        // chunk is VP8X (extended), VP8L (lossless) or "VP8 " (lossy).
+        if (header.Length < 20)
+        {
+            return false;
+        }
+
+        uint chunkSize = ReadUInt32LittleEndian(header, 16);
+        if (FourCcEquals(header, "VP8X"))
+        {
+            // Flags/reserved (4) + canvas width-1 and height-1 as LE24.
+            if (chunkSize < 10 || header.Length < 30)
+            {
+                return false;
+            }
+
+            pixelWidth = ReadUInt24LittleEndian(header, 24) + 1L;
+            pixelHeight = ReadUInt24LittleEndian(header, 27) + 1L;
+            return true;
+        }
+
+        if (FourCcEquals(header, "VP8L"))
+        {
+            // Signature byte 0x2F, then width-1 and height-1 as packed
+            // 14-bit little-endian fields.
+            if (chunkSize < 5 || header.Length < 25 || header[20] != 0x2F)
+            {
+                return false;
+            }
+
+            uint bits = ReadUInt32LittleEndian(header, 21);
+            pixelWidth = (bits & 0x3FFF) + 1L;
+            pixelHeight = ((bits >> 14) & 0x3FFF) + 1L;
+            return true;
+        }
+
+        if (FourCcEquals(header, "VP8 "))
+        {
+            // Frame tag (3, bit 0 = 0 for a keyframe) + start code
+            // 9D 01 2A + scale/width and scale/height as LE16 whose low
+            // 14 bits are the dimensions.
+            if (chunkSize < 10 || header.Length < 30
+                || (header[20] & 0x01) != 0
+                || header[23] != 0x9D || header[24] != 0x01 || header[25] != 0x2A)
+            {
+                return false;
+            }
+
+            pixelWidth = ReadUInt16LittleEndian(header, 26) & 0x3FFF;
+            pixelHeight = ReadUInt16LittleEndian(header, 28) & 0x3FFF;
+            return pixelWidth > 0 && pixelHeight > 0;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseBmpDimensions(ReadOnlySpan<byte> header, out long pixelWidth, out long pixelHeight)
+    {
+        pixelWidth = 0;
+        pixelHeight = 0;
+
+        // File header (14) + DIB header size (4). BITMAPCOREHEADER (12)
+        // stores 16-bit dimensions; every later header (16-byte OS/2 2.x
+        // through 124-byte BITMAPV5HEADER) stores 32-bit width/height at
+        // the same offsets, with a negative height marking top-down rows.
+        if (header.Length < 18)
+        {
+            return false;
+        }
+
+        uint dibHeaderSize = ReadUInt32LittleEndian(header, 14);
+        if (dibHeaderSize == 12)
+        {
+            if (header.Length < 22)
+            {
+                return false;
+            }
+
+            pixelWidth = ReadUInt16LittleEndian(header, 18);
+            pixelHeight = ReadUInt16LittleEndian(header, 20);
+            return pixelWidth > 0 && pixelHeight > 0;
+        }
+
+        if (dibHeaderSize < 16 || header.Length < 26)
+        {
+            return false;
+        }
+
+        int width = (int)ReadUInt32LittleEndian(header, 18);
+        long height = (int)ReadUInt32LittleEndian(header, 22);
+        if (width <= 0 || height == 0)
+        {
+            return false;
+        }
+
+        pixelWidth = width;
+        pixelHeight = height < 0 ? -height : height;
+        return true;
+    }
+
+    private static bool FourCcEquals(ReadOnlySpan<byte> header, string fourCc)
+        => header[12] == (byte)fourCc[0] && header[13] == (byte)fourCc[1]
+            && header[14] == (byte)fourCc[2] && header[15] == (byte)fourCc[3];
+
+    private static ushort ReadUInt16BigEndian(ReadOnlySpan<byte> bytes, int offset)
+        => (ushort)((bytes[offset] << 8) | bytes[offset + 1]);
+
+    private static uint ReadUInt32BigEndian(ReadOnlySpan<byte> bytes, int offset)
+        => ((uint)bytes[offset] << 24) | ((uint)bytes[offset + 1] << 16)
+            | ((uint)bytes[offset + 2] << 8) | bytes[offset + 3];
+
+    private static ushort ReadUInt16LittleEndian(ReadOnlySpan<byte> bytes, int offset)
+        => (ushort)(bytes[offset] | (bytes[offset + 1] << 8));
+
+    private static int ReadUInt24LittleEndian(ReadOnlySpan<byte> bytes, int offset)
+        => bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16);
+
+    private static uint ReadUInt32LittleEndian(ReadOnlySpan<byte> bytes, int offset)
+        => bytes[offset] | ((uint)bytes[offset + 1] << 8)
+            | ((uint)bytes[offset + 2] << 16) | ((uint)bytes[offset + 3] << 24);
 
     private static WriteableBitmap Freeze(WriteableBitmap bitmap)
     {

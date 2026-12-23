@@ -185,7 +185,7 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
     /// </summary>
     public void Dispose()
     {
-        _ = DisposeAsync();
+        Community.PowerToys.Run.Plugin.Snip.SafeFireAndForget.Run(() => DisposeAsync().AsTask(), "TranslatorService.DisposeAsync", typeof(TranslatorService));
     }
 
     public ValueTask DisposeAsync()

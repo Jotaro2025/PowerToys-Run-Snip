@@ -138,7 +138,9 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
         }
         $allowed = $false
         if ($_.PSIsContainer) {
-            $allowed = ($allowedDirs -contains $_.Name) -or ($_.Name -match '^[a-z]{2,3}-[A-Za-z]{2,4}$')
+            # Culture pattern identical to scripts/pack-release.sh/.ps1;
+            # -cmatch because -match is case-insensitive.
+            $allowed = ($allowedDirs -contains $_.Name) -or ($_.Name -cmatch '^[a-z]{2,3}-([A-Z][a-z]{3}|[A-Z]{2}|[0-9]{3})(-([A-Z]{2}|[0-9]{3}))?$')
         }
         else {
             foreach ($pattern in $allowedFilePatterns) {
@@ -164,6 +166,7 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
             "Images/Snip.dark.png",
             "Images/Snip.light.png",
             "Microsoft.ML.OnnxRuntime.dll",
+            "Sdcb.SimdPaddleOCR.dll",
             "ZstdSharp.dll",
             "zh-CN/Community.PowerToys.Run.Plugin.Snip.resources.dll")) {
         Assert-Exists $To $rel
@@ -178,17 +181,48 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
     if (-not ($nativeCandidates | Where-Object { Test-Path (Join-Path $To $_) })) {
         throw "Self-check failed: $To is missing native onnxruntime.dll (looked for: $($nativeCandidates -join ', '))"
     }
+    # A RID publish must not carry the other architecture's native: it
+    # would mean the publish was not actually RID-scoped.
+    $otherArch = if ($Arch -eq "x64") { "arm64" } else { "x64" }
+    if (Test-Path (Join-Path $To "runtimes/win-$otherArch/native/onnxruntime.dll")) {
+        throw "Self-check failed: $To contains win-$otherArch native onnxruntime.dll in a win-$Arch installer"
+    }
 
-    # deps.json must at least parse and name the ONNX runtime dependency.
+    # Required NuGet libraries: deps.json must list each one and every
+    # managed runtime asset it names must actually be staged (catches a
+    # missing Sdcb.SimdPaddleOCR.dll / ChineseV6Tiny model assembly without
+    # guessing file names). Keep the list identical in
+    # scripts/pack-release.sh/.ps1.
     $deps = Get-Content -Raw -Path (Join-Path $To "Community.PowerToys.Run.Plugin.Snip.deps.json") | ConvertFrom-Json
-    if (-not $deps.libraries -or -not ($deps.libraries.PSObject.Properties.Name -match '^Microsoft\.ML\.OnnxRuntime/')) {
-        throw "Self-check failed: deps.json does not list Microsoft.ML.OnnxRuntime"
+    foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "ZstdSharp.Port")) {
+        $libKeys = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$libName/*" })
+        if ($libKeys.Count -eq 0) {
+            throw "Self-check failed: deps.json does not list $libName"
+        }
+        $assets = @()
+        foreach ($target in $deps.targets.PSObject.Properties.Value) {
+            foreach ($libKey in $libKeys) {
+                $entry = $target.PSObject.Properties[$libKey].Value
+                if ($entry -and $entry.runtime) {
+                    $assets += $entry.runtime.PSObject.Properties.Name
+                }
+            }
+        }
+        if ($assets.Count -eq 0) {
+            throw "Self-check failed: deps.json lists no runtime asset for $libName"
+        }
+        foreach ($asset in $assets) {
+            $assetName = Split-Path $asset -Leaf
+            if (-not (Test-Path (Join-Path $To $assetName))) {
+                throw "Self-check failed: $libName runtime asset $asset not staged in $To"
+            }
+        }
     }
 
     # Removed engines must not sneak back in via a stale build directory
     # (-SkipBuild reuse): HyMT / Tencent translators and WeChat OCR are gone.
     # (A stale wco_data folder already fails the staging whitelist above.)
-    foreach ($stale in @("Sdcb.HyMT2Sharp.dll", "WeChatOcr.dll")) {
+    foreach ($stale in @("Sdcb.HyMT2Sharp.dll", "WeChatOcr.dll", "wco_data")) {
         if (Test-Path (Join-Path $To $stale)) {
             throw "Self-check failed: $To still contains removed dependency $stale (stale build output?)"
         }

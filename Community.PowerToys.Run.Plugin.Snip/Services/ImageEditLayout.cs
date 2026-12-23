@@ -13,7 +13,10 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// shown at most 1:1 with physical pixels (never upscaled), and shrunk to fit
 /// when larger than the viewport. The editor selection starts as the whole
 /// image rect, so confirm/copy/save/OCR/translate/pin operate on the full
-/// original resolution even when the preview is scaled down.
+/// original resolution even when the preview is scaled down. For extreme
+/// aspect ratios the short display edge may be below 1 DIP; it is never
+/// clamped per-axis, because both axes share one source-pixels-per-DIP
+/// scale and a clamp would silently crop the long axis on export.
 /// </summary>
 public static class ImageEditLayout
 {
@@ -56,9 +59,9 @@ public static class ImageEditLayout
             throw new ArgumentOutOfRangeException(nameof(imagePixelHeight));
         }
 
-        double dpi = windowDpiScale > 0 ? windowDpiScale : 1.0;
-        double viewportW = Math.Max(1, viewportDipWidth);
-        double viewportH = Math.Max(1, viewportDipHeight);
+        double dpi = double.IsFinite(windowDpiScale) && windowDpiScale > 0 ? windowDpiScale : 1.0;
+        double viewportW = double.IsFinite(viewportDipWidth) ? Math.Max(1, viewportDipWidth) : 1;
+        double viewportH = double.IsFinite(viewportDipHeight) ? Math.Max(1, viewportDipHeight) : 1;
 
         // Natural size: one image pixel per physical screen pixel.
         double naturalW = imagePixelWidth / dpi;
@@ -69,8 +72,17 @@ public static class ImageEditLayout
 
         // Shrink to fit, never upscale past 1:1 physical pixels.
         double fit = Math.Min(1.0, Math.Min(availableW / naturalW, availableH / naturalH));
-        double displayW = Math.Max(1, naturalW * fit);
-        double displayH = Math.Max(1, naturalH * fit);
+
+        // Do NOT clamp either display edge up to 1 DIP independently. The
+        // editor maps both axes through the single SourcePixelsPerDip scale,
+        // so an extreme aspect ratio (e.g. 30x32767, whose fitted width is
+        // ~0.88 DIP) would decouple the axes: clamping the width to 1 DIP
+        // makes the scale 30 px/DIP, and the 960-DIP height then exports
+        // only 28800 of the 32767 source rows. A sub-DIP short edge is
+        // barely visible, but the initial full-image selection (and every
+        // annotation / crop mapping) stays exact on both axes.
+        double displayW = naturalW * fit;
+        double displayH = naturalH * fit;
 
         double x = Math.Max(0, (viewportW - displayW) / 2);
         double y = TopMarginDip + Math.Max(0, (availableH - displayH) / 2);
@@ -80,7 +92,11 @@ public static class ImageEditLayout
         }
 
         var rect = new Rect(x, y, displayW, displayH);
-        double pixelsPerDip = imagePixelWidth / displayW;
+
+        // Derive the scale from the fit factor, not from one axis: by
+        // construction displayW * pixelsPerDip == imagePixelWidth AND
+        // displayH * pixelsPerDip == imagePixelHeight, for any aspect ratio.
+        double pixelsPerDip = dpi / fit;
         return (rect, pixelsPerDip);
     }
 

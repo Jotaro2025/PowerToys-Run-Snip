@@ -21,17 +21,18 @@ using Wox.Plugin.Logger;
 namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 /// <summary>
-/// Screenshot-history window: recent confirmed/saved/copied images with
-/// thumbnails, each reopenable in the editor or copyable / savable / pinnable /
-/// deletable without re-capturing. Thumbnails are decrypted in memory only —
-/// no plaintext image files are written for display. Dropping an image file
-/// onto the window opens it in the editor.
+/// Screenshot-history window: recent captures (recording is opt-in and only
+/// fresh captures are recorded) with thumbnails, each reopenable in the
+/// editor or copyable / savable / pinnable / deletable without
+/// re-capturing. Thumbnails are decrypted in memory only — no plaintext
+/// image files are written for display. Dropping an image file onto the
+/// window opens it in the editor; editing it does not add it to history.
 /// </summary>
 public sealed class ScreenshotHistoryWindow : Window
 {
     private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
-    private readonly SnipSettings _settings;
-    private readonly Action<string, string> _notify;
+    private SnipSettings _settings;
+    private Action<string, string> _notify;
     private readonly StackPanel _list = new StackPanel();
     private readonly TextBlock _status = new TextBlock();
     private int _refreshGeneration;
@@ -65,10 +66,7 @@ public sealed class ScreenshotHistoryWindow : Window
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var clearAll = _theme.CreateSecondaryButton(Properties.Resources.history_clear_all);
         clearAll.Click += (_, _) =>
-        {
-            ScreenshotHistoryStore.Default.Clear();
-            SafeFireAndForget.Run(() => RefreshAsync(), "ScreenshotHistoryWindow.RefreshAsync (clear)", typeof(ScreenshotHistoryWindow));
-        };
+            SafeFireAndForget.Run(() => ClearAllAsync(), "ScreenshotHistoryWindow.ClearAllAsync", typeof(ScreenshotHistoryWindow));
         DockPanel.SetDock(clearAll, Dock.Right);
         header.Children.Add(clearAll);
         header.Children.Add(new TextBlock
@@ -107,12 +105,66 @@ public sealed class ScreenshotHistoryWindow : Window
             SafeFireAndForget.Run(() => RefreshAsync(), "ScreenshotHistoryWindow.RefreshAsync (activated)", typeof(ScreenshotHistoryWindow));
     }
 
+    /// <summary>
+    /// Refreshes the settings/notify snapshot when the singleton window is
+    /// re-activated, so it never edits/reopens with the settings from its
+    /// first opening. Must run on the window's dispatcher.
+    /// </summary>
+    internal void UpdateSettings(SnipSettings settings, Action<string, string> notify)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+        _settings = settings.Clone();
+        _notify = notify;
+        SafeFireAndForget.Run(
+            () => RefreshAsync(),
+            "ScreenshotHistoryWindow.RefreshAsync (re-activated)",
+            typeof(ScreenshotHistoryWindow));
+    }
+
+    // Store mutations take a cross-process lock with a bounded wait; run
+    // them off the UI thread so a slow peer cannot freeze the window.
+    // Clearing is irreversible (the encrypted entries are deleted), so it
+    // asks first — a stray click on "Clear all" must not wipe the history.
+    // The settings-page clear entry lives in SnipSettingsWindow.Tabs
+    // (another group's file) and still needs the same confirmation there.
+    private async Task ClearAllAsync()
+    {
+        var answer = MessageBox.Show(
+            this,
+            $"{Properties.Resources.settings_history_clear}?",
+            Properties.Resources.history_window_title,
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        await Task.Run(() => ScreenshotHistoryStore.Default.Clear()).ConfigureAwait(true);
+        await RefreshAsync().ConfigureAwait(true);
+    }
+
+    private async Task DeleteEntryAsync(ScreenshotHistoryEntry entry)
+    {
+        await Task.Run(() => ScreenshotHistoryStore.Default.Delete(entry.Id)).ConfigureAwait(true);
+        await RefreshAsync().ConfigureAwait(true);
+    }
+
     private async Task RefreshAsync()
     {
         int generation = ++_refreshGeneration;
         var rows = await Task.Run(() =>
         {
             var store = ScreenshotHistoryStore.Default;
+
+            // Settle the legacy history-default migration so the status
+            // line reflects the resolved opt-in state, not a stale
+            // in-memory legacy default.
+            SnipSettingsPersister.MigrateLegacyHistoryDefault(
+                _settings,
+                () => store.Count > 0);
             return store.List()
                 .Select(entry => (Entry: entry, Thumbnail: DecodeThumbnail(store.GetThumbnailPng(entry.Id))))
                 .ToList();
@@ -208,11 +260,9 @@ public sealed class ScreenshotHistoryWindow : Window
         actions.Children.Add(ActionButton(
             Properties.Resources.history_action_pin,
             () => SafeFireAndForget.Run(() => PinEntryAsync(entry), "ScreenshotHistoryWindow.PinEntryAsync", typeof(ScreenshotHistoryWindow))));
-        actions.Children.Add(ActionButton(Properties.Resources.history_action_delete, () =>
-        {
-            ScreenshotHistoryStore.Default.Delete(entry.Id);
-            SafeFireAndForget.Run(() => RefreshAsync(), "ScreenshotHistoryWindow.RefreshAsync (delete)", typeof(ScreenshotHistoryWindow));
-        }));
+        actions.Children.Add(ActionButton(
+            Properties.Resources.history_action_delete,
+            () => SafeFireAndForget.Run(() => DeleteEntryAsync(entry), "ScreenshotHistoryWindow.DeleteEntryAsync", typeof(ScreenshotHistoryWindow))));
         Grid.SetColumn(actions, 2);
         grid.Children.Add(actions);
 
@@ -314,9 +364,30 @@ public sealed class ScreenshotHistoryWindow : Window
             return;
         }
 
-        var pin = new PinImageWindow(bitmap, _settings);
-        pin.Show();
-        pin.Activate();
+        // Synchronous window construction: guard it like the translate
+        // window's pin so a ctor/Show failure is logged + notified instead
+        // of escaping as an unhandled Dispatcher exception.
+        PinImageWindow? pin = null;
+        try
+        {
+            pin = new PinImageWindow(bitmap, _settings);
+            pin.Show();
+            pin.Activate();
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip history pin failed: {ex.Message}", ex, GetType());
+            try
+            {
+                pin?.Close();
+            }
+            catch
+            {
+                // Half-shown window refusing to close: keep the original failure.
+            }
+
+            _notify(Properties.Resources.msg_failed, ex.Message);
+        }
     }
 
     /// <summary>Decrypts and decodes the original image off the UI thread.</summary>
@@ -344,6 +415,8 @@ public sealed class ScreenshotHistoryWindow : Window
         return bitmap;
     }
 
+    // Clipboard/file/history labels only occur on entries recorded by older
+    // versions; new recordings are always captures.
     private static string OriginLabel(ImageEditOrigin origin) => origin switch
     {
         ImageEditOrigin.Clipboard => Properties.Resources.history_source_clipboard,

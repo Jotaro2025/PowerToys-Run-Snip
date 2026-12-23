@@ -80,6 +80,7 @@ public sealed partial class SnipWindow
                 Annotations = _annoCanvas.Items.ToArray(),
                 Result = built.Value.Bitmap,
                 PngBytes = built.Value.Png,
+                UnbeautifiedPngBytes = built.Value.UnbeautifiedPng,
             };
             Close();
         }
@@ -111,6 +112,7 @@ public sealed partial class SnipWindow
                 Annotations = _annoCanvas.Items.ToArray(),
                 Result = built.Value.Bitmap,
                 PngBytes = built.Value.Png,
+                UnbeautifiedPngBytes = built.Value.UnbeautifiedPng,
             };
         }
         catch (Exception ex)

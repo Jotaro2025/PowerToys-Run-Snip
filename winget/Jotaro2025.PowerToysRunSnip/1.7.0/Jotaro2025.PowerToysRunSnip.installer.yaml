@@ -11,8 +11,6 @@ InstallModes:
   - silent
   - silentWithProgress
 UpgradeBehavior: install
-Commands:
-  - snip
 Dependencies:
   PackageDependencies:
     - PackageIdentifier: Microsoft.PowerToys

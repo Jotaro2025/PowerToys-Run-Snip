@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
@@ -62,6 +63,19 @@ public static class SnipController
     // Created/closed on the host dispatcher (or snip STA headless fallback);
     // read on whichever dispatcher ShowTextTranslateWindowCore runs on.
     private static volatile TextTranslateWindow? _textTranslateWindow;
+
+    // Created/closed on the host dispatcher (or snip STA headless
+    // fallback); singleton like _textTranslateWindow so repeated
+    // "snip history" triggers activate the open window instead of
+    // stacking duplicates that each refresh/decrypt thumbnails.
+    private static volatile ScreenshotHistoryWindow? _historyWindow;
+
+    // Screenshot-history bookkeeping (Interlocked 0/1): whether the legacy
+    // history-default migration has been given a chance to run this
+    // process, and the last HistoryEnabled value a kept capture observed,
+    // so an on->off transition invalidates recordings still queued.
+    private static int _historyMigrationChecked;
+    private static int _historyWasEnabled;
 
     /// <summary>
     /// Kicks off a screenshot. Returns immediately; <paramref name="notify"/> is
@@ -247,6 +261,30 @@ public static class SnipController
         try
         {
             UiLanguageHelper.Apply(settings.UiLanguage);
+
+            var existing = _historyWindow;
+            if (existing != null)
+            {
+                if (!existing.Dispatcher.CheckAccess())
+                {
+                    // Created on the other dispatcher (host vs headless STA
+                    // fallback): re-check on its own dispatcher, where
+                    // reading IsLoaded is legal.
+                    existing.Dispatcher.BeginInvoke(
+                        new Action(() => ActivateExistingHistoryWindow(existing, settings, notify)),
+                        DispatcherPriority.Normal);
+                    return;
+                }
+
+                if (existing.IsLoaded)
+                {
+                    ActivateExistingHistoryWindow(existing, settings, notify);
+                    return;
+                }
+
+                // Stale reference (closed without clearing): replace below.
+            }
+
             var window = new ScreenshotHistoryWindow(settings, notify);
             if (setOwner)
             {
@@ -257,12 +295,57 @@ public static class SnipController
                 }
             }
 
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_historyWindow, window))
+                {
+                    _historyWindow = null;
+                }
+            };
+            _historyWindow = window;
             window.Show();
             window.Activate();
         }
         catch (Exception ex)
         {
             Log.Exception($"Snip history window failed: {ex.Message}", ex, typeof(SnipController));
+        }
+    }
+
+    /// <summary>
+    /// Activates the already-open history window. Must run on that
+    /// window's dispatcher; refreshes its settings snapshot first.
+    /// </summary>
+    private static void ActivateExistingHistoryWindow(
+        ScreenshotHistoryWindow window,
+        SnipSettings settings,
+        Action<string, string> notify)
+    {
+        try
+        {
+            if (!window.IsLoaded)
+            {
+                if (ReferenceEquals(_historyWindow, window))
+                {
+                    _historyWindow = null;
+                }
+
+                ShowHistoryWindow(settings, notify);
+                return;
+            }
+
+            window.UpdateSettings(settings, notify);
+            if (window.WindowState == System.Windows.WindowState.Minimized)
+            {
+                window.WindowState = System.Windows.WindowState.Normal;
+            }
+
+            window.Activate();
+            window.Focus();
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip history window activate failed: {ex.Message}", ex, typeof(SnipController));
         }
     }
 
@@ -323,12 +406,22 @@ public static class SnipController
         }
     }
 
+    /// <summary>
+    /// Opens the clipboard image in the editor. Only the clipboard
+    /// <em>reads</em> run on this STA (the clipboard API requires it);
+    /// every decode — PNG payload, raw DIB, copied file — runs on the
+    /// thread pool, so a large clipboard image cannot freeze the STA
+    /// (and with it the hotkey pump / overlay) while it decodes. The
+    /// await continuations return to the STA for the next read / the
+    /// editor. Preference order matches the old loader: PNG payload
+    /// (lossless, keeps alpha), then the standard bitmap, then the
+    /// first supported image in a copied file list.
+    /// </summary>
     private static async Task RunClipboardImageEditAsync(SnipSettings settings, Action<string, string> notify)
     {
         try
         {
-            // Clipboard access must stay on this STA thread.
-            var (bitmap, error, fromFile) = ImageFileLoader.LoadClipboard();
+            var (bitmap, error, fromFile) = await LoadClipboardImageAsync().ConfigureAwait(true);
             if (bitmap == null)
             {
                 notify(ImageLoadErrorMessage(error), string.Empty);
@@ -346,6 +439,329 @@ public static class SnipController
             Log.Exception($"Snip clipboard image edit failed: {ex.Message}", ex, typeof(SnipController));
             notify(Properties.Resources.msg_failed, ex.Message);
         }
+    }
+
+    private static async Task<(System.Windows.Media.Imaging.WriteableBitmap? Bitmap, ImageLoadError Error, bool FromFile)>
+        LoadClipboardImageAsync()
+    {
+        try
+        {
+            // 1) PNG payload: copy the bytes on the STA, decode off it.
+            var pngRead = ReadClipboardStreamOnSta("PNG");
+            if (pngRead.Error == ImageLoadError.TooLarge)
+            {
+                return (null, ImageLoadError.TooLarge, false);
+            }
+
+            if (pngRead.Bytes is { Length: > 0 } png
+                && ImageFileLoader.DetectFormat(png) == DetectedImageFormat.Png)
+            {
+                var (bitmap, error) = await Task.Run(() => ImageFileLoader.DecodeBytes(png))
+                    .ConfigureAwait(true);
+                if (bitmap != null)
+                {
+                    return (bitmap, ImageLoadError.None, false);
+                }
+
+                if (error == ImageLoadError.TooLarge)
+                {
+                    return (null, error, false);
+                }
+
+                // Undecodable PNG payload: fall through to the bitmap.
+            }
+
+            // 2) Standard bitmap as raw CF_DIB bytes: wrap as BMP and
+            // decode off the STA. The byte cap now applies here too —
+            // the old GetImage() path materialized the bitmap before any
+            // size was visible.
+            var dibRead = ReadClipboardStreamOnSta(System.Windows.DataFormats.Dib);
+            if (dibRead.Error == ImageLoadError.TooLarge)
+            {
+                return (null, ImageLoadError.TooLarge, false);
+            }
+
+            if (dibRead.Bytes is { Length: > 0 } dib)
+            {
+                var (bitmap, error) = await Task.Run(() =>
+                {
+                    byte[]? bmp = WrapClipboardDibAsBmp(dib);
+                    return bmp == null
+                        ? ((System.Windows.Media.Imaging.WriteableBitmap?)null, ImageLoadError.Unsupported)
+                        : ImageFileLoader.DecodeBytes(bmp);
+                }).ConfigureAwait(true);
+                if (bitmap != null)
+                {
+                    return (bitmap, ImageLoadError.None, false);
+                }
+
+                if (error == ImageLoadError.TooLarge)
+                {
+                    return (null, error, false);
+                }
+
+                // Raw DIB unusable (exotic header): fall through to the
+                // WPF bitmap read below, then to a copied file.
+            }
+
+            // 3) Fallback bitmap read for clipboards with no usable raw
+            // payload (e.g. CF_BITMAP only). Reading/freezing stays on
+            // the STA; the BGRA conversion copy runs off it.
+            var frozen = ReadClipboardBitmapOnSta(out var bitmapError);
+            if (bitmapError == ImageLoadError.TooLarge)
+            {
+                return (null, ImageLoadError.TooLarge, false);
+            }
+
+            if (frozen != null)
+            {
+                var converted = await Task.Run(() =>
+                {
+                    var editor = ImageFileLoader.ToEditorBitmap(frozen);
+                    if (editor.CanFreeze)
+                    {
+                        editor.Freeze();
+                    }
+
+                    return editor;
+                }).ConfigureAwait(true);
+                return (converted, ImageLoadError.None, false);
+            }
+
+            // 4) Copied file list: read the paths on the STA, decode the
+            // file off it (same as the open-file path).
+            string? file = ReadClipboardImageFileOnSta();
+            if (file != null)
+            {
+                var (bitmap, error) = await Task.Run(() => ImageFileLoader.LoadFile(file))
+                    .ConfigureAwait(true);
+                return (bitmap, error, true);
+            }
+
+            return (null, ImageLoadError.NoClipboardImage, false);
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException
+            or InvalidOperationException)
+        {
+            // Clipboard locked by another process or unavailable.
+            Log.Warn($"Snip clipboard image load failed: {ex.Message}", typeof(SnipController));
+            return (null, ImageLoadError.NoClipboardImage, false);
+        }
+    }
+
+    /// <summary>
+    /// Copies one clipboard stream format's bytes. STA only. A payload
+    /// over the editor byte cap reports <see cref="ImageLoadError.TooLarge"/>
+    /// without copying it into a second unbounded buffer.
+    /// </summary>
+    private static (byte[]? Bytes, ImageLoadError Error) ReadClipboardStreamOnSta(string format)
+    {
+        System.Windows.IDataObject? data = System.Windows.Clipboard.GetDataObject();
+        if (data == null || !data.GetDataPresent(format))
+        {
+            return (null, ImageLoadError.None);
+        }
+
+        object? payload = data.GetData(format);
+        return payload switch
+        {
+            byte[] bytes => ImageFileLoader.ValidateByteCount(bytes.Length) == ImageLoadError.TooLarge
+                ? (null, ImageLoadError.TooLarge)
+                : (bytes, ImageLoadError.None),
+            Stream stream => ReadStreamCapped(stream, ImageFileLoader.MaxImageFileBytes),
+            _ => (null, ImageLoadError.None),
+        };
+    }
+
+    /// <summary>Reads a stream fully, refusing more than <paramref name="cap"/> bytes.</summary>
+    internal static (byte[]? Bytes, ImageLoadError Error) ReadStreamCapped(Stream stream, long cap)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        if (stream.CanSeek)
+        {
+            if (stream.Length > cap)
+            {
+                return (null, ImageLoadError.TooLarge);
+            }
+
+            // Clipboard streams are not guaranteed to be rewound; the old
+            // ToArray() read ignored Position, so do the same.
+            stream.Position = 0;
+        }
+
+        using var copy = new MemoryStream();
+        byte[] buffer = new byte[81920];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (copy.Length + read > cap)
+            {
+                return (null, ImageLoadError.TooLarge);
+            }
+
+            copy.Write(buffer, 0, read);
+        }
+
+        return (copy.ToArray(), ImageLoadError.None);
+    }
+
+    /// <summary>
+    /// WPF bitmap fallback read. STA only; returns a frozen bitmap (safe
+    /// to convert on a background thread) or null when the clipboard
+    /// holds no bitmap. Over-cap dimensions report TooLarge.
+    /// </summary>
+    private static System.Windows.Media.Imaging.BitmapSource? ReadClipboardBitmapOnSta(
+        out ImageLoadError error)
+    {
+        error = ImageLoadError.None;
+        if (!System.Windows.Clipboard.ContainsImage())
+        {
+            return null;
+        }
+
+        var image = System.Windows.Clipboard.GetImage();
+        if (image == null)
+        {
+            return null;
+        }
+
+        error = ImageFileLoader.ValidateDimensions(image.PixelWidth, image.PixelHeight);
+        if (error != ImageLoadError.None)
+        {
+            return null;
+        }
+
+        if (!image.IsFrozen)
+        {
+            if (image.CanFreeze)
+            {
+                image.Freeze();
+            }
+            else
+            {
+                var clone = image.Clone();
+                clone.Freeze();
+                image = clone;
+            }
+        }
+
+        return image;
+    }
+
+    /// <summary>First supported image path in a copied file list, if any. STA only.</summary>
+    private static string? ReadClipboardImageFileOnSta()
+    {
+        System.Windows.IDataObject? data = System.Windows.Clipboard.GetDataObject();
+        if (data != null
+            && data.GetDataPresent(System.Windows.DataFormats.FileDrop)
+            && data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
+        {
+            foreach (string file in files)
+            {
+                if (ImageFileLoader.IsSupportedExtension(file))
+                {
+                    return file;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Wraps raw CF_DIB bytes (BITMAPINFOHEADER / BITMAPCOREHEADER +
+    /// optional color table/masks + pixels) in a BMP file header so the
+    /// regular BMP decoder can read them off the STA. Returns null for a
+    /// truncated or implausible header; the caller then falls back to
+    /// the WPF bitmap read. Pure byte logic, unit-tested.
+    /// </summary>
+    internal static byte[]? WrapClipboardDibAsBmp(ReadOnlySpan<byte> dib)
+    {
+        if (dib.Length < 12)
+        {
+            return null;
+        }
+
+        uint headerSize = ReadUInt32(dib, 0);
+        long pixelOffset;
+        if (headerSize == 12)
+        {
+            // BITMAPCOREHEADER: u16 width/height/planes/bitCount, color
+            // table entries are 3 bytes (RGBTRIPLE).
+            int width = ReadUInt16(dib, 4);
+            int height = ReadUInt16(dib, 6);
+            int bitCount = ReadUInt16(dib, 10);
+            if (width == 0 || height == 0)
+            {
+                return null;
+            }
+
+            long colors = bitCount <= 8 ? 1L << bitCount : 0;
+            pixelOffset = 14 + headerSize + (colors * 3);
+        }
+        else if (headerSize >= 40)
+        {
+            if (dib.Length < 40)
+            {
+                return null;
+            }
+
+            int width = ReadInt32(dib, 4);
+            int height = ReadInt32(dib, 8);
+            int bitCount = ReadUInt16(dib, 14);
+            uint compression = ReadUInt32(dib, 16);
+            uint colorsUsed = ReadUInt32(dib, 32);
+            if (width == 0 || height == 0 || bitCount == 0)
+            {
+                return null;
+            }
+
+            long colors = colorsUsed > 0
+                ? colorsUsed
+                : bitCount <= 8 ? 1L << bitCount : 0;
+
+            // BI_BITFIELDS masks sit between a 40-byte header and the
+            // color table; V4/V5 headers carry the masks inside.
+            long masks = compression == 3 && headerSize == 40 ? 12 : 0;
+            pixelOffset = 14 + headerSize + masks + (colors * 4);
+        }
+        else
+        {
+            return null;
+        }
+
+        if (pixelOffset < 14 + headerSize || pixelOffset > 14L + dib.Length)
+        {
+            return null;
+        }
+
+        var bmp = new byte[14 + dib.Length];
+        bmp[0] = (byte)'B';
+        bmp[1] = (byte)'M';
+        WriteUInt32(bmp, 2, (uint)bmp.Length);
+        WriteUInt32(bmp, 10, (uint)pixelOffset);
+        dib.CopyTo(bmp.AsSpan(14));
+        return bmp;
+    }
+
+    private static ushort ReadUInt16(ReadOnlySpan<byte> bytes, int offset)
+        => (ushort)(bytes[offset] | (bytes[offset + 1] << 8));
+
+    private static uint ReadUInt32(ReadOnlySpan<byte> bytes, int offset)
+        => (uint)(bytes[offset]
+            | (bytes[offset + 1] << 8)
+            | (bytes[offset + 2] << 16)
+            | (bytes[offset + 3] << 24));
+
+    private static int ReadInt32(ReadOnlySpan<byte> bytes, int offset)
+        => unchecked((int)ReadUInt32(bytes, offset));
+
+    private static void WriteUInt32(byte[] bytes, int offset, uint value)
+    {
+        bytes[offset] = (byte)value;
+        bytes[offset + 1] = (byte)(value >> 8);
+        bytes[offset + 2] = (byte)(value >> 16);
+        bytes[offset + 3] = (byte)(value >> 24);
     }
 
     private static async Task RunImageFileEditAsync(SnipSettings settings, Action<string, string> notify, string? path)
@@ -410,6 +826,9 @@ public static class SnipController
 
         // Unfrozen working copy owned by this STA (magnifier/mosaic read it).
         var bitmap = ImageFileLoader.ToEditorBitmap(frozenImage);
+        // History entries store the un-beautified original, so a reopened
+        // entry beautifies normally on re-confirm (once, with the current
+        // settings) exactly like a clipboard/file image — no exemption.
         await RunEditorAsync(
             bitmap,
             screen,
@@ -454,8 +873,20 @@ public static class SnipController
         EnsureUiDispatcher().BeginInvoke(action, DispatcherPriority.Normal);
     }
 
+    /// <summary>Bound for <see cref="InvokeOnUiThreadSync"/> (hotkey dispose).</summary>
+    internal static readonly TimeSpan InvokeSyncTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Bound for the STA teardown dispatch in <see cref="ShutdownUiThread"/>.</summary>
+    internal static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(5);
+
     /// <summary>
-    /// Runs <paramref name="action"/> synchronously on the dedicated STA UI dispatcher.
+    /// Runs <paramref name="action"/> synchronously on the dedicated STA UI dispatcher,
+    /// bounded by <see cref="InvokeSyncTimeout"/>: a wedged STA (long modal
+    /// loop, deadlock) must not hang the calling host thread forever —
+    /// Dispose is the caller, and it already has a fallback for failure.
+    /// Throws <see cref="TimeoutException"/> on timeout (the queued
+    /// operation is aborted when it has not started yet) and rethrows the
+    /// action's own exception unwrapped, like Dispatcher.Invoke did.
     /// </summary>
     public static void InvokeOnUiThreadSync(Action action)
     {
@@ -467,7 +898,76 @@ public static class SnipController
             return;
         }
 
-        dispatcher.Invoke(action, DispatcherPriority.Normal);
+        InvokeWithTimeout(dispatcher, action, DispatcherPriority.Normal, InvokeSyncTimeout, "InvokeOnUiThreadSync");
+    }
+
+    /// <summary>
+    /// Dispatcher.Invoke with a bound. The operation is queued with
+    /// InvokeAsync and waited on; on timeout it is aborted if it has not
+    /// started (so it cannot run later against a newer STA generation's
+    /// state), and a TimeoutException is thrown either way.
+    /// </summary>
+    private static void InvokeWithTimeout(
+        Dispatcher dispatcher,
+        Action action,
+        DispatcherPriority priority,
+        TimeSpan timeout,
+        string operationName)
+    {
+        if (dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        var operation = dispatcher.InvokeAsync(action, priority);
+        WaitForDispatcherOperation(operation.Task, timeout, operationName, () => operation.Abort());
+    }
+
+    /// <summary>
+    /// Waits for a dispatched operation, unwrapping its exception and
+    /// converting an overrun into a TimeoutException after invoking
+    /// <paramref name="abort"/> (best-effort cancellation of a
+    /// not-yet-started operation). Pure task logic, unit-tested.
+    /// </summary>
+    internal static void WaitForDispatcherOperation(
+        Task operation,
+        TimeSpan timeout,
+        string operationName,
+        Func<bool> abort)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(abort);
+        bool completed;
+        try
+        {
+            completed = operation.Wait(timeout);
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.Count == 1)
+        {
+            // Match Dispatcher.Invoke: surface the action's exception,
+            // not the task wrapper.
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo
+                .Capture(ex.InnerExceptions[0])
+                .Throw();
+        }
+
+        if (!completed)
+        {
+            bool aborted;
+            try
+            {
+                aborted = abort();
+            }
+            catch
+            {
+                aborted = false;
+            }
+
+            throw new TimeoutException(
+                $"Snip STA operation '{operationName}' did not complete within {timeout.TotalSeconds:F0} seconds"
+                + (aborted ? " (queued operation aborted)." : " (operation already running; not aborted)."));
+        }
     }
 
     /// <summary>
@@ -736,8 +1236,19 @@ public static class SnipController
             throw timeout;
         }
 
-        return _uiDispatcher
-            ?? throw new InvalidOperationException("Snip UI dispatcher shut down during startup.");
+        // Re-check after the wait: the dispatcher is published before
+        // ready.Set(), so a ShutdownUiThread racing the bootstrap can
+        // have started (or finished) shutdown while we waited. Returning
+        // it would hand callers a dispatcher whose BeginInvoke throws —
+        // or worse, silently drops work — instead of failing fast here
+        // where every caller already handles bootstrap failure.
+        var dispatcher = _uiDispatcher;
+        if (dispatcher == null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+        {
+            throw new InvalidOperationException("Snip UI dispatcher shut down during startup.");
+        }
+
+        return dispatcher;
     }
 
     private static void StartUiThread(ManualResetEventSlim ready)
@@ -875,8 +1386,13 @@ public static class SnipController
                 return;
             }
 
-            // Tear down on the STA itself so Application/Dispatcher affinity holds.
-            dispatcher.Invoke(
+            // Tear down on the STA itself so Application/Dispatcher
+            // affinity holds, bounded so a wedged STA cannot hang Dispose
+            // forever. On timeout the finally below still retires this
+            // generation, so a later Init can start a fresh STA; the old
+            // background thread is abandoned, not joined.
+            InvokeWithTimeout(
+                dispatcher,
                 () =>
                 {
                     if (_ownsApplication && _snipApplication != null)
@@ -903,7 +1419,9 @@ public static class SnipController
                         Dispatcher.CurrentDispatcher.BeginInvokeShutdown(DispatcherPriority.Normal);
                     }
                 },
-                DispatcherPriority.Send);
+                DispatcherPriority.Send,
+                ShutdownTimeout,
+                "ShutdownUiThread");
         }
         catch (Exception ex)
         {
@@ -1115,7 +1633,14 @@ public static class SnipController
                 }
             }
 
-            await RunEditorAsync(bitmap, screen, monitors, settings, notify, initialSelection).ConfigureAwait(true);
+            await RunEditorAsync(
+                bitmap,
+                screen,
+                monitors,
+                settings,
+                notify,
+                initialSelection,
+                captureKind: kind).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -1132,6 +1657,7 @@ public static class SnipController
         Action<string, string> notify,
         System.Windows.Rect? initialSelection = null,
         ImageEditOrigin origin = ImageEditOrigin.Capture,
+        CaptureKind captureKind = CaptureKind.Region,
         System.Windows.Rect? imageRect = null,
         double sourcePixelsPerDip = 0)
     {
@@ -1171,12 +1697,15 @@ public static class SnipController
         }
 
         // Confirm / copy / save are the moments the user kept the image; those
-        // (and only those) enter the screenshot history. Cancel, OCR/translate
-        // peeks, pin-only sessions and GIF recordings do not.
+        // (and only those) enter the screenshot history, and only for fresh
+        // captures — clipboard images, opened files and reopened history
+        // entries are not recorded (RecordHistory enforces the origin).
+        // Cancel, OCR/translate peeks, pin-only sessions and GIF recordings
+        // do not.
         if (result.Outcome is EditOutcome.Confirmed or EditOutcome.Copied or EditOutcome.Saved)
         {
             RecordHistory(settings, result, origin);
-            if (origin == ImageEditOrigin.Capture)
+            if (ShouldRememberLastSelection(origin, captureKind))
             {
                 RememberLastSelection(window);
             }
@@ -1235,6 +1764,17 @@ public static class SnipController
     /// memory and (debounced) in the hidden LastSelection settings option so
     /// it survives a restart. Cancelled/image-edit sessions never reach here.
     /// </summary>
+    /// <summary>
+    /// Only a kept <em>region</em> capture updates "repeat last
+    /// selection". Full-screen / active-window captures also produce a
+    /// selection rect (the whole monitor / window), and remembering it
+    /// would silently replace the user's region with that — the next
+    /// repeat would pre-select the full screen instead of their region.
+    /// Image edits (clipboard / file / history) never count either.
+    /// </summary>
+    internal static bool ShouldRememberLastSelection(ImageEditOrigin origin, CaptureKind kind)
+        => origin == ImageEditOrigin.Capture && kind == CaptureKind.Region;
+
     private static void RememberLastSelection(SnipWindow window)
     {
         var info = window.PhysicalSelectionInfo;
@@ -1253,33 +1793,186 @@ public static class SnipController
     }
 
     /// <summary>
+    /// Picks the PNG screenshot history stores: the un-beautified original
+    /// when beautification was applied to the export, otherwise the export
+    /// PNG itself (already the original). Dimensions come from the
+    /// original's PNG header in the first case — the export bitmap's
+    /// dimensions include beautification padding and must not be recorded
+    /// for the original — and from the export bitmap in the second.
+    /// Returns <c>false</c> when the original's header cannot be parsed
+    /// (fail-closed: record nothing rather than the beautified image).
+    /// </summary>
+    internal static bool TryResolveHistoryImage(
+        byte[]? unbeautifiedPngBytes,
+        byte[] exportPngBytes,
+        int exportPixelWidth,
+        int exportPixelHeight,
+        out byte[] historyPngBytes,
+        out int pixelWidth,
+        out int pixelHeight)
+    {
+        ArgumentNullException.ThrowIfNull(exportPngBytes);
+        if (unbeautifiedPngBytes is { Length: > 0 })
+        {
+            historyPngBytes = unbeautifiedPngBytes;
+            if (ImageFileLoader.TryParseHeaderDimensions(
+                    unbeautifiedPngBytes,
+                    out long headerWidth,
+                    out long headerHeight)
+                && headerWidth <= int.MaxValue
+                && headerHeight <= int.MaxValue)
+            {
+                pixelWidth = (int)headerWidth;
+                pixelHeight = (int)headerHeight;
+                return true;
+            }
+
+            pixelWidth = 0;
+            pixelHeight = 0;
+            return false;
+        }
+
+        historyPngBytes = exportPngBytes;
+        pixelWidth = exportPixelWidth;
+        pixelHeight = exportPixelHeight;
+        return true;
+    }
+
+    /// <summary>
     /// Best-effort history recording off the STA: thumbnail + DPAPI encryption
     /// + file IO must never delay or fail the capture outcome. The PNG bytes
     /// are already encoded by the editor; the thumbnail is derived from them
-    /// on the thread pool.
+    /// on the thread pool. History stores the un-beautified original
+    /// (<see cref="EditResult.UnbeautifiedPngBytes"/> when beautification
+    /// was applied to the export), never the beautified output, so
+    /// reopening an entry beautifies it once instead of stacking frames.
     /// </summary>
+    /// <remarks>
+    /// Only fresh captures are recorded (clipboard / file / history-reopen
+    /// edits never are), and only when the user opted in. The store
+    /// generation is snapshot synchronously here, at confirm time, so a
+    /// clear/disable landing while the recording is queued makes the queued
+    /// task discard itself instead of writing the image back. The legacy
+    /// history-default migration also runs on this path (once per process
+    /// even when history is off, so its marker exists before any later
+    /// explicit opt-in; on every recording while on, so a stale in-memory
+    /// legacy <c>true</c> cannot keep recording).
+    /// </remarks>
     private static void RecordHistory(SnipSettings settings, EditResult result, ImageEditOrigin origin)
     {
-        if (settings == null || !settings.HistoryEnabled
+        if (settings == null
+            || !ScreenshotHistoryStore.IsRecordableOrigin(origin)
             || result.PngBytes == null || result.PngBytes.Length == 0
             || result.Result == null)
         {
             return;
         }
 
-        byte[] png = result.PngBytes;
-        int width = result.Result.PixelWidth;
-        int height = result.Result.PixelHeight;
+        if (!settings.HistoryEnabled)
+        {
+            if (Interlocked.Exchange(ref _historyWasEnabled, 0) == 1)
+            {
+                // Just turned off: recordings queued while it was on must
+                // not write after the opt-out.
+                ScreenshotHistoryStore.Default.InvalidatePendingAdds();
+            }
+
+            if (Interlocked.Exchange(ref _historyMigrationChecked, 1) == 0)
+            {
+                SafeFireAndForget.Run(
+                    () => Task.Run(() =>
+                    {
+                        try
+                        {
+                            bool enabled = SnipSettingsPersister.MigrateLegacyHistoryDefault(
+                                settings,
+                                () => ScreenshotHistoryStore.Default.Count > 0);
+                            Interlocked.Exchange(ref _historyWasEnabled, enabled ? 1 : 0);
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Warn($"Snip history default migration failed: {ex.Message}", typeof(SnipController));
+                        }
+                    }),
+                    "SnipController.RecordHistory (migration)",
+                    typeof(SnipController));
+            }
+
+            return;
+        }
+
+        Interlocked.Exchange(ref _historyWasEnabled, 1);
+        if (!TryResolveHistoryImage(
+                result.UnbeautifiedPngBytes,
+                result.PngBytes,
+                result.Result.PixelWidth,
+                result.Result.PixelHeight,
+                out byte[] png,
+                out int width,
+                out int height))
+        {
+            // The un-beautified original's header did not parse: skip
+            // recording rather than store the beautified export (or the
+            // original under the beautified dimensions).
+            Log.Warn(
+                "Snip history recording skipped: un-beautified original could not be measured.",
+                typeof(SnipController));
+            return;
+        }
+
+        long generation = ScreenshotHistoryStore.Default.SnapshotGeneration();
         SafeFireAndForget.Run(
             () => Task.Run(() =>
             {
                 try
                 {
+                    Interlocked.Exchange(ref _historyMigrationChecked, 1);
+                    if (!SnipSettingsPersister.MigrateLegacyHistoryDefault(
+                            settings,
+                            () => ScreenshotHistoryStore.Default.Count > 0))
+                    {
+                        Interlocked.Exchange(ref _historyWasEnabled, 0);
+                        return;
+                    }
+
+                    // Same pixel caps as the reopen path: an over-limit
+                    // capture (e.g. a >100 MP scrolling stitch) could never
+                    // be reopened from history, so it is not recorded
+                    // instead of becoming an unopenable entry. Checking
+                    // before decode also skips decoding it just to fail.
+                    if (!ScreenshotHistoryStore.IsWithinPixelLimits(width, height))
+                    {
+                        Log.Info(
+                            $"Snip history recording skipped: {width}x{height} exceeds the reopen pixel caps.",
+                            typeof(SnipController));
+                        return;
+                    }
+
                     var (decoded, _) = ImageFileLoader.DecodeBytes(png);
-                    byte[] thumbnail = decoded == null
-                        ? []
-                        : BitmapPreview.EncodeThumbnailPng(decoded);
-                    ScreenshotHistoryStore.Default.Add(png, thumbnail, width, height, origin);
+                    if (decoded == null)
+                    {
+                        Log.Warn(
+                            "Snip history recording skipped: capture could not be decoded for its thumbnail.",
+                            typeof(SnipController));
+                        return;
+                    }
+
+                    byte[] thumbnail = BitmapPreview.EncodeThumbnailPng(decoded);
+                    if (thumbnail.Length == 0)
+                    {
+                        Log.Warn(
+                            "Snip history recording skipped: thumbnail encoding produced no image.",
+                            typeof(SnipController));
+                        return;
+                    }
+
+                    ScreenshotHistoryStore.Default.Add(
+                        png,
+                        thumbnail,
+                        width,
+                        height,
+                        origin,
+                        expectedGeneration: generation);
                 }
                 catch (Exception ex)
                 {

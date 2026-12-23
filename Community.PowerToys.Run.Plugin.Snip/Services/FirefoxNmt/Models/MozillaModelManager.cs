@@ -9,12 +9,12 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FirefoxNmt.Converter;
 using ZstdSharp;
+using DownloadPathLock = Community.PowerToys.Run.Plugin.Snip.Services.DownloadPathLock;
 
 namespace FirefoxNmt.Models;
 
@@ -50,13 +50,29 @@ public sealed class MozillaModelManager : IDisposable
     /// </summary>
     private const long MaxDecompressedBytes = 512 * 1024 * 1024;
 
+    /// <summary>
+    /// Process-wide client for model downloads. Managers are created and
+    /// disposed per translator instance, so a per-manager HttpClient would
+    /// churn sockets (TIME_WAIT) and lose connection reuse across the
+    /// records fetch and the attachment downloads. The pooled handler
+    /// recycles connections periodically so DNS changes are still picked
+    /// up. Never disposed; injected clients (tests) stay caller-owned.
+    /// </summary>
+    private static readonly HttpClient SharedHttp = new(
+        new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+        })
+    {
+        Timeout = TimeSpan.FromMinutes(5),
+    };
+
     private readonly string _modelDir;
     private readonly string _configDir;
     private readonly bool _offline;
     private readonly HttpClient _http;
-    private readonly bool _ownsHttp;
     private readonly SemaphoreSlim _initLock = new(1, 1);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _pairLocks = new(StringComparer.OrdinalIgnoreCase);
     private List<RecordItem>? _records;
     private DateTime _recordsLoadedUtc = DateTime.MinValue;
 
@@ -79,8 +95,7 @@ public sealed class MozillaModelManager : IDisposable
         _modelDir = string.IsNullOrWhiteSpace(modelDir) ? Path.Combine(appData, "firefoxnmt", "models") : modelDir.Trim();
         _configDir = string.IsNullOrWhiteSpace(configDir) ? Path.Combine(appData, "firefoxnmt", "config") : configDir.Trim();
         _offline = offline;
-        _ownsHttp = httpClient is null;
-        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        _http = httpClient ?? SharedHttp;
     }
 
     public async Task<IReadOnlyList<RecordItem>> GetRecordsAsync(CancellationToken ct = default)
@@ -191,9 +206,33 @@ public sealed class MozillaModelManager : IDisposable
         string json = System.Text.Encoding.UTF8.GetString(buffer.ToArray());
         var records = ParseRecords(json);
 
-        string tmp = cachePath + ".tmp";
-        await File.WriteAllTextAsync(tmp, json, ct).ConfigureAwait(false);
-        File.Move(tmp, cachePath, overwrite: true);
+        // Unique temp name: registry fetches are not serialized across
+        // processes (or across language pairs), so a fixed ".tmp" name
+        // would let two fetchers overwrite each other's cache write.
+        string tmp = cachePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(tmp, json, ct).ConfigureAwait(false);
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Move(tmp, cachePath, overwrite: true);
+                    break;
+                }
+                catch (IOException) when (attempt < 4)
+                {
+                    // Another fetcher is replacing the cache right now;
+                    // both payloads are equivalent, so just retry briefly.
+                    await Task.Delay(50, ct).ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            TryDelete(tmp);
+        }
+
         _recordsLoadedUtc = DateTime.UtcNow;
         return records;
     }
@@ -261,8 +300,19 @@ public sealed class MozillaModelManager : IDisposable
         if (!Directory.Exists(pairDir))
             return false;
 
-        Directory.Delete(pairDir, recursive: true);
-        return true;
+        // Never delete under an in-flight Ensure (this or another process):
+        // report "not removed" instead of corrupting a download/conversion.
+        if (!DownloadPathLock.TryAcquire(pairDir, out IDisposable? lease))
+            return false;
+
+        using (lease)
+        {
+            if (!Directory.Exists(pairDir))
+                return false;
+
+            Directory.Delete(pairDir, recursive: true);
+            return true;
+        }
     }
 
     public async Task<bool> HasLanguagePairAsync(string fromLang, string toLang, CancellationToken ct = default)
@@ -288,14 +338,19 @@ public sealed class MozillaModelManager : IDisposable
 
         var active = pairRecords.Where(r => r.Version == latestVersion).ToList();
         string pairKey = $"{fromLang}_{toLang}";
-        var pairLock = _pairLocks.GetOrAdd(pairKey, _ => new SemaphoreSlim(1, 1));
-        await pairLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        string pairDir = Path.Combine(_modelDir, pairKey);
+
+        // Serialize the whole verify/download/convert transaction for this
+        // pair across manager instances and processes. Without this, two
+        // concurrent Ensures share the same ".tmp" names and can move a
+        // half-written file over a good one. Callers that wait here then
+        // re-verify on disk and normally find everything already installed.
+        using IDisposable pairLease = await DownloadPathLock.AcquireAsync(pairDir, ct).ConfigureAwait(false);
         {
-            string pairDir = Path.Combine(_modelDir, pairKey);
             Directory.CreateDirectory(pairDir);
 
             string? modelPath = null, srcVocab = null, trgVocab = null, lexPath = null;
+            string? modelSourceHash = null, lexSourceHash = null;
             bool rebuildOnnx = false;
 
             foreach (var item in active)
@@ -335,11 +390,11 @@ public sealed class MozillaModelManager : IDisposable
 
                 switch (item.FileType)
                 {
-                    case "model": modelPath = destPath; break;
+                    case "model": modelPath = destPath; modelSourceHash = item.DecompressedHash; break;
                     case "vocab": srcVocab ??= destPath; trgVocab ??= destPath; break;
                     case "srcvocab": srcVocab = destPath; break;
                     case "trgvocab": trgVocab = destPath; break;
-                    case "lex": lexPath = destPath; break;
+                    case "lex": lexPath = destPath; lexSourceHash = item.DecompressedHash; break;
                 }
             }
 
@@ -347,20 +402,147 @@ public sealed class MozillaModelManager : IDisposable
                 throw new InvalidDataException($"Incomplete model files for {fromLang}->{toLang}.");
 
             string onnxPath = Path.Combine(pairDir, "model.onnx");
-            if (rebuildOnnx || !File.Exists(onnxPath))
+            string metadataPath = onnxPath + OnnxMetadataSuffix;
+
+            // The converted model is re-verified like every downloaded
+            // file, not trusted for merely existing: its SHA-256/size and
+            // the registry hashes of the sources it was converted from are
+            // recorded at conversion time (see OnnxMetadata) and checked
+            // here, under the pair lock, before the path is handed to the
+            // ONNX runtime. Anything else — tampered, truncated, converted
+            // from superseded sources, or a legacy install with no recorded
+            // hash — is deleted and re-converted from the sources verified
+            // above. Re-conversion is local (no download, works offline),
+            // so legacy installs pay one conversion instead of having
+            // their existing file blessed sight-unseen (TOFU), which would
+            // permanently enshrine a pre-existing corruption/tampering.
+            var decision = rebuildOnnx
+                ? OnnxIntegrityDecision.SourceChanged
+                : await EvaluateOnnxAsync(onnxPath, metadataPath, modelSourceHash, lexSourceHash, ct)
+                    .ConfigureAwait(false);
+            if (decision != OnnxIntegrityDecision.UseExisting)
             {
+                TryDelete(onnxPath);
+                TryDelete(metadataPath);
+
                 var release = ReleaseReader.Read(modelPath);
                 byte[] onnxBytes = OnnxGraphBuilder.Build(release, QuantizationMode.QAll, shortlist: lexPath is not null);
+                var metadata = new OnnxMetadata
+                {
+                    FormatVersion = OnnxMetadata.CurrentFormatVersion,
+                    ConverterVersion = OnnxMetadata.CurrentConverterVersion,
+                    Sha256 = Convert.ToHexStringLower(SHA256.HashData(onnxBytes)),
+                    Size = onnxBytes.LongLength,
+                    ModelSourceHash = modelSourceHash,
+                    LexSourceHash = lexSourceHash,
+                };
+
                 string tmpOnnx = onnxPath + ".tmp";
                 await File.WriteAllBytesAsync(tmpOnnx, onnxBytes, ct).ConfigureAwait(false);
                 File.Move(tmpOnnx, onnxPath, overwrite: true);
+
+                // Metadata last: a crash between the two moves leaves an
+                // unrecorded model.onnx, which the next Ensure re-converts
+                // rather than trusts.
+                string tmpMetadata = metadataPath + ".tmp";
+                await File.WriteAllTextAsync(tmpMetadata, SerializeOnnxMetadata(metadata), ct).ConfigureAwait(false);
+                File.Move(tmpMetadata, metadataPath, overwrite: true);
             }
 
             return new ModelPaths(pairDir, onnxPath, srcVocab, trgVocab, lexPath);
         }
-        finally
+    }
+
+    /// <summary>Suffix of the sidecar recording model.onnx integrity metadata.</summary>
+    internal const string OnnxMetadataSuffix = ".metadata.json";
+
+    /// <summary>
+    /// Reads the recorded metadata (if any) and hashes the existing
+    /// model.onnx when its size matches, then decides whether it may be
+    /// used. Size is checked first so a truncated/replaced file is
+    /// rejected without hashing it.
+    /// </summary>
+    private static async Task<OnnxIntegrityDecision> EvaluateOnnxAsync(
+        string onnxPath, string metadataPath, string? modelSourceHash, string? lexSourceHash, CancellationToken ct)
+    {
+        if (!File.Exists(onnxPath))
+            return OnnxIntegrityDecision.Missing;
+
+        OnnxMetadata? metadata = null;
+        if (File.Exists(metadataPath))
         {
-            pairLock.Release();
+            try
+            {
+                metadata = TryParseOnnxMetadata(await File.ReadAllTextAsync(metadataPath, ct).ConfigureAwait(false));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                metadata = null;
+            }
+        }
+
+        long actualSize = new FileInfo(onnxPath).Length;
+        string? actualHash = metadata is not null && metadata.Size == actualSize
+            ? await HashFileAsync(onnxPath, ct).ConfigureAwait(false)
+            : null;
+        return EvaluateOnnxIntegrity(
+            onnxExists: true, metadata, actualSize, actualHash, modelSourceHash, lexSourceHash);
+    }
+
+    /// <summary>Pure integrity decision for an existing model.onnx; see <see cref="OnnxMetadata"/>.</summary>
+    internal static OnnxIntegrityDecision EvaluateOnnxIntegrity(
+        bool onnxExists,
+        OnnxMetadata? metadata,
+        long actualSize,
+        string? actualHash,
+        string? modelSourceHash,
+        string? lexSourceHash)
+    {
+        if (!onnxExists)
+            return OnnxIntegrityDecision.Missing;
+
+        // No (readable, current-format) record: legacy install or a crash
+        // mid-conversion. Never bless the file as-is; re-convert.
+        if (metadata is null
+            || metadata.FormatVersion != OnnxMetadata.CurrentFormatVersion
+            || metadata.ConverterVersion != OnnxMetadata.CurrentConverterVersion
+            || !IsSha256Hex(metadata.Sha256)
+            || metadata.Size <= 0)
+        {
+            return OnnxIntegrityDecision.Unrecorded;
+        }
+
+        if (!string.Equals(metadata.ModelSourceHash, modelSourceHash, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(metadata.LexSourceHash, lexSourceHash, StringComparison.OrdinalIgnoreCase))
+        {
+            return OnnxIntegrityDecision.SourceChanged;
+        }
+
+        if (metadata.Size != actualSize
+            || actualHash is null
+            || !string.Equals(metadata.Sha256, actualHash, StringComparison.OrdinalIgnoreCase))
+        {
+            return OnnxIntegrityDecision.Mismatch;
+        }
+
+        return OnnxIntegrityDecision.UseExisting;
+    }
+
+    private static bool IsSha256Hex(string? value)
+        => value is { Length: 64 } && value.All(Uri.IsHexDigit);
+
+    internal static string SerializeOnnxMetadata(OnnxMetadata metadata)
+        => JsonSerializer.Serialize(metadata);
+
+    internal static OnnxMetadata? TryParseOnnxMetadata(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<OnnxMetadata>(json);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
@@ -473,11 +655,9 @@ public sealed class MozillaModelManager : IDisposable
     public void Dispose()
     {
         _initLock.Dispose();
-        foreach (var pairLock in _pairLocks.Values)
-            pairLock.Dispose();
-        _pairLocks.Clear();
-        if (_ownsHttp)
-            _http.Dispose();
+
+        // _http is either the process-wide SharedHttp or a caller-injected
+        // client; neither is owned by this manager, so neither is disposed.
     }
 
     private static List<RecordItem> ParseRecords(string json)
@@ -510,6 +690,59 @@ public sealed class RecordItem
     [JsonPropertyName("targetLanguage")] public string TargetLanguage { get; set; } = string.Empty;
     [JsonPropertyName("decompressedHash")] public string? DecompressedHash { get; set; }
     [JsonPropertyName("attachment")] public AttachmentInfo Attachment { get; set; } = new();
+}
+
+/// <summary>Whether an existing model.onnx may be used, and if not, why.</summary>
+internal enum OnnxIntegrityDecision
+{
+    /// <summary>Recorded hash/size and source hashes all match.</summary>
+    UseExisting,
+
+    /// <summary>No model.onnx on disk.</summary>
+    Missing,
+
+    /// <summary>
+    /// No usable integrity record (legacy install, corrupt sidecar, or a
+    /// crash mid-conversion). The file is re-converted, never trusted
+    /// as-is.
+    /// </summary>
+    Unrecorded,
+
+    /// <summary>Converted from different source files than the registry now pins.</summary>
+    SourceChanged,
+
+    /// <summary>Size or SHA-256 differs from the recorded conversion output.</summary>
+    Mismatch,
+}
+
+/// <summary>
+/// Integrity record for the locally converted model.onnx, stored in the
+/// <c>model.onnx.metadata.json</c> sidecar next to it. The downloaded
+/// sources are pinned by Mozilla's registry hashes; this record extends
+/// that chain to the conversion product by binding its SHA-256/size to
+/// the registry hashes of the exact sources it was converted from, so a
+/// tampered, truncated, or stale model.onnx is detected on the next
+/// Ensure and re-converted from verified sources. (It is an integrity
+/// check, not a signature: someone who can rewrite both files in the
+/// user's profile can rewrite the record too.)
+/// </summary>
+internal sealed class OnnxMetadata
+{
+    internal const int CurrentFormatVersion = 1;
+
+    /// <summary>Bump when the converter output changes incompatibly, to force one re-conversion.</summary>
+    internal const int CurrentConverterVersion = 1;
+
+    public int FormatVersion { get; set; }
+    public int ConverterVersion { get; set; }
+    public string Sha256 { get; set; } = string.Empty;
+    public long Size { get; set; }
+
+    /// <summary>Registry decompressedHash of the model source file used.</summary>
+    public string? ModelSourceHash { get; set; }
+
+    /// <summary>Registry decompressedHash of the lex/shortlist source, if any.</summary>
+    public string? LexSourceHash { get; set; }
 }
 
 public sealed class AttachmentInfo

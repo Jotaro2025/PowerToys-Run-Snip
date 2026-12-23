@@ -324,37 +324,10 @@
     <value>Image translate failed:</value>
   </data>
   <data name="tr_err_provider_off" xml:space="preserve">
-    <value>Image translate is off. Open PowerToys settings → PowerToys Run → Snip and choose a translator (HTTP or HyMT2Sharp).</value>
+    <value>Image translate is off. Open PowerToys settings → PowerToys Run → Snip and enable the Firefox NMT translator.</value>
   </data>
   <data name="tr_err_no_language" xml:space="preserve">
     <value>Please set a target language in the Snip plugin settings.</value>
-  </data>
-  <data name="tr_err_http_url" xml:space="preserve">
-    <value>Please set a valid HTTP Base URL (e.g. http://127.0.0.1:8080/v1) in the Snip plugin settings.</value>
-  </data>
-  <data name="tr_err_http_model" xml:space="preserve">
-    <value>Please set the HTTP model name in the Snip plugin settings.</value>
-  </data>
-  <data name="tr_err_http" xml:space="preserve">
-    <value>HTTP translator error:</value>
-  </data>
-  <data name="tr_err_http_empty" xml:space="preserve">
-    <value>The HTTP translator returned an empty response.</value>
-  </data>
-  <data name="tr_err_http_too_large" xml:space="preserve">
-    <value>The HTTP translator response exceeds the 4 MiB limit.</value>
-  </data>
-  <data name="tr_err_gguf_path" xml:space="preserve">
-    <value>Please set the HyMT2Sharp GGUF file path in the Snip plugin settings.</value>
-  </data>
-  <data name="tr_err_gguf_missing" xml:space="preserve">
-    <value>HyMT2Sharp GGUF file not found:</value>
-  </data>
-  <data name="tr_err_hymt_load" xml:space="preserve">
-    <value>Failed to load HyMT2Sharp model:</value>
-  </data>
-  <data name="tr_err_hymt_failed" xml:space="preserve">
-    <value>HyMT2Sharp translation failed:</value>
   </data>
   <data name="opt_tr_provider_label" xml:space="preserve">
     <value>Image translator</value>
@@ -364,12 +337,6 @@
   </data>
   <data name="opt_tr_provider_off" xml:space="preserve">
     <value>Off</value>
-  </data>
-  <data name="opt_tr_provider_http" xml:space="preserve">
-    <value>HTTP (OpenAI-compatible)</value>
-  </data>
-  <data name="opt_tr_provider_hymt" xml:space="preserve">
-    <value>HyMT2Sharp (local GGUF)</value>
   </data>
   <data name="opt_ocr_backend_label" xml:space="preserve">
     <value>PaddleOCR compute backend</value>
@@ -417,13 +384,13 @@
     <value>Preload translation model</value>
   </data>
   <data name="opt_prewarm_translator_desc" xml:space="preserve">
-    <value>Starts loading the in-process HyMT GGUF as soon as the Image translate window opens, in parallel with OCR, instead of waiting for the first translation request. Saves roughly the model load time on the first capture; HTTP/Tencent providers need no preload.</value>
+    <value>Starts loading the in-process Firefox NMT model as soon as the Image translate window opens, in parallel with OCR, instead of waiting for the first translation request. Only applies when the language pack is already downloaded.</value>
   </data>
   <data name="opt_local_api_enabled_label" xml:space="preserve">
     <value>Local translation API</value>
   </data>
   <data name="opt_local_api_enabled_desc" xml:space="preserve">
-    <value>Expose the in-process HyMT2Sharp model on 127.0.0.1 for browser extensions. Requires the HyMT2Sharp translator provider and a bearer token.</value>
+    <value>Expose the in-process Firefox NMT model on 127.0.0.1 for browser extensions. Requires the Firefox NMT translator and a bearer token.</value>
   </data>
   <data name="opt_local_api_port_label" xml:space="preserve">
     <value>Local API port</value>
@@ -444,13 +411,10 @@
     <value>Allowed origins</value>
   </data>
   <data name="opt_local_api_origins_desc" xml:space="preserve">
-    <value>Comma-separated CORS origins, e.g. chrome-extension://&lt;id&gt;. Empty = any origin; the token is still required.</value>
+    <value>Comma-separated CORS origins, e.g. chrome-extension://&lt;id&gt;. Empty = only loopback origins get CORS headers; browser-extension origins must be listed explicitly. The token is still required.</value>
   </data>
   <data name="local_api_err_provider" xml:space="preserve">
-    <value>The local API requires the HyMT2Sharp translator provider.</value>
-  </data>
-  <data name="local_api_err_model" xml:space="preserve">
-    <value>Hy-MT2 GGUF not found; select or download a model in settings.</value>
+    <value>The local API requires the Firefox NMT translator.</value>
   </data>
   <data name="settings_local_api_section" xml:space="preserve">
     <value>Local translation API</value>
@@ -470,112 +434,7 @@
   <data name="settings_local_api_status_disabled" xml:space="preserve">
     <value>Disabled</value>
   </data>
-  <data name="opt_tr_http_url_label" xml:space="preserve">
-    <value>HTTP · Base URL</value>
-  </data>
-  <data name="opt_tr_http_url_desc" xml:space="preserve">
-    <value>OpenAI-compatible API root, e.g. http://127.0.0.1:8080/v1</value>
-  </data>
-  <data name="opt_tr_http_key_label" xml:space="preserve">
-    <value>HTTP · API key (optional)</value>
-  </data>
-  <data name="settings_http_key_show" xml:space="preserve">
-    <value>Show</value>
-  </data>
-  <data name="settings_http_key_hide" xml:space="preserve">
-    <value>Hide</value>
-  </data>
-  <data name="opt_tr_http_key_desc" xml:space="preserve">
-    <value>Sent as Bearer when set. Leave empty to keep the saved key; clear the key in the Snip settings window. Never shows DPAPI ciphertext here.</value>
-  </data>
-  <data name="opt_tr_http_key_placeholder" xml:space="preserve">
-    <value>Leave empty to keep the saved key</value>
-  </data>
-  <data name="opt_tr_http_model_label" xml:space="preserve">
-    <value>HTTP · Model name</value>
-  </data>
-  <data name="opt_tr_http_model_desc" xml:space="preserve">
-    <value>Model field in the chat completions request.</value>
-  </data>
-  <data name="opt_tr_hymt_path_label" xml:space="preserve">
-    <value>HyMT · GGUF path</value>
-  </data>
-  <data name="opt_tr_hymt_path_desc" xml:space="preserve">
-    <value>Path to Hy-MT2 GGUF (2Bit recommended). Leave empty to use the LocalAppData cache after download. Weights are not shipped with the plugin.</value>
-  </data>
-  <data name="opt_tr_hymt_backend_label" xml:space="preserve">
-    <value>HyMT · Backend</value>
-  </data>
-  <data name="opt_tr_hymt_backend_desc" xml:space="preserve">
-    <value>Auto picks Metal → Vulkan → CPU. Vulkan needs ~4 GB VRAM. It accelerates prompt processing (prefill); per-token decode is memory-bound and may not be faster than CPU, so screenshot translation (decode-dominated) often sees only a small gain.</value>
-  </data>
-  <data name="opt_tr_hymt_backend_auto" xml:space="preserve">
-    <value>Auto</value>
-  </data>
-  <data name="opt_tr_hymt_backend_cpu" xml:space="preserve">
-    <value>CPU</value>
-  </data>
-  <data name="opt_tr_hymt_backend_vulkan" xml:space="preserve">
-    <value>Vulkan</value>
-  </data>
-  <data name="opt_tr_hymt_download_label" xml:space="preserve">
-    <value>HyMT · Download recommended 2Bit model now</value>
-  </data>
-  <data name="opt_tr_hymt_download_desc" xml:space="preserve">
-    <value>One-shot action: check this box and click Save to start downloading Hy-MT2-1.8B-2Bit.gguf (~573 MB, Apache-2.0) into LocalAppData (ModelScope first, then hf-mirror / Hugging Face) and fill the GGUF path. Incomplete downloads resume on retry. The checkbox does not stay enabled. Skips if the cache already looks valid. Weights are not shipped with the plugin.</value>
-  </data>
-  <data name="opt_tr_hymt_custom_url_label" xml:space="preserve">
-    <value>HyMT · Custom GGUF download URL (optional)</value>
-  </data>
-  <data name="opt_tr_hymt_custom_url_desc" xml:space="preserve">
-    <value>HTTPS URL tried before ModelScope / hf-mirror / Hugging Face when downloading the recommended 2Bit GGUF. Leave empty for the default China-friendly chain. Size and SHA checks still apply.</value>
-  </data>
-    <data name="tr_download_title" xml:space="preserve">
-    <value>Download Hy-MT2 model</value>
-  </data>
-  <data name="tr_download_body" xml:space="preserve">
-    <value>Downloading the recommended Hy-MT2 2Bit GGUF (~573 MB) into the local cache. Primary source: ModelScope (魔搭); fallbacks: hf-mirror, Hugging Face. Please keep this window open.</value>
-  </data>
-  <data name="tr_download_starting" xml:space="preserve">
-    <value>Starting download…</value>
-  </data>
-  <data name="tr_download_progress" xml:space="preserve">
-    <value>[{2}] Downloaded {0} MB / {1} MB</value>
-  </data>
-  <data name="tr_download_progress_unknown" xml:space="preserve">
-    <value>[{1}] Downloaded {0} MB…</value>
-  </data>
-  <data name="tr_download_done" xml:space="preserve">
-    <value>Download complete. GGUF path has been set.</value>
-  </data>
-  <data name="tr_download_cancel" xml:space="preserve">
-    <value>Cancel</value>
-  </data>
-  <data name="tr_download_prompt" xml:space="preserve">
-    <value>HyMT2Sharp needs a local GGUF file (~573 MB). Download the recommended Hy-MT2 2Bit model now? (ModelScope first; hf-mirror / Hugging Face as fallback.)</value>
-  </data>
-  <data name="tr_download_settings_ok" xml:space="preserve">
-    <value>Hy-MT2 2Bit GGUF is ready:</value>
-  </data>
-  <data name="tr_err_download_network" xml:space="preserve">
-    <value>Download failed (network error):</value>
-  </data>
-  <data name="tr_err_download_disk_full" xml:space="preserve">
-    <value>Download failed: disk is full.</value>
-  </data>
-  <data name="tr_err_download_incomplete" xml:space="preserve">
-    <value>Download failed: incomplete file. Please try again.</value>
-  </data>
-  <data name="tr_err_download_sha_mismatch" xml:space="preserve">
-    <value>Download rejected: SHA-256 mismatch (file deleted). Got:</value>
-  </data>
-  <data name="tr_err_download_cancelled" xml:space="preserve">
-    <value>Download cancelled.</value>
-  </data>
-  <data name="tr_err_download_all_sources" xml:space="preserve">
-    <value>Download failed from all sources (ModelScope / hf-mirror / Hugging Face). Please check your network or try ModelScope (魔搭) manually.</value>
-  </data>
-  <data name="cmd_settings_title" xml:space="preserve">
+    <data name="cmd_settings_title" xml:space="preserve">
     <value>Settings</value>
   </data>
   <data name="cmd_settings_subtitle" xml:space="preserve">
@@ -640,9 +499,6 @@
   </data>
   <data name="settings_hotkey_disabled" xml:space="preserve">
     <value>All hotkeys disabled (default). Set one to trigger Snip without typing in Run.</value>
-  </data>
-  <data name="settings_hotkey_current" xml:space="preserve">
-    <value>Current: {0}</value>
   </data>
   <data name="settings_hotkey_need_modifier" xml:space="preserve">
     <value>Include at least one modifier (Ctrl / Alt / Shift / Win).</value>
@@ -738,24 +594,6 @@
   <data name="opt_scroll_maxtiles_desc" xml:space="preserve">
     <value>Stop after this many captured frames (10–500).</value>
   </data>
-  <data name="opt_unload_hymt_label" xml:space="preserve">
-    <value>Unload HyMT model from memory</value>
-  </data>
-  <data name="opt_unload_hymt_desc" xml:space="preserve">
-    <value>Check and save to free process-wide GGUF weights until next translate.</value>
-  </data>
-  <data name="opt_hymt_idle_unload_label" xml:space="preserve">
-    <value>HyMT idle auto-unload (minutes)</value>
-  </data>
-  <data name="opt_hymt_idle_unload_desc" xml:space="preserve">
-    <value>Free the cached GGUF after this many idle minutes; 0 = never (max 240).</value>
-  </data>
-  <data name="opt_unload_hymt_done" xml:space="preserve">
-    <value>HyMT model unloaded.</value>
-  </data>
-  <data name="settings_unload_hymt" xml:space="preserve">
-    <value>Unload model now</value>
-  </data>
   <data name="tr_cancel_busy" xml:space="preserve">
     <value>Cancel</value>
   </data>
@@ -837,39 +675,6 @@
   <data name="mosaic_effect_redact" xml:space="preserve">
     <value>Mosaic · Solid redact (click again for pixelate)</value>
   </data>
-  <data name="opt_tr_provider_tencent" xml:space="preserve">
-    <value>Tencent TMT (API key)</value>
-  </data>
-  <data name="opt_tr_tencent_id_label" xml:space="preserve">
-    <value>Tencent translate · SecretId</value>
-  </data>
-  <data name="opt_tr_tencent_id_desc" xml:space="preserve">
-    <value>Tencent Cloud API key pair (CAM console → API key management). The free tier covers 5M characters per month.</value>
-  </data>
-  <data name="opt_tr_tencent_key_label" xml:space="preserve">
-    <value>Tencent translate · SecretKey</value>
-  </data>
-  <data name="opt_tr_tencent_key_desc" xml:space="preserve">
-    <value>Stored encrypted with Windows DPAPI (current user).</value>
-  </data>
-  <data name="opt_tr_tencent_key_placeholder" xml:space="preserve">
-    <value>Leave empty to keep the saved key</value>
-  </data>
-  <data name="opt_tr_tencent_region_label" xml:space="preserve">
-    <value>Tencent translate · Region</value>
-  </data>
-  <data name="opt_tr_tencent_region_desc" xml:space="preserve">
-    <value>e.g. ap-guangzhou (default) or ap-beijing.</value>
-  </data>
-  <data name="tr_err_tencent" xml:space="preserve">
-    <value>Tencent translate error:</value>
-  </data>
-  <data name="tr_err_tencent_key" xml:space="preserve">
-    <value>Please set the Tencent Cloud SecretId and SecretKey in the Snip plugin settings.</value>
-  </data>
-  <data name="tr_err_tencent_lang" xml:space="preserve">
-    <value>Tencent TMT does not support this target language. Use zh, zh-TW, en, ja, ko, fr, de, es, it, pt, ru, tr, vi, th, id, ms, ar or hi.</value>
-  </data>
   <data name="settings_section_interface" xml:space="preserve">
     <value>Interface</value>
   </data>
@@ -905,27 +710,6 @@
   </data>
   <data name="gif_stop_strip_tip" xml:space="preserve">
     <value>Esc, Space or Stop saves the GIF. The recording also saves automatically at its limit.</value>
-  </data>
-  <data name="opt_tr_provider_bilibili" xml:space="preserve">
-    <value>Bilibili Free (Index-Translate)</value>
-  </data>
-  <data name="opt_tr_bilibili_model_label" xml:space="preserve">
-    <value>Bilibili · Model</value>
-  </data>
-  <data name="opt_tr_bilibili_model_desc" xml:space="preserve">
-    <value>Index-Translate model (e.g. Index-Translate-35B-A3B, Index-Translate-9B, Index-Translate-2B).</value>
-  </data>
-  <data name="opt_tr_direct_image_label" xml:space="preserve">
-    <value>Multimodal direct image translate (skip OCR)</value>
-  </data>
-  <data name="opt_tr_direct_image_desc" xml:space="preserve">
-    <value>Send screenshots directly to a vision-capable API (Bilibili / OpenAI) without local OCR; outputs copyable translated text instead of in-place image repainting.</value>
-  </data>
-  <data name="tr_busy_vision" xml:space="preserve">
-    <value>Translating image with vision model…</value>
-  </data>
-  <data name="tr_status_vision_done" xml:space="preserve">
-    <value>Image translated ({0})</value>
   </data>
   <data name="opt_tr_provider_firefox_nmt" xml:space="preserve">
     <value>Firefox NMT (Recommended · Fast Offline)</value>
@@ -1081,7 +865,7 @@
     <value>Token copied to clipboard.</value>
   </data>
   <data name="settings_local_api_copied_url" xml:space="preserve">
-    <value>Endpoint URL copied to clipboard.</value>
+    <value>Endpoint URL copied (no token included). Copy the token separately and send it as an Authorization: Bearer &lt;token&gt; header.</value>
   </data>
   <data name="cmd_clipboard_title" xml:space="preserve">
     <value>Edit Clipboard Image</value>
@@ -1120,16 +904,19 @@
     <value>Reopen recent screenshots to edit, copy, save, pin or delete (or type "snip history")</value>
   </data>
   <data name="opt_history_label" xml:space="preserve">
-    <value>Keep screenshot history</value>
+    <value>Keep screenshot history (off by default)</value>
   </data>
   <data name="opt_history_desc" xml:space="preserve">
-    <value>Confirmed, saved or copied images are kept locally (most recent 50, up to 200 MB) so they can be reopened and re-edited. Stored DPAPI-encrypted under LocalAppData only, never synced. Turning this off stops new recording; existing history stays until you clear it below.</value>
+    <value>Opt-in. When on, only screenshots you newly capture with Snip and confirm/save/copy are kept locally (most recent 50, up to 200 MB) so they can be reopened. Clipboard images, opened files and reopened history entries are not recorded. Images are DPAPI-encrypted under LocalAppData and never synced; DPAPI protects them from other Windows users and offline disk access, but any program running as your user can decrypt them. Turning this off stops new recording, including captures already queued; existing history stays until you clear it.</value>
   </data>
   <data name="settings_history_clear" xml:space="preserve">
     <value>Clear screenshot history</value>
   </data>
   <data name="settings_history_cleared" xml:space="preserve">
     <value>Screenshot history cleared.</value>
+  </data>
+  <data name="settings_history_clear_failed" xml:space="preserve">
+    <value>Could not clear screenshot history (another process may be using it). Nothing was deleted; please try again.</value>
   </data>
   <data name="settings_history_count" xml:space="preserve">
     <value>{0} screenshots in history.</value>
@@ -1138,10 +925,10 @@
     <value>Screenshot History</value>
   </data>
   <data name="history_empty" xml:space="preserve">
-    <value>No screenshots yet. Confirmed, saved or copied images will appear here.</value>
+    <value>No screenshots yet. Turn on screenshot history in settings; confirmed, saved or copied captures will appear here.</value>
   </data>
   <data name="history_disabled_hint" xml:space="preserve">
-    <value>Screenshot history is turned off in settings; existing entries are kept until cleared.</value>
+    <value>Screenshot history is off (opt-in in settings); existing entries are kept until cleared.</value>
   </data>
   <data name="history_clear_all" xml:space="preserve">
     <value>Clear all</value>
@@ -1225,7 +1012,7 @@
     <value>Save file name template</value>
   </data>
   <data name="opt_filename_template_desc" xml:space="preserve">
-    <value>Placeholders: {date} {time} {datetime} {ms} {width} {height} {seq} (or {seq:000}). Empty keeps snapshot_yyyyMMdd_HHmmss_fff. Invalid characters become _; name collisions get the next sequence/suffix and never overwrite.</value>
+    <value>Placeholders: {date} {time} {datetime} {ms} {width} {height} {seq} (or {seq:000}). Empty keeps snapshot_yyyyMMdd_HHmmss_fff. Invalid characters become _; name collisions get the next sequence/suffix and never overwrite. The preview always shows {seq} as 1; the saved file uses the first free sequence.</value>
   </data>
   <data name="opt_jpeg_quality_label" xml:space="preserve">
     <value>JPEG quality (1-100)</value>
@@ -1279,7 +1066,7 @@
     <value>Beautify exported image</value>
   </data>
   <data name="opt_beautify_desc" xml:space="preserve">
-    <value>Add padding, rounded corners and a shadow. Applies to confirm / copy / save (including auto-save and history); OCR, image translate and pinning keep exact pixels.</value>
+    <value>Add padding, rounded corners and a shadow. Applies to confirm / copy / save (including auto-save); screenshot history keeps the un-beautified original. OCR, image translate and pinning keep exact pixels.</value>
   </data>
   <data name="opt_beautify_padding_label" xml:space="preserve">
     <value>Beautify padding (px)</value>
@@ -1292,5 +1079,11 @@
   </data>
   <data name="opt_beautify_bg_label" xml:space="preserve">
     <value>Beautify background (#RRGGBB, empty = transparent)</value>
+  </data>
+  <data name="settings_local_api_auth_hint" xml:space="preserve">
+    <value>Auth: Authorization: Bearer &lt;token&gt; (header only, never in the URL)</value>
+  </data>
+  <data name="msg_beautify_failed_fallback" xml:space="preserve">
+    <value>Beautify failed, so the original image will be exported instead.</value>
   </data>
 </root>

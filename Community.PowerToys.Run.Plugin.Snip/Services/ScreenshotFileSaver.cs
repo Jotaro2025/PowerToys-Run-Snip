@@ -71,8 +71,12 @@ public static class ScreenshotFileSaver
 
     /// <summary>
     /// Suggested save-dialog file name from the user's template (empty =
-    /// historical name), sized by the final image dimensions. The sequence
-    /// placeholder previews as 1; auto-save probing picks the real value.
+    /// historical name), sized by the final image dimensions. This is a
+    /// preview/default only: <c>{seq}</c> is shown as 1 (or 001, …) and no
+    /// directory is probed, so the name actually saved may carry a higher
+    /// sequence when earlier ones are taken — auto-save probing
+    /// (<see cref="BuildUniquePath(string, string, int, int, string)"/>)
+    /// and the save dialog decide the final name.
     /// </summary>
     public static string BuildFileName(string? template, int width, int height, string extension = ".png")
     {
@@ -111,7 +115,10 @@ public static class ScreenshotFileSaver
     /// First free path in <paramref name="directory"/> for the template:
     /// with <c>{seq}</c> the smallest free sequence wins; without it a
     /// <c>_1</c>, <c>_2</c>, ... suffix is appended on collision, so an
-    /// existing file is never overwritten either way.
+    /// existing file is never overwritten either way. This is a probe, not
+    /// a reservation: another saver can take the returned name first, so
+    /// callers must open with <see cref="FileMode.CreateNew"/> and re-probe
+    /// on failure (as <see cref="SavePngAsync"/> does).
     /// </summary>
     public static string BuildUniquePath(string directory, string? template, int width, int height, string extension = ".png")
     {
@@ -177,12 +184,35 @@ public static class ScreenshotFileSaver
                 }
             }
 
-            var path = BuildUniquePath(directory, fileNameTemplate, width, height);
-            await using var fs = new FileStream(
-                path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-            await fs.WriteAsync(pngBytes).ConfigureAwait(false);
-            await fs.FlushAsync().ConfigureAwait(false);
-            return (true, path, null);
+            // BuildUniquePath probes with File.Exists, which races other
+            // savers (parallel captures, another process): the probed name
+            // can be taken before CreateNew runs. Retry with the next
+            // sequence/suffix instead of failing the save; only the
+            // CreateNew open is retried, so a mid-write failure (disk full,
+            // …) still reports immediately without leaving duplicates.
+            const int maxAttempts = 100;
+            for (int attempt = 1; ; attempt++)
+            {
+                var path = BuildUniquePath(directory, fileNameTemplate, width, height);
+                FileStream fs;
+                try
+                {
+                    fs = new FileStream(
+                        path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                }
+                catch (IOException) when (attempt < maxAttempts && File.Exists(path))
+                {
+                    continue;
+                }
+
+                await using (fs.ConfigureAwait(false))
+                {
+                    await fs.WriteAsync(pngBytes).ConfigureAwait(false);
+                    await fs.FlushAsync().ConfigureAwait(false);
+                }
+
+                return (true, path, null);
+            }
         }
         catch (UnauthorizedAccessException ex)
         {

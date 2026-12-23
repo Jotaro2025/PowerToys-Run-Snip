@@ -46,6 +46,20 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     // Created/disposed on the snip STA, read and cleared by Dispose.
     private volatile GlobalHotkeyService? _hotkeyService;
 
+    // Last binding set handed to the STA for registration, guarded by
+    // _hotkeyLock. UpdateSettings fires for unrelated changes too (every
+    // capture persists LastSelection, which re-enters UpdateSettings), so
+    // an unchanged set must not unregister/re-register all six hotkeys —
+    // nor re-notify a persistent conflict. Cleared on Dispose so a
+    // Dispose -> Init cycle registers afresh.
+    private readonly object _hotkeyLock = new();
+    private IReadOnlyDictionary<HotkeyAction, string>? _registeredHotkeyBindings;
+    private readonly HotkeyFailureNotifier _hotkeyFailureNotifier = new();
+
+    // One-shot legacy screenshot-history default migration, run on the
+    // first UpdateSettings (see Main.Settings.cs).
+    private int _historyMigrationDone;
+
     // Read by Query/Result.Action/hotkey callbacks on arbitrary threads.
     private volatile bool _disposed;
 
@@ -610,7 +624,7 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             SnipVerbose.ScrollLogging = _settings.VerboseScrollLogging;
             ApplyHotkeyRegistration();
             UpdateChecker.MaybeStart(_settings.CheckForUpdates, UpdateChecker.DefaultReleasesApi, Notify);
-            LocalTranslationApi.Apply(_settings);
+            LocalTranslationApi.TryApplyUnlessStopped(_settings);
         });
     }
 
@@ -624,6 +638,19 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
         // Snapshot the bindings for the STA closure; press callbacks clone
         // settings again at press time so they always use current values.
         var bindings = HotkeyBindings.FromSettings(_settings.Clone());
+        lock (_hotkeyLock)
+        {
+            if (HotkeyBindings.AreEqual(_registeredHotkeyBindings, bindings))
+            {
+                return;
+            }
+
+            // Optimistic commit: concurrent UpdateSettings calls with the
+            // same set coalesce into this one dispatch. Rolled back below
+            // if the dispatch itself fails, so the next update retries.
+            _registeredHotkeyBindings = bindings;
+        }
+
         try
         {
             // Register on the dedicated STA UI thread so the message-only HWND has a pump.
@@ -633,6 +660,11 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                 // service (and possibly a fresh STA) past shutdown.
                 if (_disposed)
                 {
+                    lock (_hotkeyLock)
+                    {
+                        _registeredHotkeyBindings = null;
+                    }
+
                     return;
                 }
 
@@ -651,20 +683,32 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                     var failures = hotkeyService.TryRegisterAll(
                         bindings,
                         action => () => OnHotkeyAction(action));
-                    if (failures.Count > 0)
+                    var freshFailures = _hotkeyFailureNotifier.FilterNew(failures);
+                    if (freshFailures.Count > 0)
                     {
                         Notify(
                             Properties.Resources.hotkey_register_failed,
                             string.Join(
                                 "\n",
-                                failures.Select(f =>
+                                freshFailures.Select(f =>
                                     $"{HotkeyBindings.Label(f.Action)} ({f.Hotkey}): {f.Error}")));
                     }
                 }
                 catch (Exception ex)
                 {
                     Log.Exception($"Snip hotkey register failed: {ex.Message}", ex, GetType());
-                    Notify(Properties.Resources.hotkey_register_failed, ex.Message);
+                    lock (_hotkeyLock)
+                    {
+                        // Registration did not complete: forget the cached
+                        // set so the next UpdateSettings retries instead of
+                        // assuming these bindings are live.
+                        _registeredHotkeyBindings = null;
+                    }
+
+                    if (_hotkeyFailureNotifier.ShouldReportBatchError(ex.Message))
+                    {
+                        Notify(Properties.Resources.hotkey_register_failed, ex.Message);
+                    }
                 }
             });
         }
@@ -673,7 +717,15 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             // EnsureUiDispatcher timeout / dispatcher already shut down: do not
             // let STA bootstrap failure bubble into Init/UpdateSettings.
             Log.Exception($"Snip hotkey register dispatch failed: {ex.Message}", ex, GetType());
-            Notify(Properties.Resources.hotkey_register_failed, ex.Message);
+            lock (_hotkeyLock)
+            {
+                _registeredHotkeyBindings = null;
+            }
+
+            if (_hotkeyFailureNotifier.ShouldReportBatchError(ex.Message))
+            {
+                Notify(Properties.Resources.hotkey_register_failed, ex.Message);
+            }
         }
     }
 
@@ -757,6 +809,12 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
 
             // DisposeLifetimeAsync cancels synchronously before its first
             // await, so the startup task observes cancellation immediately.
+            lock (_hotkeyLock)
+            {
+                _registeredHotkeyBindings = null;
+            }
+
+            _hotkeyFailureNotifier.Reset();
             SafeFireAndForget.Run(
                 () => DisposeLifetimeAsync(lifetimeCts, startupTask),
                 "Main.DisposeLifetimeAsync",

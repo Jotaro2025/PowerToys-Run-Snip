@@ -4,6 +4,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 
 using Community.PowerToys.Run.Plugin.Snip.Services;
@@ -113,6 +114,24 @@ public class ScreenshotFileSaverTests
 
         Assert.IsTrue(ok, error);
         Assert.AreEqual(_tempDirectory, Path.GetDirectoryName(path));
+    }
+
+    [TestMethod]
+    public async Task SavePngAsyncConcurrentSavesGetDistinctSequencePaths()
+    {
+        // Parallel savers probe the same free {seq} name; the losers of the
+        // CreateNew race must retry with the next sequence, not fail.
+        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47 };
+        var saves = Enumerable.Range(0, 20)
+            .Select(_ => ScreenshotFileSaver.SavePngAsync(
+                png, _tempDirectory, _tempDirectory, "shot_{seq}", 800, 600))
+            .ToArray();
+
+        var results = await Task.WhenAll(saves);
+
+        Assert.IsTrue(results.All(r => r.Ok), string.Join("; ", results.Select(r => r.Error)));
+        Assert.AreEqual(20, results.Select(r => r.Path).Distinct().Count());
+        Assert.IsTrue(results.All(r => File.Exists(r.Path)));
     }
 
     [TestMethod]

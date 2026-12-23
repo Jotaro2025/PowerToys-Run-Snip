@@ -6,7 +6,7 @@
 
 1. 在 Snip 设置 → 图片翻译 → 本地翻译 API：
    - 勾选启用；
-   - 翻译引擎必须是 **HyMT2Sharp**；
+   - 翻译引擎必须是 **Firefox NMT**；
    - 复制 **Bearer Token**。
 2. Chrome/Edge → `chrome://extensions` → 打开「开发者模式」→「加载已解压的扩展」→ 选择本目录。
 3. 扩展 → 选项：确认 API 地址（默认 `http://127.0.0.1:17853/v1/translate`），粘贴 Token，保存。

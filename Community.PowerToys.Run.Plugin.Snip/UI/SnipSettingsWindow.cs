@@ -133,7 +133,10 @@ public sealed partial class SnipSettingsWindow : Window
             _apiStatusTimer?.Stop();
             if (DialogResult != true && !_appliedOnce)
             {
-                LocalTranslationApi.Apply(_target);
+                // Guarded: this window may outlive plugin Dispose, whose
+                // teardown already stopped the API; reverting the live
+                // draft must not resurrect it.
+                LocalTranslationApi.TryApplyUnlessStopped(_target);
             }
         };
     }

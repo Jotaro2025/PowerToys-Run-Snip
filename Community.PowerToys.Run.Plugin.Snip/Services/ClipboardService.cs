@@ -4,6 +4,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -19,17 +20,31 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// pasting into Paint / Word / Discord works, plus a PNG copy for modern apps.
 /// </summary>
 /// <remarks>
-/// Screenshots are excluded from clipboard history (Win+V), cloud clipboard
-/// sync and clipboard-monitor processing by default, matching other
-/// screenshot tools: a capture may contain anything on screen and must not
-/// silently sync to the user's other devices or linger in history. The
-/// exclusion formats are placed in the same clipboard transaction as the
-/// image, before the image formats.
+/// Screenshots and copied text (OCR results, translations, sampled colors
+/// and the local-API token) are excluded from clipboard history (Win+V),
+/// cloud clipboard sync and clipboard-monitor processing by default,
+/// matching other screenshot tools: a capture may contain anything on
+/// screen and must not silently sync to the user's other devices or linger
+/// in history. The exclusion formats are placed in the same clipboard
+/// transaction as the payload, before the payload formats.
 /// </remarks>
 public static class ClipboardService
 {
     private const int CfDib = 8;
+    private const int CfUnicodeText = 13;
     private const int MaxOpenAttempts = 5;
+
+    /// <summary>
+    /// Registered format names whose DWORD-0 values keep clipboard content
+    /// out of history, cloud sync and monitor processing. Internal so unit
+    /// tests can pin the exact names.
+    /// </summary>
+    internal static readonly string[] ExclusionFormatNames =
+    [
+        "ExcludeClipboardContentFromMonitorProcessing",
+        "CanIncludeInClipboardHistory",
+        "CanUploadToCloudClipboard",
+    ];
 
     /// <param name="pngBytes">
     /// Optional pre-encoded PNG (e.g. from <see cref="PngEncoder"/>). When
@@ -71,6 +86,66 @@ public static class ClipboardService
         {
             CloseClipboard();
         }
+    }
+
+    /// <summary>
+    /// Copies text as CF_UNICODETEXT with the same history / cloud-sync /
+    /// monitor exclusion formats as <see cref="CopyBitmap"/>, in one
+    /// clipboard transaction. Use instead of
+    /// <see cref="System.Windows.Clipboard.SetText(string)"/>, which would
+    /// let OCR text, translations and the local-API token land in Win+V
+    /// history and sync to the user's other devices. Windows synthesizes
+    /// CF_TEXT/CF_OEMTEXT from CF_UNICODETEXT, so ANSI paste targets keep
+    /// working. Synchronous; call from the same UI-thread contexts that
+    /// previously called Clipboard.SetText.
+    /// </summary>
+    /// <exception cref="ExternalException">
+    /// The clipboard could not be opened or the text could not be placed —
+    /// same failure surface as Clipboard.SetText, so callers' existing
+    /// copy-failed handling still applies (unlike the image path, which
+    /// fails silently).
+    /// </exception>
+    public static void CopyText(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        byte[] bytes = BuildUnicodeTextBytes(text);
+        if (!TryOpenClipboard())
+        {
+            throw new ExternalException("Failed to open the clipboard for text copy.");
+        }
+
+        try
+        {
+            EmptyClipboard();
+            PutExclusionFormats();
+            if (!SetHGlobalFormat(CfUnicodeText, bytes))
+            {
+                throw new ExternalException("Failed to place text on the clipboard.");
+            }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
+    /// <summary>
+    /// CF_UNICODETEXT payload: UTF-16LE with a terminating NUL. Pure, so
+    /// unit tests can pin the encoding without touching the real clipboard.
+    /// </summary>
+    internal static byte[] BuildUnicodeTextBytes(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        var bytes = new byte[(text.Length + 1) * sizeof(char)];
+        Encoding.Unicode.GetBytes(text.AsSpan(), bytes.AsSpan());
+        return bytes;
     }
 
     /// <summary>
@@ -259,37 +334,40 @@ public static class ClipboardService
     /// Places the three registered exclusion formats (DWORD 0) that keep this
     /// clipboard content out of clipboard history, cloud clipboard sync and
     /// clipboard-monitor processing. Must be called inside the same
-    /// OpenClipboard/CloseClipboard transaction as the image formats, before
-    /// them. Format names are the documented registered names; the same
-    /// names are what <c>DataObject.SetData</c> would use on the managed path.
+    /// OpenClipboard/CloseClipboard transaction as the payload formats,
+    /// before them. Format names are the documented registered names; the
+    /// same names are what <c>DataObject.SetData</c> would use on the
+    /// managed path.
     /// </summary>
     private static void PutExclusionFormats()
     {
         Span<byte> zero = stackalloc byte[sizeof(uint)];
         zero.Clear();
-        SetHGlobalFormat(RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing"), zero);
-        SetHGlobalFormat(RegisterClipboardFormat("CanIncludeInClipboardHistory"), zero);
-        SetHGlobalFormat(RegisterClipboardFormat("CanUploadToCloudClipboard"), zero);
+        foreach (string name in ExclusionFormatNames)
+        {
+            SetHGlobalFormat(RegisterClipboardFormat(name), zero);
+        }
     }
 
-    private static void SetHGlobalFormat(uint format, ReadOnlySpan<byte> bytes)
+    /// <returns>True when the format was placed (clipboard owns the HGLOBAL).</returns>
+    private static bool SetHGlobalFormat(uint format, ReadOnlySpan<byte> bytes)
     {
-        if (bytes.IsEmpty)
+        if (bytes.IsEmpty || format == 0)
         {
-            return;
+            return false;
         }
 
         IntPtr hGlobal = GlobalAlloc(Win32.GmemMoveable, (uint)bytes.Length);
         if (hGlobal == IntPtr.Zero)
         {
-            return;
+            return false;
         }
 
         IntPtr p = GlobalLock(hGlobal);
         if (p == IntPtr.Zero)
         {
             GlobalFree(hGlobal);
-            return;
+            return false;
         }
 
         try
@@ -307,7 +385,10 @@ public static class ClipboardService
         if (SetClipboardData(format, hGlobal) == IntPtr.Zero)
         {
             GlobalFree(hGlobal);
+            return false;
         }
+
+        return true;
     }
 
     // ---------------------------------------------------------------------------------------

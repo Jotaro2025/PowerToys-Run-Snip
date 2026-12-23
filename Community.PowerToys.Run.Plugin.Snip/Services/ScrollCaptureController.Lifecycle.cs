@@ -197,7 +197,7 @@ public sealed partial class ScrollCaptureController
         return resultBitmap ?? await _dispatcher.InvokeAsync(EmptyTile).Task.ConfigureAwait(true);
     }
 
-    public void Cancel() => _ = CancelAsync();
+    public void Cancel() => SafeFireAndForget.Run(() => CancelAsync(), "ScrollCaptureController.CancelAsync", typeof(ScrollCaptureController));
 
     public async Task CancelAsync()
     {

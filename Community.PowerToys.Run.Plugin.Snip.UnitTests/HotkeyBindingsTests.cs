@@ -119,4 +119,51 @@ public sealed class HotkeyBindingsTests
             Assert.AreEqual(HotkeyBindings.Get(clone, action), HotkeyBindings.Get(copy, action));
         }
     }
+
+    [TestMethod]
+    public void AreEqualSameBindings()
+    {
+        Assert.IsTrue(HotkeyBindings.AreEqual(
+            Bindings((HotkeyAction.Region, "Ctrl+Shift+S")),
+            Bindings((HotkeyAction.Region, "Ctrl+Shift+S"))));
+    }
+
+    [TestMethod]
+    public void AreEqualAliasesAndModifierOrder()
+    {
+        Assert.IsTrue(HotkeyBindings.AreEqual(
+            Bindings((HotkeyAction.Region, "Control+Shift+S")),
+            Bindings((HotkeyAction.Region, "Shift+Ctrl+S"))));
+    }
+
+    [TestMethod]
+    public void AreEqualMissingCountsAsEmpty()
+    {
+        var sparse = new Dictionary<HotkeyAction, string>
+        {
+            [HotkeyAction.Region] = "Ctrl+Shift+S",
+        };
+        Assert.IsTrue(HotkeyBindings.AreEqual(
+            sparse,
+            Bindings((HotkeyAction.Region, "Ctrl+Shift+S"))));
+    }
+
+    [TestMethod]
+    public void AreEqualAnyActionChangeDiffers()
+    {
+        Assert.IsFalse(HotkeyBindings.AreEqual(
+            Bindings((HotkeyAction.History, "Ctrl+Alt+H")),
+            Bindings((HotkeyAction.History, "Ctrl+Alt+G"))));
+        Assert.IsFalse(HotkeyBindings.AreEqual(
+            Bindings(),
+            Bindings((HotkeyAction.History, "Ctrl+Alt+H"))));
+    }
+
+    [TestMethod]
+    public void AreEqualNullCacheAlwaysDiffers()
+    {
+        Assert.IsFalse(HotkeyBindings.AreEqual(null, Bindings()));
+        Assert.IsFalse(HotkeyBindings.AreEqual(Bindings(), null));
+        Assert.IsTrue(HotkeyBindings.AreEqual(null, null));
+    }
 }

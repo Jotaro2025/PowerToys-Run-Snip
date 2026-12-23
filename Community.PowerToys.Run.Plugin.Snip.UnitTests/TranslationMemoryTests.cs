@@ -6,6 +6,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 using Community.PowerToys.Run.Plugin.Snip;
@@ -163,8 +165,13 @@ public class TranslationMemoryTests
         string file = File.ReadAllText(_path);
         Assert.IsFalse(file.Contains("secret source text"), "source text must not be recoverable from disk");
         Assert.IsFalse(file.Contains("秘密译文"), "translation must not be plaintext on disk");
-        StringAssert.Contains(file, "sha256:");
+        StringAssert.Contains(file, "hmac256:");
+        Assert.IsFalse(file.Contains("sha256:"), "new keys must be salted, not plain SHA-256");
         StringAssert.Contains(file, "dpapi:tm:v1:");
+
+        // The per-install salt is persisted DPAPI-encrypted next to the cache.
+        string saltFile = File.ReadAllText(_path + ".salt");
+        StringAssert.StartsWith(saltFile, "dpapi:tm-salt:v1:");
 
         TranslationMemory.SetPathForTests(_path);
         Assert.AreEqual("秘密译文", TranslationMemory.Lookup(["secret source text"], key, "简体中文")[0]);
@@ -214,5 +221,110 @@ public class TranslationMemoryTests
 
         Assert.IsNull(TranslationMemory.Lookup(["old"], key, "简体中文")[0], "entries idle past the TTL must expire");
         Assert.AreEqual(0, TranslationMemory.Count);
+    }
+
+    [TestMethod]
+    public void LegacyUnsaltedSha256Key_IsLookedUpAndRekeyedSalted()
+    {
+        string key = TranslationMemory.BuildProviderKey(_settings);
+        long now = DateTime.UtcNow.Ticks;
+        string composite = key.Length + "|" + key + "|简体中文|hello";
+        string legacyKey = "sha256:" + Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(composite)));
+        var legacy = new[]
+        {
+            new
+            {
+                Key = legacyKey,
+                Value = "你好",
+                CreatedUtcTicks = now,
+                LastUsedUtcTicks = now,
+            },
+        };
+        File.WriteAllText(_path, JsonSerializer.Serialize(legacy));
+        TranslationMemory.SetPathForTests(_path);
+
+        Assert.AreEqual("你好", TranslationMemory.Lookup(["hello"], key, "简体中文")[0]);
+
+        TranslationMemory.Flush();
+        string file = File.ReadAllText(_path);
+        StringAssert.Contains(file, "hmac256:");
+        Assert.IsFalse(file.Contains("sha256:"), "legacy unsalted key must be re-keyed on hit");
+        Assert.IsFalse(file.Contains("你好"), "legacy plaintext value must be encrypted after migration");
+
+        TranslationMemory.SetPathForTests(_path);
+        Assert.AreEqual("你好", TranslationMemory.Lookup(["hello"], key, "简体中文")[0]);
+    }
+
+    [TestMethod]
+    public void EncryptionFailure_DeletesLegacyPlaintextFileButKeepsEntries()
+    {
+        string key = TranslationMemory.BuildProviderKey(_settings);
+        long now = DateTime.UtcNow.Ticks;
+        var legacy = new[]
+        {
+            new
+            {
+                Key = key.Length + "|" + key + "|简体中文|hello",
+                Value = "你好",
+                LastUsedUtcTicks = now,
+            },
+        };
+        File.WriteAllText(_path, JsonSerializer.Serialize(legacy));
+        TranslationMemory.SetPathForTests(_path);
+        Assert.AreEqual("你好", TranslationMemory.Lookup(["hello"], key, "简体中文")[0]);
+
+        TranslationMemory.ForceEncryptionFailureForTests = true;
+        try
+        {
+            TranslationMemory.Flush();
+        }
+        finally
+        {
+            TranslationMemory.ForceEncryptionFailureForTests = false;
+        }
+
+        Assert.IsFalse(File.Exists(_path), "legacy plaintext must not linger when the protected rewrite fails");
+        Assert.AreEqual("你好", TranslationMemory.Lookup(["hello"], key, "简体中文")[0], "entries stay in memory");
+
+        // Once encryption works again the cache is rewritten protected.
+        TranslationMemory.Flush();
+        Assert.IsTrue(File.Exists(_path));
+        Assert.IsFalse(File.ReadAllText(_path).Contains("你好"));
+    }
+
+    [TestMethod]
+    public void EncryptionFailure_KeepsAlreadyProtectedFile()
+    {
+        string key = TranslationMemory.BuildProviderKey(_settings);
+        TranslationMemory.Store(["hello"], ["你好"], key, "简体中文");
+        TranslationMemory.Flush();
+        Assert.IsTrue(File.Exists(_path));
+
+        TranslationMemory.Store(["world"], ["世界"], key, "简体中文");
+        TranslationMemory.ForceEncryptionFailureForTests = true;
+        try
+        {
+            TranslationMemory.Flush();
+        }
+        finally
+        {
+            TranslationMemory.ForceEncryptionFailureForTests = false;
+        }
+
+        Assert.IsTrue(File.Exists(_path), "an already-protected cache file must survive a failed flush");
+    }
+
+    [TestMethod]
+    public void Clear_RemovesSaltFile()
+    {
+        string key = TranslationMemory.BuildProviderKey(_settings);
+        TranslationMemory.Store(["hello"], ["你好"], key, "简体中文");
+        TranslationMemory.Flush();
+        Assert.IsTrue(File.Exists(_path + ".salt"));
+
+        TranslationMemory.Clear();
+
+        Assert.IsFalse(File.Exists(_path + ".salt"), "clear rotates the salt");
     }
 }

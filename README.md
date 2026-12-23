@@ -6,6 +6,12 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 
 当前插件元数据版本见 [`plugin.json`](Community.PowerToys.Run.Plugin.Snip/plugin.json)（Author: Jotaro2025）。
 
+## 目录
+
+- [致谢与来源](#致谢与来源) · [功能](#功能) · [系统要求](#系统要求) · [截图后端](#截图后端) · [安装](#安装) · [用法](#用法) · [设置](#设置)
+- [文字提取（OCR）](#文字提取ocr) · [翻译（图片翻译 / 文本翻译 / 本地 API）](#翻译图片翻译--文本翻译--本地-api) · [winget（草稿）](#winget草稿)
+- [构建、测试与本地部署](#构建测试与本地部署) · [发布打包](#发布打包) · [在 PowerToys 源码树内开发](#在-powertoys-源码树内开发) · [许可](#许可)
+
 ## 致谢与来源
 
 本插件面向 / 依赖官方宿主，并引用了以下项目的思路或包；**与 Microsoft 无隶属关系**，为社区插件。
@@ -27,12 +33,12 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 - **全屏截屏**：直接捕获当前显示器整屏
 - **重复上次选区**：按上次确认的区域再次截屏并预选（也可输入 `snip repeat`）；选区以物理像素 + 显示器身份保存，纯 DPI 变化原样复用、分辨率变化按比例缩放、显示器被移除时钳制进当前桌面，没有记录时提示并回退区域截屏
 - **文本翻译**：打开独立文本翻译窗口；也支持在 Run 中直接输入 `snip t <文本>`、`snip tr <文本>`、`snip translate <文本>` 或 `snip 翻译 <文本>` 快速进入
-- **截图历史**：确认 / 保存 / 复制的图片保留最近 50 张（最多 200 MB，DPAPI 加密存放在 LocalAppData，不同步），可重新打开再编辑、复制、保存、贴图或删除，也可拖入图片文件编辑；也可输入 `snip history`。可在设置中关闭或清空（默认开启，关闭后不再记录、已有历史保留到手动清空）
+- **截图历史**：确认 / 保存 / 复制的图片保留最近 50 张（最多 200 MB，DPAPI 加密存放在 LocalAppData，不同步），可重新打开再编辑、复制、保存、贴图或删除，也可拖入图片文件编辑；也可输入 `snip history`。默认关闭，需在设置中手动开启；仅记录新截取的图片，剪贴板图片/打开的文件/从历史重开的图片不记录。DPAPI 仅隔离其他 Windows 用户与离线磁盘读取，以你的用户身份运行的程序仍可解密。从默认开启的旧版升级时：已有历史记录则保持开启，否则会被关闭，可在设置中重新开启一次
 - **编辑剪贴板图片**：把剪贴板中的图片（或复制的图片文件）打开到与截屏相同的编辑器，标注 / OCR / 翻译 / 贴图 / 复制 / 保存全可用；也可输入 `snip paste` 或 `snip clipboard`
 - **打开图片文件…**：编辑 PNG / JPEG / WebP / BMP 文件（按文件头识别格式，JPEG 自动按 EXIF 方向摆正）；也可输入 `snip open <路径>` 直接打开
-- **设置**：打开 Fluent 风格的 Snip 专用设置窗口（也可在任意 `snip` 结果的右键菜单或按 `Ctrl+Shift+S` 打开）
+- **设置**：打开 Fluent 风格的 Snip 专用设置窗口（也可在任意 `snip` 结果的右键菜单中打开，或在 Run 结果列表中按 `Ctrl+Shift+S`——这是 Run 内的上下文加速键，不是全局快捷键；不要把 `Ctrl+Shift+S` 再分配给下面的全局动作，否则全局注册会截获它、Run 内加速键失效，插件内冲突检测只比较六个全局动作之间、不含此加速键）
 
-也可在设置中为区域 / 全屏 / 活动窗口 / 截图历史 / 编辑剪贴板图片 / 重复上次选区分别配置**全局快捷键**（默认全部禁用，留空即禁用该动作；同一组合不能分配给两个动作，设置页会实时检测并阻止保存。已被其他应用或 PowerToys 自身占用的组合无法提前检测，注册失败时通知，且只影响该动作）；设置截屏延迟后，触发时会显示可见倒计时浮层。
+也可在设置中为区域 / 全屏 / 活动窗口 / 截图历史 / 编辑剪贴板图片 / 重复上次选区分别配置**全局快捷键**（默认全部禁用，留空即禁用该动作；同一组合不能分配给两个动作，设置页会实时检测并阻止保存。已被其他应用或 PowerToys 自身占用的组合无法提前检测，注册失败时通知，且只影响该动作；请避开 Run 内设置加速键 `Ctrl+Shift+S`，见上）；设置截屏延迟后，触发时会显示可见倒计时浮层。
 
 ### 区域截屏编辑器
 
@@ -40,9 +46,9 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 - **固定宽高比锁定**：工具栏比例芯片或 `R` 键循环 自由 / 16:9 / 4:3 / 1:1（拖拽前即可选），拖拽创建与八手柄缩放均保持比例并钳制在覆盖层（编辑已有图片时为图片范围）内；已有选区时切换比例会围绕中心收缩适配。拖拽时按住 `Shift` 临时锁定 1:1（工具栏已锁定其他比例时保持所选比例）
 - **9 种标注工具**：矩形、椭圆、箭头、直线、画笔、半透明高亮、编号步骤、文字、马赛克（点击循环切换像素化 / 高斯模糊 / 纯色涂抹）
 - 7 色颜色板 + **自定义颜色选择器**（HSV / 十六进制 / RGB，最近 8 个自定义颜色持久化并显示在工具栏）+ 4 档笔画粗细（自动记忆上次颜色与粗细）；撤销 / 重做。文字标注可加**圆角背景**（工具栏 `T` 开关，设置页调颜色/不透明度；背景在创建/编辑时捕获，旧标注不受后续设置影响）
-- 导出格式支持 **PNG（默认）/ JPEG（质量可设置，默认 92）/ WebP / BMP**。WebP 经系统 WIC 编码器注册表编码：WPF/WinRT 无内置 WebP 编码器、微软 WebP 扩展只提供解码器，原生 Windows 上保存 WebP 会明确报错并保留编辑会话（不写空文件），装有第三方 WIC WebP 编码器时可正常保存
-- **保存文件名模板**：设置页可编辑并实时预览，占位符 `{date}` `{time}` `{datetime}` `{ms}` `{width}` `{height}` `{seq}` / `{seq:000}`，应用于自动保存与各另存为默认名；非法字符替换为 `_`，重名自动取下一序号/后缀、永不覆盖。留空保持 `snapshot_yyyyMMdd_HHmmss_fff`
-- **导出美化**（默认关）：留白（默认 32px）/ 圆角（12px）/ 阴影 / 背景色（默认白，留空透明）。作用于确认 / 复制 / 保存（含自动保存与截图历史）；OCR、图片翻译、贴图保持原始像素
+- 导出格式支持 **PNG（默认）/ JPEG（质量可设置，默认 92）/ WebP / BMP**。WebP 经系统 WIC 编码器注册表编码：WPF/WinRT 无内置 WebP 编码器、微软 WebP 扩展只提供解码器，原生 Windows 上保存 WebP 会明确报错并保留编辑会话（不写空文件），装有第三方 WIC WebP 编码器时可正常保存；「无编码器」的探测结果只缓存 5 分钟，运行中装好编码器后无需重启 PowerToys 即可重试保存
+- **保存文件名模板**：设置页可编辑并实时预览，占位符 `{date}` `{time}` `{datetime}` `{ms}` `{width}` `{height}` `{seq}` / `{seq:000}`，应用于自动保存与各另存为默认名；非法字符替换为 `_`，重名自动取下一序号/后缀、永不覆盖（并发保存抢到同一序号时自动顺延下一序号）。设置页预览中 `{seq}` 固定显示为 1，实际保存取第一个空闲序号。留空保持 `snapshot_yyyyMMdd_HHmmss_fff`
+- **导出美化**（默认关）：留白（默认 32px）/ 圆角（12px）/ 阴影 / 背景色（默认白，留空透明）。作用于确认 / 复制 / 保存（含自动保存）；截图历史保存未美化的原图，重开确认时美化一次不叠加；OCR、图片翻译、贴图保持原始像素
 - 快捷键：Enter 完成、Esc 取消、右键取消、Ctrl+C 复制、Ctrl+S 保存、Ctrl+Z 撤销、Ctrl+Y 重做、Delete 删除选中标注、R 循环宽高比锁定、拖拽时 Shift 临时 1:1、**方向键微调选区 1px（Ctrl 10px，Shift 改大小，Ctrl+Shift 改大小 10px；宽高比锁定时保持比例）**
 - **滚动截屏**（思路来自 TDS）：框选后点工具栏「滚动截屏」，选区挖洞露出桌面并自动滚轮逐帧捕获（含实时预览），停止后点完成/保存一次性拼接长图。滚轮优先 `SendInput(MOUSEEVENTF_WHEEL)`（Chromium/Edge 可用），失败再回退 UIA / `WM_MOUSEWHEEL`；会话内遮罩一次隐藏减闪，可用浮动「停止」条 / Esc / 空格中途停并保留已截帧。原始分片保留预算为 256 MiB，达到内存或长图高度上限会自动停止并提示保存
 - **GIF 录制**：内置零依赖 GIF89a 编码器，选区按比例缩小至最长边 960 px，目标采样间隔 80 ms，按实测时间记录帧延迟。点浮动「停止」条或按 Esc / 空格保存；最多 300 帧、保留帧预算 24–256 MiB，达到上限自动保存。保存期间禁止重复录制；关闭截图窗口会取消在途采集和编码
@@ -107,14 +113,18 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 ```
 Snip\
 ├── Community.PowerToys.Run.Plugin.Snip.dll
+├── Community.PowerToys.Run.Plugin.Snip.deps.json               # DynamicLoading 依赖清单，缺失则 NuGet 依赖无法解析
 ├── plugin.json
 ├── Images\…
-├── Sdcb.SimdPaddleOCR*.dll                                     # 内置离线 PaddleOCR（含模型）
+├── Sdcb.SimdPaddleOCR.dll                                     # 内置离线 PaddleOCR 核心
+├── Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny.dll                 # PP-OCRv6 tiny 模型（内嵌资源，另有 ModelProvider / TextLineOrientation 等 Sdcb 程序集）
 ├── Microsoft.ML.OnnxRuntime.dll、ZstdSharp.dll 等               # 进程内 Firefox NMT 运行时
+├── runtimes\win-x64\native\onnxruntime.dll                     # ONNX Runtime 原生库（zip 同时含 win-arm64 一份）
+├── runtimes\win-arm64\native\onnxruntime.dll
 └── zh-CN\….resources.dll
 ```
 
-插件以 `DynamicLoading` 加载；`Wox.Plugin` 等由 PowerToys 提供，不会复制到输出目录。
+插件以 `DynamicLoading` 加载；`Wox.Plugin` 等由 PowerToys 提供，不会复制到输出目录。打包脚本会自检 `deps.json` 列出的每个必需库（ONNX Runtime、Sdcb.SimdPaddleOCR、ChineseV6Tiny 模型、ZstdSharp）及其程序集是否齐全，缺失即打包失败。
 
 ## 用法
 
@@ -141,11 +151,11 @@ PowerToys 设置 → PowerToys Run → Snip 的 **AdditionalOptions** 同样可�
 | 截屏后复制到剪贴板 | 默认开 |
 | 复制后通知 | 默认关；开启后截屏复制成功时弹 Run 通知 |
 | 区域截屏后自动保存 | 默认关 |
-| 保留截图历史 | 默认开；最近 50 张 / 200 MB，DPAPI 加密存 LocalAppData，可在专用设置窗口关闭或清空 |
+| 保留截图历史 | 默认关（手动开启）；仅新截取；最近 50 张 / 200 MB，DPAPI 加密存 LocalAppData，可在专用设置窗口关闭或清空 |
 | 截屏延迟（毫秒） | 默认 150，给 Run 隐藏窗口的时间；> 0 时显示倒计时浮层 |
 | 滚动截屏间隔 / 最大分片数 | 默认 200 ms / 200 片 |
 | 界面语言 | `system` / `en` / `zh-CN` |
-| 全局快捷键（六个动作） | 区域（沿用旧 `GlobalHotkey`）/ 全屏 / 活动窗口 / 截图历史 / 编辑剪贴板图片 / 重复上次选区各一个，如 `Ctrl+Shift+S`；留空禁用该动作，默认全部禁用；插件内冲突在专用设置窗口实时检测，外部占用注册失败时通知 |
+| 全局快捷键（六个动作） | 区域（沿用旧 `GlobalHotkey`）/ 全屏 / 活动窗口 / 截图历史 / 编辑剪贴板图片 / 重复上次选区各一个，如 `Ctrl+Alt+A`（避开 Run 内设置加速键 `Ctrl+Shift+S`）；留空禁用该动作，默认全部禁用；插件内冲突在专用设置窗口实时检测，外部占用注册失败时通知 |
 | PaddleOCR 计算后端 / 预加载 OCR | 见下方「文字提取（OCR）」 |
 | 翻译引擎 | `Firefox NMT（本地离线，默认）` / `关闭` |
 | 目标语言 / 源语言 | 默认目标 `简体中文`，源语言 `auto`（自动检测） |
@@ -186,7 +196,7 @@ OCR 结果窗同时在后台并行扫描 **QR 二维码（含多码递归识别�
 - **模型按需下载**：首次使用某语言对时自动从 Mozilla Remote Settings 下载并做 SHA-256 校验，本地转换为 ONNX，默认缓存在 `%LOCALAPPDATA%\firefoxnmt\models\`（可在设置中修改目录、预先下载/删除语言包，或开启纯离线模式）
 - **闲置卸载**：ONNX 会话按「闲置卸载分钟数」自动卸载（默认 10 分钟，0 表示不卸载），也可在设置中随时手动卸载释放内存
 - **预加载翻译模型**（默认开启）：打开图片翻译窗口时，若对应语言包已安装在本地，立即在后台与 OCR 并行预热 ONNX 会话
-- **翻译记忆**（默认开启）：完全一致的原文→译文按引擎、模型与目标语言缓存在 `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\translation-memory.json`（LRU，最多 5000 条），同一界面再次截屏或重复文本直接命中；设置窗口可关闭或一键清空
+- **翻译记忆**（默认开启）：完全一致的原文→译文按引擎、模型与目标语言缓存在 `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\translation-memory.json`（LRU，最多 5000 条），同一界面再次截屏或重复文本直接命中；设置窗口可关闭或一键清空。落盘不含可读文本：键为带每机随机盐的 HMAC-SHA-256（盐本身经 DPAPI 加密存放在同目录 `.salt` 文件，猜测的原文无法离线验证），译文经 DPAPI 加密；旧版明文/无盐哈希缓存会在加载时自动迁移，加密失败时宁可删除旧明文文件也不明文落盘
 
 ### 图片翻译
 
@@ -204,7 +214,7 @@ OCR 结果窗同时在后台并行扫描 **QR 二维码（含多码递归识别�
 
 ### 本地翻译 API（浏览器扩展 / MTranServer 兼容）
 
-设置 → 翻译 → **本地翻译 API**：勾选启用即可即时生效（端口默认 `17853`），设置页内置状态指示、健康测试、请求/译段统计及所有端点一键查看。服务仅监听 `127.0.0.1`，支持 HTTP/1.1 Keep-Alive（最高 8 并发、64 连接、300 次/分钟），PowerToys Run 常驻时插件与浏览器共用同一份模型与翻译缓存。
+设置 → 翻译 → **本地翻译 API**：勾选启用即可即时生效（端口默认 `17853`），设置页内置状态指示、健康测试、请求/译段统计及所有端点一键查看。服务仅监听 `127.0.0.1`，支持 HTTP/1.1 Keep-Alive（最高 8 并发、32 连接、300 次/分钟），PowerToys Run 常驻时插件与浏览器共用同一份模型与翻译缓存。
 
 支持原生接口与 **MTranServer / 主流浏览器翻译扩展** 兼容端点：
 
@@ -214,7 +224,7 @@ OCR 结果窗同时在后台并行扫描 **QR 二维码（含多码递归识别�
 | `POST /translate`、`POST /translate/batch`、`POST /detect`、`GET /languages`、`GET /health`、`GET /version` | MTranServer 兼容端点 |
 | `POST /imme` | 沉浸式翻译（Immersive Translate） |
 | `POST /kiss` | 简约翻译（Kiss Translator） |
-| `POST /deeplx`、`POST /deeplx/translate`、`POST /deeplx/{token}/translate` | DeepLX 兼容客户端 |
+| `POST /deeplx`、`POST /deeplx/translate` | DeepLX 兼容客户端 |
 | `POST /hcfy` | 划词翻译 |
 
 ```bash
@@ -223,15 +233,17 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
   -d '{"texts":["Hello world"],"target":"简体中文"}'
 ```
 
-安全机制：常量时间比对 Token（支持 `Authorization: Bearer <token>`、`?token=<token>` 或 DeepLX 路径 Token；Token 经 Windows DPAPI 加密保存）、Host 校验（防 DNS rebinding）、可选 Origin 白名单、请求体与文本数量/长度上限。完整协议见 [`docs/local-translation-api.md`](docs/local-translation-api.md)，最小浏览器扩展示例见 [`samples/browser-extension`](samples/browser-extension)。
+安全机制：常量时间比对 Token（**只接受 `Authorization: Bearer <token>` 请求头，不要把 Token 放进 URL**——`?token=` 与路径 Token 不再被接受；Token 经 Windows DPAPI 加密保存）、Host 校验（防 DNS rebinding）、可选 Origin 白名单、请求体与文本数量/长度上限。完整协议见 [`docs/local-translation-api.md`](docs/local-translation-api.md)，最小浏览器扩展示例见 [`samples/browser-extension`](samples/browser-extension)。
 
 ## winget（草稿）
 
-仓库内 [`winget/`](winget/) 提供 `Jotaro2025.PowerToysRunSnip` 清单草稿，指向 GitHub Release 的 `Snip-Setup-<ver>-{x64,arm64}-slim.exe`。**上传安装包并填入真实 SHA256 后**再向 [winget-pkgs](https://github.com/microsoft/winget-pkgs) 提交；详见 [`winget/README.md`](winget/README.md)。
+仓库内 [`winget/`](winget/) 提供 `Jotaro2025.PowerToysRunSnip` 清单草稿，指向 GitHub Release 的 `Snip-Setup-<ver>-{x64,arm64}.exe`。**上传安装包并填入真实 SHA256 后**再向 [winget-pkgs](https://github.com/microsoft/winget-pkgs) 提交；详见 [`winget/README.md`](winget/README.md)。
 
 ## 构建、测试与本地部署
 
-需要 .NET 10 SDK 和已安装的 PowerToys（引用其 `Wox.Plugin` 等）。CI / 无完整安装时可用仓库内 `build/PowerToysRefs` 作为 `-p:PowerToysInstallDir=...`（见 `.github/workflows/ci.yml`）。
+需要 .NET 10 SDK 和已安装的 PowerToys（引用其 `Wox.Plugin` 等）。CI / 无完整安装时可用仓库内 `build/PowerToysRefs` 作为 `-p:PowerToysInstallDir=...`（见 `.github/workflows/ci.yml`；该目录是 PowerToys 0.97.0 的编译期引用，来源/哈希及与运行时 ≥ 0.100 的关系见 [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md)）。
+
+三个工程均启用了 NuGet 锁文件（`RestorePackagesWithLockFile`）：首次 `dotnet restore` 会在各工程目录生成 `packages.lock.json`，请将其提交以固定传递依赖版本；提交后 CI 可再启用 `-p:RestoreLockedMode=true` 在依赖漂移时直接失败。
 
 ```powershell
 dotnet build Community.PowerToys.Run.Plugin.Snip
@@ -279,7 +291,7 @@ dotnet test Community.PowerToys.Run.Plugin.Snip.UnitTests
 
 脚本分别以 `win-x64` / `win-arm64` 构建并暂存，再用 `installer/Snip.iss` 编译 2 个安装程序到 `artifacts/installer/`。版本号取自 `plugin.json`，经 `ISCC /DAppVersion=…` 传入。Linux 上可通过 wine 运行 ISCC（`-IsccPath` 填 wine 内的 Windows 路径）。
 
-CI（`.github/workflows/installer.yml`）在 Windows 上构建 2 个安装程序与 zip 并上传为 artifact；推送 `v*` 标签时一并附加到 GitHub Release。
+CI（`.github/workflows/installer.yml`）在 Windows 上构建 2 个安装程序与 zip 并上传为 artifact；推送 `v*` 标签时一并附加到 GitHub Release，同时附带 `SHA256SUMS`（可用 `sha256sum --check SHA256SUMS` 校验）并为发布文件生成构建来源证明（`gh attestation verify <文件> --repo Jotaro2025/PowerToys-Run-Snip`）。
 
 Windows 手工验收见 [docs/windows-e2e-checklist.md](docs/windows-e2e-checklist.md)。
 

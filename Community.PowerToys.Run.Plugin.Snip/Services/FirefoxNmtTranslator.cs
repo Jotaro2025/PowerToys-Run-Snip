@@ -600,7 +600,7 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
     /// </summary>
     public void Dispose()
     {
-        _ = DisposeAsync();
+        SafeFireAndForget.Run(() => DisposeAsync().AsTask(), "FirefoxNmtTranslator.DisposeAsync", typeof(FirefoxNmtTranslator));
     }
 
     public ValueTask DisposeAsync()
@@ -647,7 +647,7 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
             Log.Warn(
                 "Snip FirefoxNmt dispose timed out with calls still in flight; marking retired, sessions will be released when they drain.",
                 typeof(FirefoxNmtTranslator));
-            _ = DisposeWhenDrainedAsync(drained);
+            SafeFireAndForget.Run(() => DisposeWhenDrainedAsync(drained), "FirefoxNmtTranslator.DisposeWhenDrainedAsync", typeof(FirefoxNmtTranslator));
             return;
         }
 

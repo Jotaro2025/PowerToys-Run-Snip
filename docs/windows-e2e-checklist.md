@@ -26,19 +26,12 @@
 - [ ] ARM64 PowerToys：PaddleOCR 文字提取与图片翻译可用
 - [ ] 超长滚动截图（高于 10000 px）OCR 识别：无重复行、无明显漏行
 
-## 图片翻译 — HTTP
+## 图片翻译 — Firefox NMT（离线）
 
-- [ ] 设置引擎为 HTTP，填写可用的 OpenAI 兼容 Base URL / 模型
-- [ ] 「图片翻译」完成 OCR → 翻译 → 处理动画 → 仅展示成品图（译文列表默认折叠）；忙态可取消
-- [ ] HTTP 401 / 403 直接显示错误；429 最多重试两次，没有按识别行数扩散请求；切换 Base URL 后不会使用另一服务的缓存
-- [ ] 翻译和重新贴图期间关闭窗口：动画停止，没有继续渲染或关闭后回调异常；反复打开/关闭结果窗不持续保留旧窗口
-
-## 图片翻译 — HyMT2Sharp
-
-- [ ] 设置引擎为 HyMT2Sharp；GGUF 已下载或手动指定路径
-- [ ] **CPU** 后端：能完成一次翻译（首次加载可能较慢）
-- [ ] **Vulkan** 后端（若机器有合适 GPU / 驱动）：能完成一次翻译
+- [ ] 设置引擎为 Firefox NMT；首次使用按提示下载语言包（或已下载）
+- [ ] 能完成一次翻译（首次加载模型可能较慢）
 - [ ] 连续第二次翻译：行为符合预期（有进程缓存时不应再次长时间加载；无缓存时会再加载）
+- [ ] 断网后已下载语言包仍可翻译
 
 ## 滚动截屏 — Edge / Chromium + 中途停止
 
@@ -52,7 +45,7 @@
 
 ### 基本滚动（回归 #86–#90）
 
-- [ ] Alt+A（或 Run `snip`）→ 框选 Edge 内容区 → 工具栏「滚动截屏」
+- [ ] Run `snip`（或已配置的区域全局快捷键；默认全部禁用，无预置组合）→ 框选 Edge 内容区 → 工具栏「滚动截屏」
 - [ ] **期望：** 开始后自动向下滚，预览/拼接后 **tiles > 1**（不是只截一帧）
 - [ ] 页底 / 连续重复帧会自动停；高度上限到达时有明确提示
 - [ ] 大选区在 256 MiB 原始分片预算到达时停止并提示内存上限；仍能保存已截部分
@@ -89,7 +82,7 @@
 
 - [ ] 快速切换画笔颜色与线宽后关闭插件：重启后保留最终值；同时保存其他设置不会覆盖无关字段
 - [ ] 设置文件只读或被占用时点「保存」：提示保存失败，窗口保留草稿以便重试
-- [ ] 清空翻译缓存后等待后台写入：旧缓存不会重新出现；同名但不同目录的 GGUF 不共享译文
+- [ ] 清空翻译缓存后等待后台写入：旧缓存不会重新出现；不同语言包/模型不共享译文
 
 ## 多显示器 / DPI
 
@@ -107,7 +100,7 @@
 针对曾经叠加过的渲染缺陷（冻结位图级联崩溃、D3D 预览灰屏、通道序错位、遮罩重复叠加），按下列项点验。**验收前把桌面换成亮色内容**（近黑壁纸下遮罩暗化前后看起来一样，无法发现问题）。
 
 - [ ] 打开截屏遮罩后：暗化层均匀生效（对比亮色桌面可见明显变暗）；无重复叠加导致的「更暗一层」或残影
-- [ ] 反复 Alt+A 打开→Esc 关闭多次（≥5 次）：遮罩不会叠加多层、退出后桌面无残留遮罩/残影
+- [ ] 反复打开区域截屏（Run `snip` 或已配置的全局快捷键）→Esc 关闭多次（≥5 次）：遮罩不会叠加多层、退出后桌面无残留遮罩/残影
 - [ ] 框选后冻结预览内容正确（非灰屏 / 非空白 / 非错位画面），拖拽手柄时预览随之更新
 - [ ] 放大镜像素取色：对已知颜色（如纯红 #FF0000）取色，HEX 读数正确——通道序错位时红/蓝会互换
 - [ ] 放大镜十字线颜色正常（强调色为绿色系 RGB(72,210,110)，不出现通道互换的色偏）
@@ -121,13 +114,24 @@
 - [ ] 中文界面下按钮与提示为简体中文（`zh-CN` 卫星程序集已部署）
 
 
-## DPAPI HTTP API Key
+## 本地翻译 API Token（DPAPI）
 
-- [ ] 在设置窗口填写 HTTP API Key 并保存；关闭重开后键仍可用（明文不落盘）
-- [ ] 打开 `%LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Settings\Plugins\Community.PowerToys.Run.Plugin.Snip\settings.json`：`HttpApiKey` 的 TextValue 以 `dpapi:v1:` 开头（密文），不是明文
-- [ ] PowerToys Run → 插件附加选项里 API Key 框为空或仅占位（不展示 `dpapi:v1:…` 密文）
-- [ ] **跨机 / 跨用户失败**：把本机 `settings.json` 拷到另一台 Windows 或另一用户后启动：日志有解密失败警告；API Key 需重新填写；其它设置仍可读
-- [ ] 清空专用设置窗口中的 API Key 并保存后，密钥被清除；附加选项留空再保存时**保留**已有密钥（不误清空）
+- [ ] 在设置窗口启用本地 API 并复制 Token；关闭重开后 Token 仍可用（明文不落盘）
+- [ ] 打开 settings.json（PowerToys Run 插件设置目录下）：Token 的 TextValue 以 `dpapi:v1:` 开头（密文），不是明文
+- [ ] 仅 `Authorization` 头携带 Token 时请求成功；把 Token 放在 URL 查询参数或路径中应被拒绝（401）
+- [ ] **跨机 / 跨用户失败**：把本机 settings.json 拷到另一台 Windows 或另一用户后启动：日志有解密失败警告；Token 需重新生成；其它设置仍可读
+
+## 本轮补修验收（翻译记忆 / 命名 / WebP / 打包）
+
+- [ ] **翻译记忆盐化**：完成一次图片翻译后查看 `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\`：`translation-memory.json` 中键为 `hmac256:`、值为 `dpapi:tm:v1:`，无原文/译文明文；同目录有 `translation-memory.json.salt`（`dpapi:tm-salt:v1:` 开头）；重启 PowerToys 后同一界面再次翻译仍命中缓存
+- [ ] **旧缓存迁移**：用旧版生成的 `translation-memory.json`（明文或 `sha256:` 键）启动：译文仍可命中，稍后文件被改写为 `hmac256:` + DPAPI 密文；删除 `.salt` 文件后重启：盐化条目被丢弃（日志有提示）但插件不崩溃，重新翻译后重建缓存
+- [ ] **清空翻译记忆**：设置页一键清空后 `translation-memory.json` 与 `.salt` 均消失，后台刷盘不会把旧缓存写回
+- [ ] **命名模板序号**：模板设为 `shot_{seq}` 且保存目录已有 `shot_1.png`、`shot_2.png`：设置页预览显示 `shot_1.png`（预览固定 seq=1），自动保存实际落盘为 `shot_3.png`；模板写 `{sequence}` 或 `{seq:0000000}` 时按字面量保存、重名走 `_1` 后缀，不会误判为序号模板
+- [ ] **并发保存不覆盖**：快速连续自动保存多张（或两个 PowerToys 实例/进程同时保存同一模板）：每张落盘文件名互不相同，无「文件已存在」类失败
+- [ ] **WebP 无编码器**：原生 Windows（无第三方 WIC WebP 编码器）保存 WebP：明确报错、保留编辑会话、不产生空文件；随后安装第三方 WIC WebP 编码器（不重启 PowerToys），等待约 5 分钟后再次保存 WebP 应成功（负缓存过期重探）
+- [ ] **快捷键冲突说明**：Run 结果列表中 `Ctrl+Shift+S` 打开设置；把某全局动作也设为 `Ctrl+Shift+S` 后该组合触发全局动作（Run 内加速键被截获）——设置页示例组合已避开此键
+- [ ] **打包自检**：`pack-release.ps1` / `pack-release.sh` / `build-installer.ps1` 输出含 `Sdcb.SimdPaddleOCR.dll` 与 ChineseV6Tiny 模型程序集的自检行；zip 内含 `deps.json` 与 `runtimes/win-x64/native/onnxruntime.dll` + `runtimes/win-arm64/native/onnxruntime.dll` 两份原生库；故意删掉 staging 中任一 Sdcb 程序集再打包应失败
+- [ ] **发布校验**：Release 资产含 `SHA256SUMS`，在下载目录执行 `sha256sum --check SHA256SUMS` 全部 OK；`gh attestation verify Snip-<ver>.zip --repo Jotaro2025/PowerToys-Run-Snip` 通过
 
 ## 安装程序（Inno Setup）
 
@@ -141,7 +145,7 @@
 - [ ] **PowerToys 未运行**：安装完成后不会自动启动 PowerToys
 - [ ] 安装后 PowerToys Run 输入 `snip` 可见命令；首次 OCR 不触发下载（内置 PaddleOCR）
 - [ ] **升级**：在插件目录放一个多余文件（如 `Stale.dll`）后安装新版本 → 该文件被清除；从旧版（含 `wco_data\`）升级 → `wco_data\` 被移除
-- [ ] 升级 / 重装后 `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\`（OCR 缓存、HyMT 模型）与 PowerToys Run 设置保留
+- [ ] 升级 / 重装后 `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\`（翻译记忆、Firefox NMT 模型）与 PowerToys Run 设置保留
 - [ ] **卸载**（设置 → 应用 → *Snip for PowerToys Run*）：PowerToys 运行时同样询问关闭并在结束后重启；插件目录被删除
 - [ ] 卸载时询问是否删除数据：默认「否」→ 数据目录保留；选「是」→ 数据目录被删除
 - [ ] 静默卸载 `unins000.exe /VERYSILENT` 保留数据；加 `/DELETEDATA` 删除数据

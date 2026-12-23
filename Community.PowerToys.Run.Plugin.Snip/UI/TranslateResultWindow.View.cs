@@ -248,7 +248,7 @@ public sealed partial class TranslateResultWindow
         if (e.Key == Key.S && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
             e.Handled = true;
-            _ = SaveImageAsync();
+            SafeFireAndForget.Run(() => SaveImageAsync(), "TranslateResultWindow.SaveImageAsync (Ctrl+S)", typeof(TranslateResultWindow));
         }
     }
 }

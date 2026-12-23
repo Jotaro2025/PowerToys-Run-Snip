@@ -104,11 +104,11 @@ public sealed class PinImageWindow : Window
         var menu = new ContextMenu();
 
         var copyItem = new MenuItem { Header = Properties.Resources.pin_menu_copy };
-        copyItem.Click += async (sender, e) => await CopyImageAsync().ConfigureAwait(true);
+        copyItem.Click += (sender, e) => SafeFireAndForget.Run(() => CopyImageAsync(), "PinImageWindow.CopyImageAsync", typeof(PinImageWindow));
         menu.Items.Add(copyItem);
 
         var saveItem = new MenuItem { Header = Properties.Resources.pin_menu_save };
-        saveItem.Click += async (sender, e) => await SaveImageAsync().ConfigureAwait(true);
+        saveItem.Click += (sender, e) => SafeFireAndForget.Run(() => SaveImageAsync(), "PinImageWindow.SaveImageAsync", typeof(PinImageWindow));
         menu.Items.Add(saveItem);
 
         var resetItem = new MenuItem { Header = Properties.Resources.pin_menu_reset_zoom };
@@ -572,8 +572,12 @@ public sealed class PinImageWindow : Window
         Top = top;
     }
 
-    private async void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Not async void: Ctrl+C / Ctrl+S are fire-and-forget, so route them
+        // through SafeFireAndForget like the context-menu items — a fault
+        // there is logged instead of escaping as an unhandled Dispatcher
+        // exception in the host. The synchronous keys stay synchronous.
         try
         {
             if (e.Key == Key.Escape)
@@ -596,12 +600,18 @@ public sealed class PinImageWindow : Window
                 if (e.Key == Key.C)
                 {
                     e.Handled = true;
-                    await CopyImageAsync().ConfigureAwait(true);
+                    SafeFireAndForget.Run(
+                        () => CopyImageAsync(),
+                        "PinImageWindow.CopyImageAsync (Ctrl+C)",
+                        typeof(PinImageWindow));
                 }
                 else if (e.Key == Key.S)
                 {
                     e.Handled = true;
-                    await SaveImageAsync().ConfigureAwait(true);
+                    SafeFireAndForget.Run(
+                        () => SaveImageAsync(),
+                        "PinImageWindow.SaveImageAsync (Ctrl+S)",
+                        typeof(PinImageWindow));
                 }
                 else if (e.Key == Key.D0 || e.Key == Key.NumPad0)
                 {

@@ -146,6 +146,18 @@ $BuiltDll = Join-Path $BuildOut "Community.PowerToys.Run.Plugin.Snip.dll"
 if (-not (Test-Path $BuiltDll)) {
     throw "Build output missing: $BuiltDll"
 }
+# Fail before stopping PowerToys if the build output is incomplete (same
+# key assemblies the pack scripts self-check).
+foreach ($required in @(
+        "plugin.json",
+        "Community.PowerToys.Run.Plugin.Snip.deps.json",
+        "Sdcb.SimdPaddleOCR.dll",
+        "Microsoft.ML.OnnxRuntime.dll",
+        "ZstdSharp.dll")) {
+    if (-not (Test-Path (Join-Path $BuildOut $required))) {
+        throw "Build output missing $required (incomplete build?); not deploying"
+    }
+}
 
 if ($SkipStop) {
     Write-Host "==> Skipping PowerToys stop (-SkipStop)"

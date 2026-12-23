@@ -311,7 +311,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         bottom.Children.Add(buttons);
 
         _reapplyButton = CreateButton(Properties.Resources.tr_reapply, isDefault: false);
-        _reapplyButton.Click += async (sender, e) => await ReapplyAsync();
+        _reapplyButton.Click += (sender, e) => SafeFireAndForget.Run(() => ReapplyAsync(), "TranslateResultWindow.ReapplyAsync", typeof(TranslateResultWindow));
         buttons.Children.Add(_reapplyButton);
 
         _pinImageButton = CreateButton(Properties.Resources.tr_pin_image, isDefault: false);
@@ -319,11 +319,11 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         buttons.Children.Add(_pinImageButton);
 
         _saveImageButton = CreateButton(Properties.Resources.tr_save_image, isDefault: false);
-        _saveImageButton.Click += async (sender, e) => await SaveImageAsync();
+        _saveImageButton.Click += (sender, e) => SafeFireAndForget.Run(() => SaveImageAsync(), "TranslateResultWindow.SaveImageAsync", typeof(TranslateResultWindow));
         buttons.Children.Add(_saveImageButton);
 
         _copyImageButton = CreateButton(Properties.Resources.tr_copy_image, isDefault: true);
-        _copyImageButton.Click += async (sender, e) => await CopyImageAsync();
+        _copyImageButton.Click += (sender, e) => SafeFireAndForget.Run(() => CopyImageAsync(), "TranslateResultWindow.CopyImageAsync", typeof(TranslateResultWindow));
         buttons.Children.Add(_copyImageButton);
 
         _copySourceButton = CreateButton(Properties.Resources.tr_copy_source, isDefault: false);
@@ -354,11 +354,14 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         UpdateActionButtons(enabled: false);
 
         PreviewKeyDown += OnPreviewKeyDown;
-        Loaded += async (sender, e) =>
-        {
-            StartBusyAnimation();
-            await RunPipelineAsync();
-        };
+        Loaded += (sender, e) => SafeFireAndForget.Run(
+            async () =>
+            {
+                StartBusyAnimation();
+                await RunPipelineAsync().ConfigureAwait(true);
+            },
+            "TranslateResultWindow.RunPipelineAsync",
+            typeof(TranslateResultWindow));
         Closed += OnClosed;
         SizeChanged += OnWindowSizeChanged;
     }
@@ -400,7 +403,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             firefoxNmt = translator as FirefoxNmtTranslator;
             if (firefoxNmt != null && _settings.PrewarmTranslatorOnTranslate)
             {
-                _ = firefoxNmt.PrewarmAsync(_settings.TargetLanguage ?? "简体中文");
+                SafeFireAndForget.Run(() => firefoxNmt.PrewarmAsync(_settings.TargetLanguage ?? "简体中文"), "TranslateResultWindow.PrewarmAsync", typeof(TranslateResultWindow));
             }
 
             // OCR returns fragments for inline code / punctuation runs; translating each
@@ -646,8 +649,36 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             return;
         }
 
-        var pinWindow = new PinImageWindow(bmp, _settings);
-        pinWindow.Show();
+        // Synchronous window construction on the UI thread: a failure here
+        // (bitmap copy in the PinImageWindow ctor, HWND creation in Show)
+        // must not escape the Click handler as an unhandled Dispatcher
+        // exception in the host.
+        PinImageWindow? pinWindow = null;
+        try
+        {
+            pinWindow = new PinImageWindow(bmp, _settings);
+            pinWindow.Show();
+            pinWindow.Activate();
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip translate pin image failed: {ex.Message}", ex, GetType());
+            try
+            {
+                pinWindow?.Close();
+            }
+            catch
+            {
+                // Already failing to pin; a half-shown window that also
+                // refuses to close must not mask the original failure.
+            }
+
+            if (!_closed)
+            {
+                _status.Foreground = ErrorBrush;
+                _status.Text = $"{Properties.Resources.msg_failed} {ex.Message}";
+            }
+        }
     }
 
     private void OnModelLoading(object? sender, EventArgs e)
@@ -879,7 +910,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
 
         try
         {
-            Clipboard.SetText(text);
+            ClipboardService.CopyText(text);
             _status.Foreground = SuccessBrush;
             _status.Text = Properties.Resources.ocr_copied;
         }

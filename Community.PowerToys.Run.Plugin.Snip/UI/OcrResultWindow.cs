@@ -470,7 +470,7 @@ public sealed class OcrResultWindow : Window, IDisposable
 
         try
         {
-            Clipboard.SetText(text);
+            ClipboardService.CopyText(text);
             ShowTransientStatus(Properties.Resources.ocr_copied, Color.FromRgb(48, 175, 85));
         }
         catch (ExternalException ex)
@@ -595,7 +595,7 @@ public sealed class OcrResultWindow : Window, IDisposable
         {
         }
 
-        _ = DisposeAfterRecognitionAsync();
+        SafeFireAndForget.Run(() => DisposeAfterRecognitionAsync(), "OcrResultWindow.DisposeAfterRecognitionAsync", typeof(OcrResultWindow));
         _statusClearTimer?.Stop();
         GC.SuppressFinalize(this);
     }

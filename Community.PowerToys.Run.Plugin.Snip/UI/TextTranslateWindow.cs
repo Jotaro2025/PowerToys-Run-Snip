@@ -404,7 +404,7 @@ public sealed class TextTranslateWindow : Window
 
         try
         {
-            Clipboard.SetText(_targetBox.Text);
+            ClipboardService.CopyText(_targetBox.Text);
             _statusText.Foreground = _theme.SuccessText;
             _statusText.Text = Properties.Resources.txt_tr_copied;
         }

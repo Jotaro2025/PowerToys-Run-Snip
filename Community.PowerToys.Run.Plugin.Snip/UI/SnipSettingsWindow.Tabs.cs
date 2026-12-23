@@ -234,7 +234,7 @@ public sealed partial class SnipSettingsWindow
         {
             try
             {
-                Clipboard.SetText(_localApiToken.Text ?? string.Empty);
+                ClipboardService.CopyText(_localApiToken.Text ?? string.Empty);
                 ShowLocalApiFeedback(Properties.Resources.settings_local_api_copied_token, isError: false);
             }
             catch (Exception ex)
@@ -277,7 +277,7 @@ public sealed partial class SnipSettingsWindow
         testBtn.Padding = new Thickness(8, 2, 8, 2);
         testBtn.FontSize = 11.5;
         testBtn.Margin = new Thickness(0, 0, 6, 0);
-        testBtn.Click += async (_, _) => await TestLocalApiHealthAsync().ConfigureAwait(true);
+        testBtn.Click += (_, _) => SafeFireAndForget.Run(() => TestLocalApiHealthAsync(), "SnipSettingsWindow.TestLocalApiHealthAsync", typeof(SnipSettingsWindow));
 
         var refresh = SecondaryButton(Properties.Resources.settings_local_api_refresh);
         refresh.Padding = new Thickness(8, 2, 8, 2);
@@ -368,13 +368,16 @@ public sealed partial class SnipSettingsWindow
     private void CopyLocalApiEndpoint(string kind)
     {
         int port = int.TryParse(_localApiPort?.Text?.Trim(), out int p) && p is >= 1024 and <= 65535 ? p : 17853;
-        string token = _localApiToken?.Text?.Trim() ?? string.Empty;
+
+        // Header-only auth: never embed the token in the copied URL (URLs
+        // leak into logs/history). Clients send it separately as
+        // "Authorization: Bearer <token>"; copy it with the token row above.
         string url = kind == "deeplx"
-            ? $"http://127.0.0.1:{port}/deeplx/{token}/translate"
-            : $"http://127.0.0.1:{port}/imme?token={token}";
+            ? $"http://127.0.0.1:{port}/deeplx/translate"
+            : $"http://127.0.0.1:{port}/imme";
         try
         {
-            Clipboard.SetText(url);
+            ClipboardService.CopyText(url);
             ShowLocalApiFeedback(Properties.Resources.settings_local_api_copied_url, isError: false);
         }
         catch (Exception ex)
@@ -417,7 +420,10 @@ public sealed partial class SnipSettingsWindow
         }
 
         _draft.LocalApiAllowedOrigins = _localApiOrigins.Text?.Trim() ?? string.Empty;
-        LocalTranslationApi.Apply(_draft);
+
+        // Guarded: live-applying from a window that outlived plugin
+        // Dispose must not resurrect the local API past teardown.
+        LocalTranslationApi.TryApplyUnlessStopped(_draft);
         UpdateLocalApiStatus();
     }
 
@@ -510,9 +516,10 @@ public sealed partial class SnipSettingsWindow
             _localApiEndpoints.Text =
                 $"GET  http://127.0.0.1:{port}/health\n" +
                 $"POST http://127.0.0.1:{port}/translate  |  /translate/batch\n" +
-                $"POST http://127.0.0.1:{port}/imme?token=<token>\n" +
+                $"POST http://127.0.0.1:{port}/imme\n" +
                 $"POST http://127.0.0.1:{port}/kiss  |  /hcfy\n" +
-                $"POST http://127.0.0.1:{port}/deeplx/<token>/translate";
+                $"POST http://127.0.0.1:{port}/deeplx/translate\n" +
+                Properties.Resources.settings_local_api_auth_hint;
         }
     }
 
@@ -552,10 +559,33 @@ public sealed partial class SnipSettingsWindow
     private UIElement BuildHistoryRow()
     {
         var clear = SecondaryButton(Properties.Resources.settings_history_clear);
+        // Clear/Count take the store's cross-process lock (bounded wait);
+        // keep them off the UI thread so a slow peer cannot freeze settings.
         clear.Click += (_, _) =>
         {
-            ScreenshotHistoryStore.Default.Clear();
-            UpdateHistoryStatus(cleared: true);
+            if (System.Windows.MessageBox.Show(
+                    Properties.Resources.settings_history_clear + "?",
+                    Properties.Resources.settings_history_clear,
+                    System.Windows.MessageBoxButton.YesNo,
+                    System.Windows.MessageBoxImage.Warning,
+                    System.Windows.MessageBoxResult.No) != System.Windows.MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            SafeFireAndForget.Run(
+            async () =>
+            {
+                bool cleared = await System.Threading.Tasks.Task.Run(
+                    () => ScreenshotHistoryStore.Default.Clear()).ConfigureAwait(true);
+
+                // Clear reports failure on cross-process lock timeout /
+                // index write error (nothing was deleted); the status
+                // must say so instead of claiming the history is gone.
+                UpdateHistoryStatus(cleared: cleared, clearFailed: !cleared);
+            },
+            "SnipSettingsWindow.ClearHistory",
+            typeof(SnipSettingsWindow));
         };
 
         var panel = new StackPanel
@@ -567,20 +597,31 @@ public sealed partial class SnipSettingsWindow
         return panel;
     }
 
-    private void UpdateHistoryStatus(bool cleared)
+    private void UpdateHistoryStatus(bool cleared, bool clearFailed = false)
     {
         if (_historyStatus == null)
         {
             return;
         }
 
-        string template = cleared
-            ? Properties.Resources.settings_history_cleared
-            : Properties.Resources.settings_history_count;
-        _historyStatus.Text = template.Replace(
-            "{0}",
-            ScreenshotHistoryStore.Default.Count.ToString(System.Globalization.CultureInfo.CurrentCulture),
-            StringComparison.Ordinal);
+        string template = clearFailed
+            ? Properties.Resources.settings_history_clear_failed
+            : cleared
+                ? Properties.Resources.settings_history_cleared
+                : Properties.Resources.settings_history_count;
+        var status = _historyStatus;
+        SafeFireAndForget.Run(
+            async () =>
+            {
+                int count = await System.Threading.Tasks.Task.Run(
+                    () => ScreenshotHistoryStore.Default.Count).ConfigureAwait(true);
+                status.Text = template.Replace(
+                    "{0}",
+                    count.ToString(System.Globalization.CultureInfo.CurrentCulture),
+                    StringComparison.Ordinal);
+            },
+            "SnipSettingsWindow.UpdateHistoryStatus",
+            typeof(SnipSettingsWindow));
     }
 
     private void UpdateTranslationCacheStatus(bool cleared)
@@ -657,11 +698,11 @@ public sealed partial class SnipSettingsWindow
 
         _fnmtDownloadBtn = SecondaryButton(Properties.Resources.settings_fnmt_packs_download);
         _fnmtDownloadBtn.Margin = new Thickness(8, 0, 0, 0);
-        _fnmtDownloadBtn.Click += async (_, _) => await DownloadSelectedFirefoxNmtPackAsync();
+        _fnmtDownloadBtn.Click += (_, _) => SafeFireAndForget.Run(() => DownloadSelectedFirefoxNmtPackAsync(), "SnipSettingsWindow.DownloadSelectedFirefoxNmtPackAsync", typeof(SnipSettingsWindow));
 
         _fnmtRefreshPacksBtn = SecondaryButton(Properties.Resources.settings_fnmt_packs_refresh);
         _fnmtRefreshPacksBtn.Margin = new Thickness(8, 0, 0, 0);
-        _fnmtRefreshPacksBtn.Click += async (_, _) => await RefreshFirefoxNmtRegistryAsync();
+        _fnmtRefreshPacksBtn.Click += (_, _) => SafeFireAndForget.Run(() => RefreshFirefoxNmtRegistryAsync(), "SnipSettingsWindow.RefreshFirefoxNmtRegistryAsync", typeof(SnipSettingsWindow));
 
         DockPanel.SetDock(_fnmtRefreshPacksBtn, Dock.Right);
         DockPanel.SetDock(_fnmtDownloadBtn, Dock.Right);
@@ -725,7 +766,7 @@ public sealed partial class SnipSettingsWindow
         var unload = SecondaryButton(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_unload_label, "Firefox NMT"));
         unload.Margin = new Thickness(0, 0, 0, 12);
         unload.HorizontalAlignment = HorizontalAlignment.Left;
-        unload.Click += async (_, _) =>
+        unload.Click += (_, _) => SafeFireAndForget.Run(async () =>
         {
             unload.IsEnabled = false;
             try
@@ -752,7 +793,7 @@ public sealed partial class SnipSettingsWindow
             {
                 unload.IsEnabled = true;
             }
-        };
+        }, "SnipSettingsWindow.UnloadFirefoxNmt", typeof(SnipSettingsWindow));
 
         return unload;
     }

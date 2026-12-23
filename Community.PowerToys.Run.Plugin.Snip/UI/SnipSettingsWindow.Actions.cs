@@ -134,7 +134,10 @@ public sealed partial class SnipSettingsWindow
         _target.CopyFrom(_draft);
         _appliedOnce = true;
         UiLanguageHelper.Apply(_target.UiLanguage);
-        LocalTranslationApi.Apply(_target);
+
+        // Guarded: saving from a window that outlived plugin Dispose must
+        // not resurrect the local API past teardown.
+        LocalTranslationApi.TryApplyUnlessStopped(_target);
         UpdateLocalApiStatus();
 
         if (!closeWindow)
