@@ -75,8 +75,15 @@ public static class ClipboardService
 
         try
         {
-            EmptyClipboard();
-            PutExclusionFormats();
+            if (!EmptyClipboard() || !PutExclusionFormats())
+            {
+                // Fail closed: without the exclusion formats the capture
+                // would land in Win+V history / cloud sync. An empty
+                // clipboard is recoverable; a synced screenshot is not.
+                Log.Warn("Snip clipboard exclusion formats could not be placed; capture not copied.", typeof(ClipboardService));
+                return false;
+            }
+
             bool placed = false;
             try
             {
@@ -131,8 +138,14 @@ public static class ClipboardService
 
         try
         {
-            EmptyClipboard();
-            PutExclusionFormats();
+            if (!EmptyClipboard() || !PutExclusionFormats())
+            {
+                // Fail closed (see CopyBitmap): never place OCR text, a
+                // translation or the API token without the history/cloud
+                // exclusion formats.
+                throw new InvalidOperationException(Properties.Resources.msg_clipboard_place_failed);
+            }
+
             if (!SetHGlobalFormat(CfUnicodeText, bytes))
             {
                 throw new InvalidOperationException(Properties.Resources.msg_clipboard_place_failed);
@@ -162,7 +175,7 @@ public static class ClipboardService
             {
                 if (box.SelectionLength > 0)
                 {
-                    CopyText(box.SelectedText);
+                    TryCopyExcluded(box.SelectedText);
                 }
 
                 e.Handled = true;
@@ -176,9 +189,8 @@ public static class ClipboardService
             ApplicationCommands.Cut,
             (_, e) =>
             {
-                if (box.SelectionLength > 0 && !box.IsReadOnly)
+                if (box.SelectionLength > 0 && !box.IsReadOnly && TryCopyExcluded(box.SelectedText))
                 {
-                    CopyText(box.SelectedText);
                     box.SelectedText = string.Empty;
                 }
 
@@ -189,6 +201,25 @@ public static class ClipboardService
                 e.CanExecute = box.SelectionLength > 0 && !box.IsReadOnly;
                 e.Handled = true;
             }));
+    }
+
+    /// <summary>
+    /// Command-handler wrapper: a failed excluded copy (clipboard busy, or
+    /// exclusion formats refused) must not throw out of a WPF command
+    /// binding into the host process. Returns false so Cut keeps the text.
+    /// </summary>
+    private static bool TryCopyExcluded(string text)
+    {
+        try
+        {
+            CopyText(text);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Snip excluded copy failed: {ex.Message}", typeof(ClipboardService));
+            return false;
+        }
     }
 
     /// <summary>
@@ -360,8 +391,12 @@ public static class ClipboardService
 
         try
         {
-            EmptyClipboard();
-            PutExclusionFormats();
+            if (!EmptyClipboard() || !PutExclusionFormats())
+            {
+                Log.Warn("Snip clipboard exclusion formats could not be placed; capture not copied.", typeof(ClipboardService));
+                return false;
+            }
+
             bool placed = false;
             if (payload.RentedDib != null && payload.DibLength > 0)
             {
@@ -403,14 +438,35 @@ public static class ClipboardService
     /// same names are what <c>DataObject.SetData</c> would use on the
     /// managed path.
     /// </summary>
-    private static void PutExclusionFormats()
+    private static bool PutExclusionFormats()
+        => TryPutExclusionFormats(name =>
+        {
+            Span<byte> zero = stackalloc byte[sizeof(uint)];
+            zero.Clear();
+            return SetHGlobalFormat(RegisterClipboardFormat(name), zero);
+        });
+
+    /// <summary>
+    /// Places every exclusion format through <paramref name="placeFormat"/>
+    /// and reports whether <em>all</em> of them landed. Callers must not
+    /// place the payload when this returns false: a partially excluded
+    /// copy could still enter clipboard history or cloud sync. Internal
+    /// with an injectable placer so tests can pin the fail-closed gate
+    /// without touching the real clipboard.
+    /// </summary>
+    internal static bool TryPutExclusionFormats(Func<string, bool> placeFormat)
     {
-        Span<byte> zero = stackalloc byte[sizeof(uint)];
-        zero.Clear();
+        ArgumentNullException.ThrowIfNull(placeFormat);
+
+        bool allPlaced = true;
         foreach (string name in ExclusionFormatNames)
         {
-            SetHGlobalFormat(RegisterClipboardFormat(name), zero);
+            // &= (not &&=): attempt every format even after a failure, so
+            // the formats that can land still do.
+            allPlaced &= placeFormat(name);
         }
+
+        return allPlaced;
     }
 
     /// <returns>True when the format was placed (clipboard owns the HGLOBAL).</returns>

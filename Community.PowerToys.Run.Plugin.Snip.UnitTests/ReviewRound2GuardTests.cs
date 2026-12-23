@@ -48,6 +48,9 @@ public class ReviewRound2GuardTests
             }
         });
         thread.SetApartmentState(ApartmentState.STA);
+        // Background: a Join timeout must fail the test, not keep the
+        // test host alive on a wedged foreground STA thread.
+        thread.IsBackground = true;
         thread.Start();
         Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
         if (failure != null)

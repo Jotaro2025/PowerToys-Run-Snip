@@ -141,7 +141,7 @@ public sealed partial class ScrollCaptureController
         }
     }
 
-    private async Task<WriteableBitmap> StitchStoppedTilesAsync()
+    private async Task<WriteableBitmap?> StitchStoppedTilesAsync()
     {
         _stitchingOverlayActive = true;
         _stoppedPending = false;
@@ -195,8 +195,7 @@ public sealed partial class ScrollCaptureController
                 {
                     if (_discarding)
                     {
-                        resultBitmap = await _dispatcher.InvokeAsync(EmptyTile)
-                            .Task.ConfigureAwait(true);
+                        resultBitmap = null;
                         break;
                     }
 
@@ -212,7 +211,7 @@ public sealed partial class ScrollCaptureController
                     tile.Dispose();
                 }
 
-                SnipVerbose.Scroll($"[scroll] stitch complete — {tilesCopy.Length} tiles → h={resultBitmap.PixelHeight} truncated={plan.Truncated}");
+                SnipVerbose.Scroll($"[scroll] stitch complete — {tilesCopy.Length} tiles → h={resultBitmap?.PixelHeight} truncated={plan.Truncated}");
             }
         }
         catch (Exception ex)
@@ -221,7 +220,10 @@ public sealed partial class ScrollCaptureController
 
             // Once streaming has consumed (disposed) tiles, the first-tile
             // fallback is no longer available; planning/allocation failures
-            // happen before that and still fall back.
+            // happen before that and still fall back. A streaming failure
+            // reports null instead of a blank capture-sized bitmap: the
+            // caller must keep the overlay (and tell the user) rather than
+            // export an empty image as if the stitch had succeeded.
             if (!streamingStarted && _tiles.Count > 0)
             {
                 var fallback = _tiles[0];
@@ -229,7 +231,7 @@ public sealed partial class ScrollCaptureController
             }
             else
             {
-                resultBitmap = await _dispatcher.InvokeAsync(EmptyTile).Task.ConfigureAwait(true);
+                resultBitmap = null;
             }
         }
         finally
@@ -239,7 +241,7 @@ public sealed partial class ScrollCaptureController
             DisposeTiles();
         }
 
-        return resultBitmap ?? await _dispatcher.InvokeAsync(EmptyTile).Task.ConfigureAwait(true);
+        return resultBitmap;
     }
 
     public void Cancel() => SafeFireAndForget.Run(() => CancelAsync(), "ScrollCaptureController.CancelAsync", typeof(ScrollCaptureController));

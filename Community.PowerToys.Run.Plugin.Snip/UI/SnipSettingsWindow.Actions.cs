@@ -270,7 +270,12 @@ public sealed partial class SnipSettingsWindow
         _draft.LocalApiEnabled = _localApiEnabled.IsChecked == true;
         _draft.LocalApiPort = ReadNumber(_localApiPort, Properties.Resources.opt_local_api_port_label, 1024, 65535, _draft.LocalApiPort);
         _draft.LocalApiToken = TokenText.Trim();
-        if (_draft.LocalApiEnabled && string.IsNullOrEmpty(_draft.LocalApiToken))
+        if (!string.IsNullOrEmpty(_draft.LocalApiToken))
+        {
+            _draft.LocalApiTokenUndecryptable = false;
+        }
+
+        if (_draft.LocalApiEnabled && string.IsNullOrEmpty(_draft.LocalApiToken) && !_draft.LocalApiTokenUndecryptable)
         {
             _draft.LocalApiToken = LocalTranslationApi.GenerateToken();
             TokenText = _draft.LocalApiToken;
@@ -330,10 +335,27 @@ public sealed partial class SnipSettingsWindow
         string recentColors = _draft.RecentColors;
         string lastSelection = _draft.LastSelection;
         string uiLanguage = _draft.UiLanguage;
+
+        // Keep the local-API token (and its undecryptable-stored-value
+        // guard): resetting preferences must not silently rotate the
+        // credential every configured client uses, nor overwrite a
+        // stored ciphertext this machine cannot decrypt with an empty
+        // token. The API itself resets to disabled like everything else.
+        string localApiToken = _draft.LocalApiToken;
+        bool localApiTokenUndecryptable = _draft.LocalApiTokenUndecryptable;
         _draft.CopyFrom(defaults);
         _draft.RecentColors = recentColors;
         _draft.LastSelection = lastSelection;
         _draft.UiLanguage = uiLanguage;
+        _draft.LocalApiToken = localApiToken;
+        _draft.LocalApiTokenUndecryptable = localApiTokenUndecryptable;
+        if (_searchBox != null)
+        {
+            // Show the reset values: a leftover search filter would keep
+            // most cards hidden behind the "defaults restored" status.
+            _searchBox.Text = string.Empty;
+        }
+
         SetTokenVisible(false);
         LoadDraftIntoUi();
         UpdateTranslateVisibility();
@@ -470,7 +492,7 @@ public sealed partial class SnipSettingsWindow
         if (errors.Count > 0)
         {
             _hotkeyStatus.Text = string.Join("\n", errors.Select(HotkeyBindings.Describe));
-            _hotkeyStatus.Foreground = new SolidColorBrush(Color.FromRgb(180, 80, 60));
+            _hotkeyStatus.Foreground = _theme.ErrorText;
             return;
         }
 
@@ -524,7 +546,7 @@ public sealed partial class SnipSettingsWindow
         if (mods == 0)
         {
             _hotkeyStatus.Text = Properties.Resources.settings_hotkey_need_modifier;
-            _hotkeyStatus.Foreground = new SolidColorBrush(Color.FromRgb(180, 80, 60));
+            _hotkeyStatus.Foreground = _theme.ErrorText;
             e.Handled = true;
             return;
         }
@@ -537,9 +559,18 @@ public sealed partial class SnipSettingsWindow
     private void UpdateTranslateVisibility()
     {
         var provider = SelectedProvider();
-        _firefoxNmtPanel.Visibility = provider == TranslatorProvider.FirefoxNmt
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        bool visible = provider == TranslatorProvider.FirefoxNmt;
+
+        // Respect an active settings search as well: switching provider
+        // (or clearing the search) must not resurrect the panel on a
+        // page the filter has narrowed away from it.
+        if (visible && _settingsSearchNeedle.Length > 0)
+        {
+            visible = CollectSearchText(_firefoxNmtPanel)
+                .Contains(_settingsSearchNeedle, StringComparison.OrdinalIgnoreCase);
+        }
+
+        _firefoxNmtPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SelectOcrBackend(OcrBackendKind backend)
@@ -791,14 +822,16 @@ public sealed partial class SnipSettingsWindow
 
         _fnmtRefreshPacksBtn.IsEnabled = false;
         _fnmtDownloadBtn.IsEnabled = false;
+        using var cts = new System.Threading.CancellationTokenSource();
+        _modelDownloadCts = cts;
         try
         {
             using var manager = new FirefoxNmt.Models.MozillaModelManager(
                 EffectiveFirefoxNmtModelDir(),
                 EffectiveFirefoxNmtConfigDir(),
                 offline: false);
-            await manager.RefreshRecordsAsync().ConfigureAwait(true);
-            var pairs = await manager.GetAvailableLanguagePairsAsync().ConfigureAwait(true);
+            await manager.RefreshRecordsAsync(cts.Token).ConfigureAwait(true);
+            var pairs = await manager.GetAvailableLanguagePairsAsync(cts.Token).ConfigureAwait(true);
 
             _fnmtDownloadPair.Items.Clear();
             foreach (var (from, to) in pairs)
@@ -817,12 +850,21 @@ public sealed partial class SnipSettingsWindow
 
             _fnmtPackStatus.Text = string.Create(System.Globalization.CultureInfo.CurrentCulture, $"{Properties.Resources.settings_pairs_loaded.Replace("{0}", pairs.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal)}");
         }
+        catch (OperationCanceledException)
+        {
+            // Window closed mid-refresh; nothing to report.
+        }
         catch (Exception ex)
         {
             _fnmtPackStatus.Text = ex.Message;
         }
         finally
         {
+            if (ReferenceEquals(_modelDownloadCts, cts))
+            {
+                _modelDownloadCts = null;
+            }
+
             _fnmtRefreshPacksBtn.IsEnabled = true;
             _fnmtDownloadBtn.IsEnabled = true;
         }
@@ -836,10 +878,12 @@ public sealed partial class SnipSettingsWindow
         }
 
         string pairLabel = $"{pair.Item1} → {pair.Item2}";
-        _fnmtDownloadBtn.IsEnabled = false;
         _fnmtRefreshPacksBtn.IsEnabled = false;
+        _fnmtDownloadBtn.Content = Properties.Resources.settings_fnmt_packs_cancel_download;
         _fnmtPackStatus.Text = Properties.Resources.settings_fnmt_packs_downloading.Replace("{0}", pairLabel, StringComparison.Ordinal);
 
+        using var cts = new System.Threading.CancellationTokenSource();
+        _modelDownloadCts = cts;
         try
         {
             string modelDir = EffectiveFirefoxNmtModelDir();
@@ -847,10 +891,15 @@ public sealed partial class SnipSettingsWindow
             await System.Threading.Tasks.Task.Run(async () =>
             {
                 using var manager = new FirefoxNmt.Models.MozillaModelManager(modelDir, configDir, offline: false);
-                await manager.EnsureModelAsync(pair.Item1, pair.Item2).ConfigureAwait(false);
+                await manager.EnsureModelAsync(pair.Item1, pair.Item2, cts.Token).ConfigureAwait(false);
             }).ConfigureAwait(true);
 
             _fnmtPackStatus.Text = Properties.Resources.settings_fnmt_packs_download_ok.Replace("{0}", pairLabel, StringComparison.Ordinal);
+            RefreshInstalledFirefoxNmtPacks();
+        }
+        catch (OperationCanceledException)
+        {
+            _fnmtPackStatus.Text = Properties.Resources.settings_fnmt_packs_download_cancelled.Replace("{0}", pairLabel, StringComparison.Ordinal);
             RefreshInstalledFirefoxNmtPacks();
         }
         catch (Exception ex)
@@ -859,6 +908,12 @@ public sealed partial class SnipSettingsWindow
         }
         finally
         {
+            if (ReferenceEquals(_modelDownloadCts, cts))
+            {
+                _modelDownloadCts = null;
+            }
+
+            _fnmtDownloadBtn.Content = Properties.Resources.settings_fnmt_packs_download;
             _fnmtDownloadBtn.IsEnabled = true;
             _fnmtRefreshPacksBtn.IsEnabled = true;
         }

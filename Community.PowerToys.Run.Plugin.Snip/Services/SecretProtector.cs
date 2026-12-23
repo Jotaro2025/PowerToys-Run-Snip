@@ -62,18 +62,34 @@ internal static class SecretProtector
     /// <summary>
     /// Returns the plaintext of a stored value. Legacy plaintext is returned unchanged.
     /// A protected value that cannot be decrypted (other machine / user, corrupted) yields
-    /// an empty string and a warning in the plugin log.
+    /// an empty string and a warning in the plugin log. Callers that would
+    /// persist a replacement must use <see cref="TryUnprotect"/> instead, so
+    /// a decrypt failure is not mistaken for "no secret stored" and the
+    /// original ciphertext silently overwritten.
     /// </summary>
     public static string Unprotect(string stored)
+        => TryUnprotect(stored, out string plain) ? plain : string.Empty;
+
+    /// <summary>
+    /// Like <see cref="Unprotect"/>, but returns <c>false</c> when a
+    /// protected value exists yet cannot be decrypted (settings restored
+    /// from another machine / user, or corrupted). Empty and legacy
+    /// plaintext values succeed. On failure <paramref name="plain"/> is
+    /// empty and the stored ciphertext must be left untouched until the
+    /// user explicitly enters or regenerates a replacement.
+    /// </summary>
+    public static bool TryUnprotect(string stored, out string plain)
     {
+        plain = string.Empty;
         if (string.IsNullOrEmpty(stored))
         {
-            return string.Empty;
+            return true;
         }
 
         if (!IsProtected(stored))
         {
-            return stored;
+            plain = stored;
+            return true;
         }
 
         try
@@ -82,7 +98,8 @@ internal static class SecretProtector
             byte[] data = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
             try
             {
-                return Encoding.UTF8.GetString(data);
+                plain = Encoding.UTF8.GetString(data);
+                return true;
             }
             finally
             {
@@ -92,9 +109,32 @@ internal static class SecretProtector
         catch (Exception ex) when (ex is CryptographicException || ex is FormatException)
         {
             Log.Warn(
-                $"Snip: stored HTTP API key could not be decrypted (settings from another machine or user?); re-enter it. {ex.Message}",
+                $"Snip: stored secret could not be decrypted (settings from another machine or user?); keeping the stored value untouched until it is re-entered. {ex.Message}",
                 typeof(SecretProtector));
-            return string.Empty;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Like <see cref="Protect"/>, but returns <c>false</c> instead of
+    /// throwing when DPAPI encryption fails, so a settings save can omit
+    /// the secret patch (leaving the previously stored value in place)
+    /// rather than aborting the whole save or writing plaintext.
+    /// </summary>
+    public static bool TryProtect(string plain, out string stored)
+    {
+        stored = string.Empty;
+        try
+        {
+            stored = Protect(plain);
+            return true;
+        }
+        catch (CryptographicException ex)
+        {
+            Log.Warn(
+                $"Snip: secret could not be DPAPI-encrypted; leaving the previously stored value untouched. {ex.Message}",
+                typeof(SecretProtector));
+            return false;
         }
     }
 }

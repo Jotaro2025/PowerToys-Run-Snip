@@ -59,9 +59,11 @@ internal static class ScreenshotHistoryFilter
                 return createdLocal.Year == nowLocal.Year && createdLocal.Month == nowLocal.Month;
         }
 
+        // Date/size spellings users actually type: ISO and slash dates,
+        // Chinese 年/月/日 fragments, and x / × / * size separators.
         string haystack = string.Create(
             CultureInfo.InvariantCulture,
-            $"{createdLocal:yyyy-MM-dd HH:mm} {entry.PixelWidth}x{entry.PixelHeight} {entry.PixelWidth}×{entry.PixelHeight} {entry.PixelWidth} {entry.PixelHeight} {OriginNames(entry.Origin)}");
+            $"{createdLocal:yyyy-MM-dd HH:mm} {createdLocal:yyyy/MM/dd} {createdLocal:M/d} {createdLocal.Year}年{createdLocal.Month}月{createdLocal.Day}日 {createdLocal.Month}月{createdLocal.Day}日 {entry.PixelWidth}x{entry.PixelHeight} {entry.PixelWidth}×{entry.PixelHeight} {entry.PixelWidth}*{entry.PixelHeight} {entry.PixelWidth} {entry.PixelHeight} {OriginNames(entry.Origin)}");
         return haystack.Contains(token, StringComparison.OrdinalIgnoreCase);
     }
 

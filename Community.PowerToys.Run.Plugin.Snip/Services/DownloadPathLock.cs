@@ -122,6 +122,33 @@ internal static class DownloadPathLock
         }
     }
 
+    /// <summary>
+    /// Blocking acquisition for synchronous callers: polls
+    /// <see cref="TryAcquire"/> until <paramref name="timeout"/> elapses,
+    /// returning null instead of throwing on timeout so best-effort work
+    /// (cache flush/clear) can defer to a later attempt.
+    /// </summary>
+    internal static IDisposable? AcquireBlocking(string path, TimeSpan timeout)
+    {
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            if (TryAcquire(path, out IDisposable? lease))
+            {
+                return lease;
+            }
+
+            if (elapsed.Elapsed >= timeout)
+            {
+                return null;
+            }
+
+            Thread.Sleep(timeout - elapsed.Elapsed > PollInterval
+                ? PollInterval
+                : timeout - elapsed.Elapsed);
+        }
+    }
+
     private static string Normalize(string path)
         => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 

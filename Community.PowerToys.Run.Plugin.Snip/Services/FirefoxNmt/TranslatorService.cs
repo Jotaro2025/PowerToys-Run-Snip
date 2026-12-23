@@ -9,7 +9,6 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Collections.Concurrent;
 using FirefoxNmt.Core;
 using FirefoxNmt.Models;
 
@@ -28,7 +27,13 @@ namespace FirefoxNmt;
 public sealed class TranslatorService : IDisposable, IAsyncDisposable
 {
     private readonly MozillaModelManager _modelManager;
-    private readonly ConcurrentDictionary<string, Lazy<Task<TranslationEngine>>> _engines = new(StringComparer.OrdinalIgnoreCase);
+
+    // Guarded by _lock. Each load carries its own cancellation source and
+    // waiter count: the shared download/conversion runs while at least one
+    // caller waits for it, and is cancelled when the last waiter leaves
+    // (user cancel, timeout, dispose) instead of downloading to completion
+    // with nobody listening.
+    private readonly Dictionary<string, EngineLoad> _engines = new(StringComparer.OrdinalIgnoreCase);
     private readonly int _maxConcurrentRuns;
     private readonly object _lock = new();
     private bool _disposed;
@@ -117,17 +122,24 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
         // disposal was requested after the operation started.
         var lease = AcquireLease(allowRetired: true);
 
+        string key = $"{fromLang}_{toLang}";
+        EngineLoad load;
+        lock (_lock)
+        {
+            if (!_engines.TryGetValue(key, out load!)
+                || (load.Cts.IsCancellationRequested && !load.Task.IsCompletedSuccessfully))
+            {
+                load = new EngineLoad();
+                load.Task = Task.Run(() => LoadEngineCoreAsync(key, fromLang, toLang, load));
+                _engines[key] = load;
+            }
+
+            load.Waiters++;
+        }
+
         try
         {
-            string key = $"{fromLang}_{toLang}";
-            var lazy = _engines.GetOrAdd(key, _ => new Lazy<Task<TranslationEngine>>(
-                () => LoadEngineCoreAsync(key, fromLang, toLang),
-                LazyThreadSafetyMode.ExecutionAndPublication));
-
-            // WaitAsync(ct): cancelling the wait abandons this lease, but the
-            // load itself keeps running and stays tracked in _engines, so a
-            // later teardown still disposes the finished engine.
-            var engine = await lazy.Value.WaitAsync(ct).ConfigureAwait(false);
+            var engine = await load.Task.WaitAsync(ct).ConfigureAwait(false);
             lease.Engine = engine;
             return lease;
         }
@@ -136,13 +148,38 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
             lease.Dispose();
             throw;
         }
+        finally
+        {
+            bool cancelLoad = false;
+            lock (_lock)
+            {
+                load.Waiters--;
+                if (load.Waiters == 0 && !load.Task.IsCompleted)
+                {
+                    // Last waiter gone: stop the download/conversion
+                    // instead of letting it run to completion unattended.
+                    // Remove first so a new caller starts a fresh load
+                    // rather than joining the cancelled one.
+                    cancelLoad = true;
+                    if (_engines.TryGetValue(key, out var current) && ReferenceEquals(current, load))
+                    {
+                        _engines.Remove(key);
+                    }
+                }
+            }
+
+            if (cancelLoad)
+            {
+                load.Cts.Cancel();
+            }
+        }
     }
 
-    private async Task<TranslationEngine> LoadEngineCoreAsync(string key, string fromLang, string toLang)
+    private async Task<TranslationEngine> LoadEngineCoreAsync(string key, string fromLang, string toLang, EngineLoad load)
     {
         try
         {
-            var paths = await _modelManager.EnsureModelAsync(fromLang, toLang, CancellationToken.None).ConfigureAwait(false);
+            var paths = await _modelManager.EnsureModelAsync(fromLang, toLang, load.Cts.Token).ConfigureAwait(false);
             int threadsPerRun = Math.Clamp(Environment.ProcessorCount / _maxConcurrentRuns, 1, 4);
 
             // SessionOptions is only needed while the InferenceSession is
@@ -163,9 +200,12 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
         {
             // Remove only our own entry so a retry can load again; never evict
             // a newer entry that a concurrent retry may have installed.
-            if (_engines.TryGetValue(key, out var current))
+            lock (_lock)
             {
-                _engines.TryRemove(new KeyValuePair<string, Lazy<Task<TranslationEngine>>>(key, current));
+                if (_engines.TryGetValue(key, out var current) && ReferenceEquals(current, load))
+                {
+                    _engines.Remove(key);
+                }
             }
 
             throw;
@@ -190,12 +230,15 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
 
     public ValueTask DisposeAsync()
     {
+        EngineLoad[] loads;
         lock (_lock)
         {
             if (_disposeTask != null)
             {
                 return new ValueTask(_disposeTask);
             }
+
+            loads = _engines.Values.ToArray();
 
             _disposed = true;
             _drainedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -205,8 +248,21 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
             }
 
             _disposeTask = DisposeCoreAsync(_drainedTcs.Task);
-            return new ValueTask(_disposeTask);
         }
+
+        // Retiring cancels in-flight model downloads/conversions right
+        // away (outside the lock: cancellation callbacks may release
+        // leases). Engines already loaded are untouched here; teardown
+        // still waits for leases to drain before disposing them.
+        foreach (var load in loads)
+        {
+            if (!load.Task.IsCompleted)
+            {
+                load.Cts.Cancel();
+            }
+        }
+
+        return new ValueTask(_disposeTask);
     }
 
     private async Task DisposeCoreAsync(Task drained)
@@ -220,16 +276,18 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
         // were abandoned by a cancelled waiter may still be running: wait
         // for them and dispose whatever they produced instead of leaking the
         // session (the old code skipped non-completed entries entirely).
-        foreach (var entry in _engines.Values)
+        EngineLoad[] loads;
+        lock (_lock)
         {
-            if (!entry.IsValueCreated)
-            {
-                continue;
-            }
+            loads = _engines.Values.ToArray();
+            _engines.Clear();
+        }
 
+        foreach (var entry in loads)
+        {
             try
             {
-                var engine = await entry.Value.ConfigureAwait(false);
+                var engine = await entry.Task.ConfigureAwait(false);
                 engine.Dispose();
             }
             catch
@@ -239,7 +297,6 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
             }
         }
 
-        _engines.Clear();
         _modelManager.Dispose();
     }
 
@@ -268,6 +325,16 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
                 _drainedTcs?.TrySetResult();
             }
         }
+    }
+
+    private sealed class EngineLoad
+    {
+        public CancellationTokenSource Cts { get; } = new();
+
+        public Task<TranslationEngine> Task { get; set; } = null!;
+
+        // Guarded by the owner's _lock.
+        public int Waiters { get; set; }
     }
 
     private sealed class EngineLease : IDisposable

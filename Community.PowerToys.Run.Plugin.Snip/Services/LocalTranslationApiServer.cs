@@ -63,7 +63,7 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             return plus > 0 ? info[..plus] : info;
         }
 
-        return asm.GetName().Version?.ToString(3) ?? "1.7.0";
+        return asm.GetName().Version?.ToString(3) ?? "unknown";
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -76,6 +76,7 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
     private readonly object _startLock = new();
     private readonly object _rateLock = new();
     private readonly Queue<long> _requestTimes = new();
+    private readonly Queue<long> _unauthenticatedRequestTimes = new();
     private readonly string _token;
     private readonly string[] _allowedOrigins;
     private readonly Func<IReadOnlyList<string>, string, CancellationToken, Task<IReadOnlyList<string>>> _translate;
@@ -329,7 +330,18 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
                 Interlocked.Increment(ref _totalRequests);
                 if (method == null || target == null || headers == null)
                 {
-                    await WriteJsonAsync(stream, 400, "Bad Request", "{\"error\":\"malformed request\"}", null, headerTimeout.Token, keepAlive: false).ConfigureAwait(false);
+                    // Malformed requests are part of the unauthenticated
+                    // surface and share its rate-limit bucket.
+                    bool withinLimit = TryAcquireUnauthenticatedRateLimit();
+                    await WriteJsonAsync(
+                        stream,
+                        withinLimit ? 400 : 429,
+                        withinLimit ? "Bad Request" : "Too Many Requests",
+                        withinLimit ? "{\"error\":\"malformed request\"}" : "{\"error\":\"rate limit exceeded\"}",
+                        null,
+                        headerTimeout.Token,
+                        keepAlive: false,
+                        retryAfterSeconds: withinLimit ? null : 60).ConfigureAwait(false);
                     break;
                 }
 
@@ -421,6 +433,20 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
 
         string? origin = headers.TryGetValue("origin", out var originValue) ? originValue.Trim() : null;
         string? allowOrigin = ResolveAllowOrigin(origin);
+
+        // The unauthenticated surface (liveness probes, CORS preflight,
+        // failed-auth attempts, bad Host/Origin) has its own rate-limit
+        // bucket, separate from the authorized translation budget: a local
+        // process flooding /health or guessing tokens must not be able to
+        // spin this server unbounded, nor starve legitimate translations
+        // by exhausting their bucket. Authorized requests skip it (their
+        // POSTs are limited below; concurrency bounds the rest).
+        if (!IsAuthorized(headers) && !TryAcquireUnauthenticatedRateLimit())
+        {
+            await WriteJsonAsync(stream, 429, "Too Many Requests", "{\"error\":\"rate limit exceeded\"}", allowOrigin, cancellationToken, keepAlive: false, retryAfterSeconds: 60).ConfigureAwait(false);
+            return (false, []);
+        }
+
         if (origin != null && _allowedOrigins.Length > 0 && allowOrigin == null)
         {
             // Explicit allowlist configured: foreign origins are refused
@@ -555,7 +581,7 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         if (rejectConcurrent || !TryAcquireRateLimit())
         {
             string error = rejectConcurrent ? "too many concurrent requests" : "rate limit exceeded";
-            await WriteJsonAsync(stream, 429, "Too Many Requests", ErrorJson(error), allowOrigin, cancellationToken, keepAlive: false).ConfigureAwait(false);
+            await WriteJsonAsync(stream, 429, "Too Many Requests", ErrorJson(error), allowOrigin, cancellationToken, keepAlive: false, retryAfterSeconds: 60).ConfigureAwait(false);
             return (false, []);
         }
 
@@ -705,22 +731,30 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
     private static string ErrorJson(string? message)
         => JsonSerializer.Serialize(new { error = message ?? "unavailable" }, JsonOptions);
 
-    private bool TryAcquireRateLimit()
+    private bool TryAcquireRateLimit() => TryAcquireRateLimit(_requestTimes);
+
+    /// <summary>
+    /// Same per-minute budget as authorized translations, in a separate
+    /// bucket for requests without a valid token (see HandleRequestAsync).
+    /// </summary>
+    private bool TryAcquireUnauthenticatedRateLimit() => TryAcquireRateLimit(_unauthenticatedRequestTimes);
+
+    private bool TryAcquireRateLimit(Queue<long> requestTimes)
     {
         long now = Environment.TickCount64;
         lock (_rateLock)
         {
-            while (_requestTimes.Count > 0 && now - _requestTimes.Peek() > 60_000)
+            while (requestTimes.Count > 0 && now - requestTimes.Peek() > 60_000)
             {
-                _requestTimes.Dequeue();
+                requestTimes.Dequeue();
             }
 
-            if (_requestTimes.Count >= _maxRequestsPerMinute)
+            if (requestTimes.Count >= _maxRequestsPerMinute)
             {
                 return false;
             }
 
-            _requestTimes.Enqueue(now);
+            requestTimes.Enqueue(now);
             return true;
         }
     }

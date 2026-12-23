@@ -201,7 +201,7 @@ Setting **Preload OCR when snipping** (on by default): after the overlay’s fir
 
 The plugin ships with **Firefox NMT** (Mozilla Bergamot / Marian ONNX) as the default built-in offline translator — no cloud API key required, with parallel ONNX inference and English-pivot multi-language support.
 
-- **On-demand language packs**: automatically downloaded from Mozilla Remote Settings with SHA-256 verification and converted locally to ONNX, cached in `%LOCALAPPDATA%\firefoxnmt\models\` by default (custom folder, offline-only mode, and pack management are available in Settings)
+- **On-demand language packs**: automatically downloaded from Mozilla Remote Settings with SHA-256 verification (registry fetched over HTTPS from fixed Mozilla hosts, attachment hashes/sizes and the converted model verified at each step; the registry response itself is not signature-verified — see the trust-root note on `MozillaModelManager`; downloads are cancellable) and converted locally to ONNX, cached in `%LOCALAPPDATA%\firefoxnmt\models\` by default (custom folder, offline-only mode, and pack management are available in Settings)
 - **Idle unload**: ONNX sessions unload after the idle-unload timer (default 10 minutes, `0` disables); you can also unload manually from Settings
 - **Preload translation model** (on by default): when the image-translate window opens, installed ONNX sessions prewarm in the background in parallel with OCR
 - **Translation memory** (on by default): exact source→translation pairs are cached per engine + model + target language in `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\translation-memory.json` (LRU, up to 5000 entries); disable or clear in Settings. Nothing readable is stored: keys are HMAC-SHA-256 under a per-install random salt (itself DPAPI-encrypted in a sibling `.salt` file, so guessed source text cannot be verified offline) and translations are DPAPI-encrypted; legacy plaintext/unsalted caches migrate on load, and if encryption fails the old plaintext file is deleted rather than left readable
@@ -241,7 +241,7 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
   -d '{"texts":["Hello world"],"target":"简体中文"}'
 ```
 
-Security: constant-time token comparison (**`Authorization: Bearer <token>` header only — never put the token in the URL**; `?token=` and path tokens are no longer accepted; persisted encrypted via Windows DPAPI), Host validation (DNS rebinding protection), optional Origin allowlist, and request body/text count/length caps. Full protocol: [`docs/local-translation-api.md`](docs/local-translation-api.md); minimal MV3 extension sample: [`samples/browser-extension`](samples/browser-extension).
+Security: constant-time token comparison (**`Authorization: Bearer <token>` header only — never put the token in the URL**; `?token=` and path tokens are no longer accepted; persisted encrypted via Windows DPAPI), Host validation (DNS rebinding protection), optional Origin allowlist, and request body/text count/length caps; the unauthenticated surface (liveness/preflight/failed auth) is rate-limited separately from authorized translation. The token is masked in Settings by default, and if DPAPI cannot decrypt the stored token no replacement is silently generated over it — regenerate explicitly. Full protocol: [`docs/local-translation-api.md`](docs/local-translation-api.md); minimal MV3 extension sample: [`samples/browser-extension`](samples/browser-extension).
 
 ## Known limitations
 

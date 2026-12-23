@@ -159,7 +159,7 @@ public class SimdPaddleOcrServiceTests
         byte[] png = RenderOnStaThread();
         Assert.IsNotNull(PngReader.TryReadSize(png));
 
-        var lines = await SimdPaddleOcrService.RecognizeLinesAsync(png);
+        var lines = await RecognizeWithTimeoutAsync(SimdPaddleOcrService.RecognizeLinesAsync(png));
 
         Assert.IsNotEmpty(lines, "expected at least one recognized line");
         string all = string.Join(" ", lines.Select(l => l.Text));
@@ -187,7 +187,7 @@ public class SimdPaddleOcrServiceTests
         byte[] png = RenderOnStaThread();
         var settings = new SnipSettings { OcrEngine = (OcrEngineKind)legacyValue };
 
-        var lines = await OcrService.RecognizeForTranslateAsync(null, png, settings);
+        var lines = await RecognizeWithTimeoutAsync(OcrService.RecognizeForTranslateAsync(null, png, settings));
 
         Assert.IsNotEmpty(lines, "expected at least one recognized line");
         StringAssert.Contains(
@@ -205,7 +205,7 @@ public class SimdPaddleOcrServiceTests
         // the rows misread and split). The service raises it to 4096.
         byte[] png = RenderOnStaThreadTall(3440, 1440, 12, fontSize: 14);
 
-        var lines = await SimdPaddleOcrService.RecognizeLinesAsync(png);
+        var lines = await RecognizeWithTimeoutAsync(SimdPaddleOcrService.RecognizeLinesAsync(png));
 
         Assert.IsTrue(lines.Count >= 10, $"expected ~12 rows, got {lines.Count}");
 
@@ -225,7 +225,7 @@ public class SimdPaddleOcrServiceTests
         // to PaddleOCR; this path must not depend on an encoded PNG.
         BitmapSource bitmap = RenderBitmapOnStaThread();
 
-        var lines = await SimdPaddleOcrService.RecognizeLinesAsync(bitmap, OcrBackendKind.Cpu);
+        var lines = await RecognizeWithTimeoutAsync(SimdPaddleOcrService.RecognizeLinesAsync(bitmap, OcrBackendKind.Cpu));
 
         Assert.IsNotEmpty(lines);
         StringAssert.Contains(
@@ -234,99 +234,81 @@ public class SimdPaddleOcrServiceTests
             $"digits misread: {string.Join(" | ", lines.Select(l => l.Text))}");
     }
 
-    private static BitmapSource RenderBitmapOnStaThread()
-    {
-        BitmapSource result = null;
-        var thread = new Thread(() =>
-        {
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen())
-            {
-                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 320, 80));
-                var text = new FormattedText(
-                    "Snip 1234",
-                    CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight,
-                    new Typeface(new FontFamily("Arial"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-                    40,
-                    Brushes.Black,
-                    1.0);
-                dc.DrawText(text, new Point(12, 18));
-            }
+    // Real inference on a 2-core CI runner is slow but bounded; without a
+    // ceiling a wedged native call hangs the whole test host until the job
+    // timeout instead of failing this one test with a name attached.
+    private static async Task<IReadOnlyList<OcrTextLine>> RecognizeWithTimeoutAsync(
+        Task<IReadOnlyList<OcrTextLine>> recognition)
+        => await recognition.WaitAsync(TimeSpan.FromMinutes(3));
 
-            var bitmap = new RenderTargetBitmap(320, 80, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(visual);
-            bitmap.Freeze();
-            result = bitmap;
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
-        return result;
-    }
+    private static BitmapSource RenderBitmapOnStaThread()
+        => RunOnStaThread(() => RenderTextBitmap(320, 80, [("Snip 1234", 40, 12, 18)]));
 
     private static byte[] RenderOnStaThreadTall(int width, int height, int rows, int fontSize = 28)
-    {
-        byte[] png = null;
-        var thread = new Thread(() =>
-        {
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen())
-            {
-                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, height));
-                for (int i = 0; i < rows; i++)
-                {
-                    var text = new FormattedText(
-                        $"Row {i:00} count 1234",
-                        CultureInfo.InvariantCulture,
-                        FlowDirection.LeftToRight,
-                        new Typeface(new FontFamily("Arial"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-                        fontSize,
-                        Brushes.Black,
-                        1.0);
-                    dc.DrawText(text, new Point(16, 20 + (i * ((height - 40) / rows))));
-                }
-            }
-
-            var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(visual);
-            bitmap.Freeze();
-            png = PngEncoder.Encode(bitmap);
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
-        return png;
-    }
+        => RunOnStaThread(() => PngEncoder.Encode(RenderTextBitmap(
+            width,
+            height,
+            Enumerable.Range(0, rows)
+                .Select(i => ($"Row {i:00} count 1234", fontSize, 16, 20 + (i * ((height - 40) / rows))))
+                .ToArray())));
 
     private static byte[] RenderOnStaThread()
+        => RunOnStaThread(() => PngEncoder.Encode(
+            RenderTextBitmap(320, 80, [("Snip 1234", 40, 12, 18)])));
+
+    private static BitmapSource RenderTextBitmap(
+        int width,
+        int height,
+        (string Text, int FontSize, int X, int Y)[] lines)
     {
-        byte[] png = null;
-        var thread = new Thread(() =>
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
         {
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen())
+            dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, height));
+            foreach (var (text, fontSize, x, y) in lines)
             {
-                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 320, 80));
-                var text = new FormattedText(
-                    "Snip 1234",
+                var formatted = new FormattedText(
+                    text,
                     CultureInfo.InvariantCulture,
                     FlowDirection.LeftToRight,
                     new Typeface(new FontFamily("Arial"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-                    40,
+                    fontSize,
                     Brushes.Black,
                     1.0);
-                dc.DrawText(text, new Point(12, 18));
+                dc.DrawText(formatted, new Point(x, y));
             }
+        }
 
-            var bitmap = new RenderTargetBitmap(320, 80, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(visual);
-            bitmap.Freeze();
-            png = PngEncoder.Encode(bitmap);
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private static T RunOnStaThread<T>(Func<T> action)
+    {
+        T result = default;
+        Exception failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                result = action();
+            }
+            catch (Exception ex)
+            {
+                // Capture instead of letting it escape the STA thread:
+                // an unhandled exception there crashes the test host and
+                // every other test in the run reports as not executed.
+                failure = ex;
+            }
         });
         thread.SetApartmentState(ApartmentState.STA);
+        // Background: a Join timeout must fail the test, not keep the
+        // test host alive on a wedged foreground STA thread.
+        thread.IsBackground = true;
         thread.Start();
         Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(30)), "test thread did not finish within 30s");
-        return png;
+        return failure != null ? throw failure : result;
     }
 }

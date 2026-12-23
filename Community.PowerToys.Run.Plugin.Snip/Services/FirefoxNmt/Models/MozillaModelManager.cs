@@ -15,6 +15,7 @@ using System.Text.Json.Serialization;
 using FirefoxNmt.Converter;
 using ZstdSharp;
 using DownloadPathLock = Community.PowerToys.Run.Plugin.Snip.Services.DownloadPathLock;
+using SafeDirectoryDelete = Community.PowerToys.Run.Plugin.Snip.Services.SafeDirectoryDelete;
 
 namespace FirefoxNmt.Models;
 
@@ -32,6 +33,28 @@ public sealed record InstalledLanguagePack(
     long SizeBytes,
     bool IsOnnxReady);
 
+/// <summary>
+/// Downloads and verifies Firefox Translations (Bergamot) model files.
+/// </summary>
+/// <remarks>
+/// Trust root, stated plainly: the model registry is Mozilla's Remote
+/// Settings collection fetched over HTTPS from a fixed Mozilla host, and
+/// every attachment is pinned by the SHA-256/size in that registry
+/// (compressed and decompressed), with the converted model.onnx bound to
+/// those hashes by its sidecar. The registry response itself is NOT
+/// signature-verified here (Remote Settings x5u chain verification is not
+/// implemented), and the cached <c>records.json</c> in the user profile is
+/// plain JSON: an attacker who can rewrite it — or MITM Mozilla's TLS —
+/// can pin hashes of their choosing. That is the same trust Firefox
+/// places in the endpoint minus its signature check; a built-in pinned
+/// hash manifest was rejected because Mozilla publishes new model
+/// versions independently of plugin releases, so pinning would break
+/// model updates (and new language pairs) until a plugin update. The
+/// mitigations in place: fixed HTTPS hosts, strict validation of every
+/// registry field that reaches a path/URL (language codes, file types,
+/// attachment location/filename, hash format, size bounds), and
+/// fail-closed hash verification before anything is installed or loaded.
+/// </remarks>
 public sealed class MozillaModelManager : IDisposable
 {
     private const string RecordsUrl = "https://firefox.settings.services.mozilla.com/v1/buckets/main-preview/collections/translations-models-v2/records";
@@ -288,12 +311,21 @@ public sealed class MozillaModelManager : IDisposable
 
     public bool IsLanguagePairInstalled(string fromLang, string toLang)
     {
+        if (!IsValidLanguageCode(fromLang) || !IsValidLanguageCode(toLang))
+            return false;
+
         string pairDir = Path.Combine(_modelDir, $"{fromLang}_{toLang}");
         return File.Exists(Path.Combine(pairDir, "model.onnx"));
     }
 
     public bool RemoveLanguagePair(string fromLang, string toLang)
     {
+        // Language codes reach a recursive delete: anything that is not a
+        // plain BCP-47-ish code (path separators, "..", rooted paths from
+        // a tampered registry or settings value) is refused outright.
+        if (!IsValidLanguageCode(fromLang) || !IsValidLanguageCode(toLang))
+            return false;
+
         string pairDir = Path.Combine(_modelDir, $"{fromLang}_{toLang}");
         if (!Directory.Exists(pairDir))
             return false;
@@ -308,7 +340,7 @@ public sealed class MozillaModelManager : IDisposable
             if (!Directory.Exists(pairDir))
                 return false;
 
-            Directory.Delete(pairDir, recursive: true);
+            SafeDirectoryDelete.DeleteRecursive(pairDir);
             return true;
         }
     }
@@ -321,6 +353,10 @@ public sealed class MozillaModelManager : IDisposable
 
     public async Task<ModelPaths> EnsureModelAsync(string fromLang, string toLang, CancellationToken ct = default)
     {
+        if (!IsValidLanguageCode(fromLang) || !IsValidLanguageCode(toLang))
+            throw new ArgumentException($"Invalid language code: '{fromLang}' -> '{toLang}'.");
+
+        ct.ThrowIfCancellationRequested();
         var records = await GetRecordsAsync(ct);
         var pairRecords = records
             .Where(r => r.SourceLanguage == fromLang && r.TargetLanguage == toLang)
@@ -356,12 +392,15 @@ public sealed class MozillaModelManager : IDisposable
                 // Fail closed on missing integrity metadata: an attachment
                 // without hash/size (or a record without the decompressed
                 // hash) is never downloaded or trusted.
-                if (string.IsNullOrWhiteSpace(item.Attachment.Hash)
+                if (!IsKnownFileType(item.FileType)
+                    || !IsSha256Hex(item.Attachment.Hash)
+                    || !IsSha256Hex(item.DecompressedHash)
                     || item.Attachment.Size <= 0
-                    || string.IsNullOrWhiteSpace(item.DecompressedHash))
+                    || item.Attachment.Size > MaxDecompressedBytes
+                    || !IsValidAttachmentLocation(item.Attachment.Location))
                 {
                     throw new InvalidDataException(
-                        $"Model record for {item.FileType} ({fromLang}->{toLang}) is missing hash/size metadata; refusing to use it.");
+                        $"Model record for {item.FileType} ({fromLang}->{toLang}) has missing or invalid hash/size/location metadata; refusing to use it.");
                 }
 
                 string targetName = SanitizeFilename(item.Attachment.Filename.EndsWith(".zst", StringComparison.OrdinalIgnoreCase)
@@ -420,6 +459,7 @@ public sealed class MozillaModelManager : IDisposable
                     .ConfigureAwait(false);
             if (decision != OnnxIntegrityDecision.UseExisting)
             {
+                ct.ThrowIfCancellationRequested();
                 TryDelete(onnxPath);
                 TryDelete(metadataPath);
 
@@ -435,6 +475,7 @@ public sealed class MozillaModelManager : IDisposable
                     LexSourceHash = lexSourceHash,
                 };
 
+                ct.ThrowIfCancellationRequested();
                 string tmpOnnx = onnxPath + ".tmp";
                 await File.WriteAllBytesAsync(tmpOnnx, onnxBytes, ct).ConfigureAwait(false);
                 File.Move(tmpOnnx, onnxPath, overwrite: true);
@@ -662,6 +703,53 @@ public sealed class MozillaModelManager : IDisposable
     {
         var doc = JsonSerializer.Deserialize<RecordsResponse>(json);
         return doc?.Data ?? throw new InvalidDataException("Invalid Firefox records JSON.");
+    }
+
+    /// <summary>
+    /// BCP-47-ish language code (e.g. <c>en</c>, <c>zh-Hans</c>,
+    /// <c>pt-BR</c>). Language codes become directory names, so anything
+    /// with separators, dots or other punctuation is rejected before it
+    /// can reach a path — in particular the recursive delete in
+    /// <see cref="RemoveLanguagePair"/>.
+    /// </summary>
+    internal static bool IsValidLanguageCode(string? code)
+    {
+        if (string.IsNullOrEmpty(code) || code.Length > 16)
+            return false;
+
+        string[] parts = code.Split('-');
+        if (parts[0].Length is < 2 or > 3 || !parts[0].All(char.IsAsciiLetter))
+            return false;
+
+        return parts.Skip(1).All(part =>
+            part.Length is >= 2 and <= 8 && part.All(char.IsAsciiLetterOrDigit));
+    }
+
+    private static bool IsKnownFileType(string? fileType)
+        => fileType is "model" or "vocab" or "srcvocab" or "trgvocab" or "lex";
+
+    /// <summary>
+    /// Registry attachment locations are relative CDN paths. Reject
+    /// anything that could escape the fixed attachments host or path:
+    /// schemes, rooted/protocol-relative paths, query/fragment, backslash
+    /// and <c>..</c> segments.
+    /// </summary>
+    internal static bool IsValidAttachmentLocation(string? location)
+    {
+        if (string.IsNullOrWhiteSpace(location) || location.Length > 512)
+            return false;
+
+        if (location.StartsWith('/') || location.Contains('\\')
+            || location.Contains(':') || location.Contains('?') || location.Contains('#'))
+        {
+            return false;
+        }
+
+        return location.Split('/').All(segment =>
+            segment.Length > 0
+            && segment != ".."
+            && segment != "."
+            && segment.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or '~'));
     }
 
     private static string SanitizeFilename(string name)

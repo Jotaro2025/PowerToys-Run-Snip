@@ -783,6 +783,12 @@
   <data name="settings_fnmt_packs_download_ok" xml:space="preserve">
     <value>语言包 {0} 已就绪。</value>
   </data>
+  <data name="settings_fnmt_packs_cancel_download" xml:space="preserve">
+    <value>取消下载</value>
+  </data>
+  <data name="settings_fnmt_packs_download_cancelled" xml:space="preserve">
+    <value>已取消下载 {0}。</value>
+  </data>
   <data name="settings_fnmt_packs_delete" xml:space="preserve">
     <value>删除</value>
   </data>
@@ -1042,7 +1048,7 @@
     <value>自由</value>
   </data>
   <data name="tip_aspect_ratio" xml:space="preserve">
-    <value>宽高比：{0}（点击或按 R 循环 自由 / 16:9 / 4:3 / 1:1 / 自定义；右键输入自定义宽:高；拖拽时按住 Shift 临时锁定 1:1）</value>
+    <value>宽高比：{0}（点击或按 R 循环 自由 / 16:9 / 4:3 / 1:1 / 自定义；右键或 Shift+Enter 输入自定义宽:高；拖拽时按住 Shift 临时锁定 1:1）</value>
   </data>
   <data name="aspect_locked_hint" xml:space="preserve">
     <value>已锁定 {0} — 拖拽选区，按 R 切换</value>
@@ -1194,19 +1200,19 @@
   <data name="help_body" xml:space="preserve">
     <value>Enter — 完成        Esc / 右键 — 取消
 Ctrl+C — 复制       Ctrl+S — 保存
-Ctrl+Z — 撤销       Ctrl+Y — 重做
+Ctrl+Z — 撤销       Ctrl+Y / Ctrl+Shift+Z — 重做
 Delete — 删除选中标注
-1–9、0 — 选择 / 矩形 / 椭圆 / 箭头 / 直线 / 画笔 / 文字 / 高亮 / 编号 / 马赛克
+1–9、0 — 选择 / 矩形 / 椭圆 / 箭头 / 直线 / 画笔 / 文字 / 高亮 / 编号 / 马赛克（再按 0 切换马赛克效果）
 Shift+1–7 — 颜色板    Shift+8 — 自定义颜色
 [ / ] — 笔画粗细          Ctrl+= / Ctrl+- — 文字字号
 O — 文字提取 (OCR)   Q — 识别二维码 / 条形码
 T — 图片翻译      P — 钉住图片
 G — 滚动截屏       Shift+G — 向上滚动截屏
 Shift+R — 录制 GIF     Shift+T — 文字背景
-R — 循环宽高比锁定（拖拽时 Shift：1:1）
+R — 循环宽高比锁定（拖拽时 Shift：1:1；右键 chip 输入自定义）
 方向键 — 微调选区 1px（Ctrl：10px，Shift：改大小）
 C / Shift+C — 复制放大镜取色值（十六进制 / RGB）
-文字编辑：Enter 提交，Shift+Enter 换行，Esc 取消编辑
+文字编辑：Enter / Ctrl+Enter 提交，Shift+Enter 换行，Esc 取消编辑
 Tab / 方向键 — 在工具栏按钮间移动；Enter / 空格激活
 ? 或 F1 — 本帮助</value>
   </data>
@@ -1241,7 +1247,7 @@ Tab / 方向键 — 在工具栏按钮间移动；Enter / 空格激活
     <value>GIF 最大帧数</value>
   </data>
   <data name="opt_gif_max_frames_desc" xml:space="preserve">
-    <value>录制达到此帧数后停止（10–600）。默认 300。</value>
+    <value>录制达到此帧数后停止（10–600）；选区较大时可能因帧内存预算先行停止。默认 300。</value>
   </data>
   <data name="settings_search_placeholder" xml:space="preserve">
     <value>搜索设置</value>

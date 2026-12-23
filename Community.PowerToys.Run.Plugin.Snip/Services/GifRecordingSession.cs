@@ -33,7 +33,6 @@ internal sealed class GifRecordingSession : IDisposable
     internal const int MaxMaxFrames = 600;
     private const long MinBudgetBytes = 24L * 1024 * 1024;
     private const long MaxBudgetBytes = 256L * 1024 * 1024;
-    private const int TargetFrames = 80;
 
     private readonly Int32Rect _physicalRect;
     private readonly ICaptureService _capture;
@@ -82,8 +81,18 @@ internal sealed class GifRecordingSession : IDisposable
         double scale = Math.Min(1.0, dimension / (double)Math.Max(physicalRect.Width, physicalRect.Height));
         _width = Math.Max(1, (int)Math.Round(physicalRect.Width * scale));
         _height = Math.Max(1, (int)Math.Round(physicalRect.Height * scale));
-        long sourceBytes = checked((long)physicalRect.Width * physicalRect.Height * 4);
-        BudgetBytes = Math.Clamp(sourceBytes * TargetFrames, MinBudgetBytes, MaxBudgetBytes);
+
+        // Budget from the OUTPUT frame size and the configured frame cap:
+        // the old source-size × 80 formula made GifMaxFrames mostly
+        // unreachable (a 960×540 selection stopped at 80 frames whatever
+        // the setting said) and gave the same output size a different
+        // frame allowance depending on how large the source selection
+        // was. The 256 MB ceiling still bounds retained memory, so very
+        // large frames stop before the frame cap — EffectiveMaxFrames
+        // says where.
+        long frameBytes = checked((long)_width * _height * 4);
+        BudgetBytes = Math.Clamp(frameBytes * _maxFrames, MinBudgetBytes, MaxBudgetBytes);
+        EffectiveMaxFrames = (int)Math.Min(_maxFrames, Math.Max(1, BudgetBytes / frameBytes));
     }
 
     public static TimeSpan Interval => TimeSpan.FromMilliseconds(DefaultIntervalMs);
@@ -91,6 +100,12 @@ internal sealed class GifRecordingSession : IDisposable
     internal int IntervalMs => _intervalMs;
 
     internal int MaxFrames => _maxFrames;
+
+    /// <summary>
+    /// Frames that will actually be retained: the configured cap, or
+    /// fewer when the retained-memory budget fills first (large frames).
+    /// </summary>
+    internal int EffectiveMaxFrames { get; }
 
     public bool IsRunning => _started && !_token.IsCancellationRequested && !_loop.IsCompleted;
 
@@ -130,7 +145,7 @@ internal sealed class GifRecordingSession : IDisposable
         int frameBytes = checked(_width * _height * 4);
         try
         {
-            while (!_token.IsCancellationRequested && FrameCount < _maxFrames && frameBytes <= BudgetBytes - _retainedBytes)
+            while (!_token.IsCancellationRequested && FrameCount < EffectiveMaxFrames && frameBytes <= BudgetBytes - _retainedBytes)
             {
                 long captureStart = clock.ElapsedMilliseconds;
                 try

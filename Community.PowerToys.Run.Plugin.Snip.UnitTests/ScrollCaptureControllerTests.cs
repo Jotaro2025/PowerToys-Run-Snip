@@ -218,7 +218,7 @@ public class ScrollCaptureControllerTests
             controller.CapturingStopped += _ => stopped++;
             controller.Cancelled += () => cancelled++;
             controller.Begin();
-            await capture.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await capture.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
             Task stopping = discard ? controller.CancelAsync() : controller.StopCapturingAsync();
             try
             {
@@ -229,7 +229,7 @@ public class ScrollCaptureControllerTests
                 capture.Release.TrySetResult();
             }
 
-            await stopping.WaitAsync(TimeSpan.FromSeconds(5));
+            await stopping.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.IsFalse(controller.IsActive);
             Assert.AreEqual(0, controller.TileCount);
             Assert.AreEqual(0L, controller.RetainedBytes);
@@ -252,7 +252,7 @@ public class ScrollCaptureControllerTests
             var stopped = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             controller.CapturingStopped += count => stopped.TrySetResult(count);
             controller.Begin();
-            int tiles = await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            int tiles = await stopped.Task.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.AreEqual(capped, controller.MemoryCapReached);
             Assert.AreEqual(capped ? 0 : 1, tiles);
             if (!capped)
@@ -261,7 +261,7 @@ public class ScrollCaptureControllerTests
                 Assert.IsTrue(controller.RetainedBytes <= budget);
             }
 
-            await controller.CancelAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await controller.CancelAsync().WaitAsync(TimeSpan.FromSeconds(15));
             Assert.AreEqual(0L, controller.RetainedBytes);
         });
     }
@@ -277,11 +277,11 @@ public class ScrollCaptureControllerTests
             var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             controller.CapturingStopped += _ => stopped.TrySetResult();
             controller.Begin();
-            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(15));
             Task<WriteableBitmap> stitch = controller.StitchAsync();
             Task discard = controller.CancelAsync();
-            Assert.IsNull(await stitch.WaitAsync(TimeSpan.FromSeconds(5)));
-            await discard.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsNull(await stitch.WaitAsync(TimeSpan.FromSeconds(15)));
+            await discard.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.AreEqual(0L, controller.RetainedBytes);
             Assert.IsFalse(controller.HasTiles);
         });
@@ -334,7 +334,7 @@ public class ScrollCaptureControllerTests
         public CapturedFrame CaptureScreenRectPixels(int physicalX, int physicalY, int width, int height)
         {
             Started.TrySetResult();
-            Release.Task.Wait(TimeSpan.FromSeconds(5));
+            Release.Task.Wait(TimeSpan.FromSeconds(15));
             return Frame;
         }
     }

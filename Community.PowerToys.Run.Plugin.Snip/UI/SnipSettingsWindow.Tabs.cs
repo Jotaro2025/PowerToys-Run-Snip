@@ -340,7 +340,7 @@ public sealed partial class SnipSettingsWindow
             Height = 9,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0),
-            Fill = new SolidColorBrush(Color.FromRgb(140, 140, 148)),
+            Fill = _theme.TextTertiary,
         };
 
         var restart = SecondaryButton(Properties.Resources.settings_local_api_restart);
@@ -470,7 +470,7 @@ public sealed partial class SnipSettingsWindow
             return;
         }
 
-        if (_localApiEnabled.IsChecked == true && string.IsNullOrWhiteSpace(TokenText))
+        if (_localApiEnabled.IsChecked == true && string.IsNullOrWhiteSpace(TokenText) && !_draft.LocalApiTokenUndecryptable)
         {
             TokenText = LocalTranslationApi.GenerateToken();
         }
@@ -489,7 +489,12 @@ public sealed partial class SnipSettingsWindow
             ? Math.Clamp(port, 1024, 65535)
             : _draft.LocalApiPort;
         _draft.LocalApiToken = TokenText.Trim();
-        if (_draft.LocalApiEnabled && string.IsNullOrEmpty(_draft.LocalApiToken))
+        if (!string.IsNullOrEmpty(_draft.LocalApiToken))
+        {
+            _draft.LocalApiTokenUndecryptable = false;
+        }
+
+        if (_draft.LocalApiEnabled && string.IsNullOrEmpty(_draft.LocalApiToken) && !_draft.LocalApiTokenUndecryptable)
         {
             _draft.LocalApiToken = LocalTranslationApi.GenerateToken();
             TokenText = _draft.LocalApiToken;
@@ -529,7 +534,7 @@ public sealed partial class SnipSettingsWindow
         }
 
         _localApiFeedback.Text = message;
-        _localApiFeedback.Foreground = new SolidColorBrush(isError ? Color.FromRgb(180, 60, 40) : Color.FromRgb(34, 130, 65));
+        _localApiFeedback.Foreground = isError ? _theme.ErrorText : _theme.SuccessText;
         _localApiFeedback.Visibility = Visibility.Visible;
     }
 
@@ -547,19 +552,19 @@ public sealed partial class SnipSettingsWindow
 
         if (_localApiEnabled.IsChecked != true)
         {
-            _localApiDot.Fill = new SolidColorBrush(Color.FromRgb(150, 150, 158));
+            _localApiDot.Fill = _theme.TextTertiary;
             _localApiStatus.Text = Properties.Resources.settings_local_api_status_disabled;
-            _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+            _localApiStatus.Foreground = _theme.TextSecondary;
             _localApiMetrics.Text = string.Empty;
         }
         else if (status.Running)
         {
-            _localApiDot.Fill = new SolidColorBrush(Color.FromRgb(34, 155, 72));
+            _localApiDot.Fill = _theme.SuccessText;
             _localApiStatus.Text = Properties.Resources.settings_local_api_status_running.Replace(
                 "{0}",
                 status.BaseUrl ?? $"http://127.0.0.1:{port}",
                 StringComparison.Ordinal);
-            _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(30, 120, 60));
+            _localApiStatus.Foreground = _theme.SuccessText;
 
             string uptime = status.StartedAtUtc.HasValue
                 ? FormatUptime(DateTime.UtcNow - status.StartedAtUtc.Value)
@@ -571,19 +576,19 @@ public sealed partial class SnipSettingsWindow
         }
         else if (!string.IsNullOrWhiteSpace(status.Error))
         {
-            _localApiDot.Fill = new SolidColorBrush(Color.FromRgb(200, 70, 50));
+            _localApiDot.Fill = _theme.ErrorText;
             _localApiStatus.Text = Properties.Resources.settings_local_api_status_error.Replace(
                 "{0}",
                 status.Error,
                 StringComparison.Ordinal);
-            _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(180, 80, 40));
+            _localApiStatus.Foreground = _theme.ErrorText;
             _localApiMetrics.Text = string.Empty;
         }
         else
         {
-            _localApiDot.Fill = new SolidColorBrush(Color.FromRgb(210, 150, 40));
+            _localApiDot.Fill = _theme.WarningText;
             _localApiStatus.Text = Properties.Resources.settings_local_api_pending_save;
-            _localApiStatus.Foreground = new SolidColorBrush(Color.FromRgb(150, 105, 25));
+            _localApiStatus.Foreground = _theme.WarningText;
             _localApiMetrics.Text = string.Empty;
         }
 
@@ -775,7 +780,17 @@ public sealed partial class SnipSettingsWindow
 
         _fnmtDownloadBtn = SecondaryButton(Properties.Resources.settings_fnmt_packs_download);
         _fnmtDownloadBtn.Margin = new Thickness(8, 0, 0, 0);
-        _fnmtDownloadBtn.Click += (_, _) => SafeFireAndForget.Run(() => DownloadSelectedFirefoxNmtPackAsync(), "SnipSettingsWindow.DownloadSelectedFirefoxNmtPackAsync", typeof(SnipSettingsWindow));
+        _fnmtDownloadBtn.Click += (_, _) =>
+        {
+            // While a download runs the button is its Cancel button.
+            if (_modelDownloadCts != null)
+            {
+                _modelDownloadCts.Cancel();
+                return;
+            }
+
+            SafeFireAndForget.Run(() => DownloadSelectedFirefoxNmtPackAsync(), "SnipSettingsWindow.DownloadSelectedFirefoxNmtPackAsync", typeof(SnipSettingsWindow));
+        };
 
         _fnmtRefreshPacksBtn = SecondaryButton(Properties.Resources.settings_fnmt_packs_refresh);
         _fnmtRefreshPacksBtn.Margin = new Thickness(8, 0, 0, 0);

@@ -45,7 +45,8 @@ internal sealed partial class LocalTranslationApiServer
         string json,
         string? allowOrigin,
         CancellationToken cancellationToken,
-        bool keepAlive = false)
+        bool keepAlive = false,
+        int? retryAfterSeconds = null)
     {
         byte[] body = Encoding.UTF8.GetBytes(json);
         var head = new StringBuilder()
@@ -54,6 +55,11 @@ internal sealed partial class LocalTranslationApiServer
             .Append("Content-Length: ").Append(body.Length).Append("\r\n")
             .Append("Cache-Control: no-store\r\n")
             .Append(keepAlive ? "Connection: keep-alive\r\nKeep-Alive: timeout=15, max=100\r\n" : "Connection: close\r\n");
+
+        if (retryAfterSeconds.HasValue)
+        {
+            head.Append("Retry-After: ").Append(retryAfterSeconds.Value).Append("\r\n");
+        }
 
         if (allowOrigin != null)
         {

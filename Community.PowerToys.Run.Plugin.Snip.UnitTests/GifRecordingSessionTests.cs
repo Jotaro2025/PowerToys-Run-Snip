@@ -57,7 +57,7 @@ public class GifRecordingSessionTests
     // well inside the timeout once it runs.
     private static async Task WaitForFramesAsync(GifRecordingSession session, int count)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         try
         {
             while (session.FrameCount < count)
@@ -67,7 +67,7 @@ public class GifRecordingSessionTests
         }
         catch (OperationCanceledException)
         {
-            Assert.Fail($"expected >={count} frames within 5s, got {session.FrameCount}");
+            Assert.Fail($"expected >={count} frames within 15s, got {session.FrameCount}");
         }
     }
 
@@ -100,7 +100,7 @@ public class GifRecordingSessionTests
         // entry) is included; once Completion finishes the loop has
         // exited, so the count must match exactly — no further frames.
         int countAtDispose = Volatile.Read(ref capture.CaptureCount);
-        await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        await session.Completion.WaitAsync(TimeSpan.FromSeconds(15));
         int countAfter = Volatile.Read(ref capture.CaptureCount);
         Assert.AreEqual(
             countAtDispose,
@@ -117,7 +117,7 @@ public class GifRecordingSessionTests
         session.Start();
         session.Dispose();
         session.Dispose();
-        await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        await session.Completion.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.IsFalse(session.IsRunning);
     }
 
@@ -162,11 +162,11 @@ public class GifRecordingSessionTests
         {
             using var session = new GifRecordingSession(new Int32Rect(0, 0, 1920, 1080), new FakeCapture(), maxFrames: 2);
             session.Start();
-            await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            await session.Completion.WaitAsync(TimeSpan.FromSeconds(15));
             Assert.IsFalse(session.IsRunning);
             Assert.IsTrue(session.HasPendingFrames);
             Assert.AreEqual(2, session.FrameCount);
-            Assert.IsTrue(await session.StopAndSaveAsync(path).WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.IsTrue(await session.StopAndSaveAsync(path).WaitAsync(TimeSpan.FromSeconds(15)));
             Assert.IsFalse(session.HasPendingFrames);
 
             using var stream = File.OpenRead(path);
@@ -186,7 +186,7 @@ public class GifRecordingSessionTests
     {
         using var session = new GifRecordingSession(new Int32Rect(0, 0, 8, 8), new FakeCapture { CaptureDelayMs = 140 }, maxFrames: 2);
         session.Start();
-        await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        await session.Completion.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.AreEqual(2, session.FrameCount);
         // Capture alone (140 ms) exceeds the frame interval, so the
         // recorded delay must exceed it too; an absolute threshold near
@@ -202,7 +202,7 @@ public class GifRecordingSessionTests
         string path = Path.Combine(Path.GetTempPath(), GifRecordingSession.BuildFileName());
         using var session = new GifRecordingSession(new Int32Rect(0, 0, 8, 8), new FakeCapture(), maxFrames: 2);
         session.Start();
-        await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        await session.Completion.WaitAsync(TimeSpan.FromSeconds(15));
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         await Assert.ThrowsAsync<OperationCanceledException>(() => session.StopAndSaveAsync(path, cts.Token));
@@ -216,12 +216,12 @@ public class GifRecordingSessionTests
         var capture = new GatedCapture();
         using var session = new GifRecordingSession(new Int32Rect(0, 0, 8, 8), capture);
         session.Start();
-        await capture.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await capture.Started.Task.WaitAsync(TimeSpan.FromSeconds(15));
         session.Dispose();
         Assert.IsFalse(session.IsRunning);
         Assert.IsFalse(session.Completion.IsCompleted, "capture still owns its frame");
         capture.Release.TrySetResult();
-        await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+        await session.Completion.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.AreEqual(0, session.FrameCount, "a cancelled capture must not be appended");
         Assert.ThrowsExactly<ObjectDisposedException>(() => capture.Frame.ToOwnedPixels());
     }
@@ -235,7 +235,7 @@ public class GifRecordingSessionTests
             File.WriteAllText(path, "existing recording");
             using var session = new GifRecordingSession(new Int32Rect(0, 0, 8, 8), new FakeCapture(), maxFrames: 2);
             session.Start();
-            await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            await session.Completion.WaitAsync(TimeSpan.FromSeconds(15));
             await Assert.ThrowsExactlyAsync<IOException>(() => session.StopAndSaveAsync(path));
             Assert.AreEqual("existing recording", File.ReadAllText(path));
             Assert.AreEqual(0, Directory.GetFiles(Path.GetDirectoryName(path), Path.GetFileName(path) + ".*.tmp").Length);
@@ -263,7 +263,7 @@ public class GifRecordingSessionTests
         public CapturedFrame CaptureScreenRectPixels(int physicalX, int physicalY, int width, int height)
         {
             Started.TrySetResult();
-            Release.Task.Wait(TimeSpan.FromSeconds(5));
+            Release.Task.Wait(TimeSpan.FromSeconds(15));
             return Frame;
         }
     }

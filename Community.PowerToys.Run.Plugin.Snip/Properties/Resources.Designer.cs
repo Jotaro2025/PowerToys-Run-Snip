@@ -1935,6 +1935,10 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
 
         internal static string settings_fnmt_packs_download_ok => ResourceManager.GetString("settings_fnmt_packs_download_ok", resourceCulture);
 
+        internal static string settings_fnmt_packs_cancel_download => ResourceManager.GetString("settings_fnmt_packs_cancel_download", resourceCulture);
+
+        internal static string settings_fnmt_packs_download_cancelled => ResourceManager.GetString("settings_fnmt_packs_download_cancelled", resourceCulture);
+
         internal static string settings_fnmt_packs_delete => ResourceManager.GetString("settings_fnmt_packs_delete", resourceCulture);
 
         internal static string settings_fnmt_packs_ready => ResourceManager.GetString("settings_fnmt_packs_ready", resourceCulture);

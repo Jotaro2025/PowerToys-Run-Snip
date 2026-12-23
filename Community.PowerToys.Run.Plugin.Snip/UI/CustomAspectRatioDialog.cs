@@ -4,7 +4,9 @@
 
 #nullable enable
 
+using System;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -15,24 +17,42 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 /// <summary>
 /// Small modal prompt for a custom selection aspect ratio ("21:9").
-/// Opened by right-clicking the toolbar ratio chip; Enter confirms,
-/// Escape cancels, and invalid input keeps the dialog open with a hint
-/// instead of applying a ratio the geometry layer would reject.
+/// Opened by right-clicking (or Shift+Enter on) the toolbar ratio chip;
+/// Enter confirms, Escape cancels, and invalid input keeps the dialog
+/// open with a hint instead of applying a ratio the geometry layer
+/// would reject. Controls carry local templates: this dialog opens on
+/// the snip STA, where resolving the host application's implicit
+/// Fluent styles across dispatchers is unsafe (same reason the inline
+/// text box and the help panel avoid stock controls).
 /// </summary>
 public sealed class CustomAspectRatioDialog : Window
 {
+    private static readonly Brush HintBrush = new SolidColorBrush(Color.FromRgb(170, 170, 178));
+    private static readonly Brush InvalidBrush = new SolidColorBrush(Color.FromRgb(255, 120, 120));
+
     private readonly TextBox _input;
     private readonly TextBlock _hint;
     private readonly Button _okButton;
+    private readonly Point? _anchor;
 
-    public CustomAspectRatioDialog(string initialLabel)
+    /// <param name="initialLabel">Current custom ratio label, pre-filled and selected.</param>
+    /// <param name="anchor">
+    /// Screen DIP point (the ratio chip's center) to open near; null
+    /// centers on the owner. Centering on the fullscreen multi-monitor
+    /// overlay owner lands on a bezel or the wrong monitor.
+    /// </param>
+    public CustomAspectRatioDialog(string initialLabel, Point? anchor = null)
     {
+        _anchor = anchor;
         Title = Properties.Resources.aspect_custom_title;
         Width = 300;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        WindowStartupLocation = anchor == null
+            ? WindowStartupLocation.CenterOwner
+            : WindowStartupLocation.Manual;
         ShowInTaskbar = false;
+        Topmost = true;
         Background = new SolidColorBrush(Color.FromRgb(32, 32, 36));
         Foreground = new SolidColorBrush(Color.FromRgb(230, 230, 234));
         FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
@@ -47,14 +67,17 @@ public sealed class CustomAspectRatioDialog : Window
             Foreground = Foreground,
             BorderBrush = new SolidColorBrush(Color.FromArgb(80, 200, 200, 210)),
             CaretBrush = Foreground,
+            Style = CreateLocalTextBoxStyle(),
         };
+        AutomationProperties.SetName(_input, Properties.Resources.aspect_custom_title);
+        AutomationProperties.SetHelpText(_input, Properties.Resources.aspect_custom_hint);
         _input.TextChanged += (_, _) => Validate();
         _input.KeyDown += OnInputKeyDown;
 
         _hint = new TextBlock
         {
             Text = Properties.Resources.aspect_custom_hint,
-            Foreground = new SolidColorBrush(Color.FromRgb(170, 170, 178)),
+            Foreground = HintBrush,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 0),
         };
@@ -66,6 +89,7 @@ public sealed class CustomAspectRatioDialog : Window
             Padding = new Thickness(12, 5, 12, 5),
             Margin = new Thickness(8, 0, 0, 0),
             IsDefault = true,
+            Style = CreateLocalButtonStyle(),
         };
         _okButton.Click += (_, _) => Accept();
 
@@ -75,6 +99,7 @@ public sealed class CustomAspectRatioDialog : Window
             MinWidth = 72,
             Padding = new Thickness(12, 5, 12, 5),
             IsCancel = true,
+            Style = CreateLocalButtonStyle(),
         };
 
         var buttons = new StackPanel
@@ -100,6 +125,7 @@ public sealed class CustomAspectRatioDialog : Window
 
         Loaded += (_, _) =>
         {
+            PositionNearAnchor();
             _input.Focus();
             _input.SelectAll();
             Validate();
@@ -111,6 +137,27 @@ public sealed class CustomAspectRatioDialog : Window
 
     /// <summary>Normalized "W:H" label; valid only when the dialog returned true.</summary>
     public string RatioLabel { get; private set; } = string.Empty;
+
+    private void PositionNearAnchor()
+    {
+        if (_anchor is not Point anchor)
+        {
+            return;
+        }
+
+        // Below the chip, clamped inside the owner (the overlay spans
+        // the virtual desktop, so its bounds are the usable area).
+        double left = anchor.X - (Width / 2);
+        double top = anchor.Y + 24;
+        if (Owner != null)
+        {
+            left = Math.Clamp(left, Owner.Left + 8, Math.Max(Owner.Left + 8, Owner.Left + Owner.Width - Width - 8));
+            top = Math.Clamp(top, Owner.Top + 8, Math.Max(Owner.Top + 8, Owner.Top + Owner.Height - ActualHeight - 8));
+        }
+
+        Left = left;
+        Top = top;
+    }
 
     private void OnInputKeyDown(object sender, KeyEventArgs e)
     {
@@ -125,12 +172,11 @@ public sealed class CustomAspectRatioDialog : Window
     {
         bool valid = SelectionGeometry.TryParseCustomRatio(_input.Text, out _, out _);
         _okButton.IsEnabled = valid;
-        _hint.Text = valid || string.IsNullOrWhiteSpace(_input.Text)
+        bool neutral = valid || string.IsNullOrWhiteSpace(_input.Text);
+        _hint.Text = neutral
             ? Properties.Resources.aspect_custom_hint
             : Properties.Resources.aspect_custom_invalid;
-        _hint.Foreground = new SolidColorBrush(valid || string.IsNullOrWhiteSpace(_input.Text)
-            ? Color.FromRgb(170, 170, 178)
-            : Color.FromRgb(255, 120, 120));
+        _hint.Foreground = neutral ? HintBrush : InvalidBrush;
         return valid;
     }
 
@@ -146,5 +192,57 @@ public sealed class CustomAspectRatioDialog : Window
         RatioLabel = label;
         DialogResult = true;
         Close();
+    }
+
+    private static Style CreateLocalTextBoxStyle()
+    {
+        const string xaml =
+            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
+            + "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='TextBox'>"
+            + "<Border Background='{TemplateBinding Background}' "
+            + "BorderBrush='{TemplateBinding BorderBrush}' "
+            + "BorderThickness='1' CornerRadius='4' "
+            + "Padding='{TemplateBinding Padding}' SnapsToDevicePixels='True'>"
+            + "<Border x:Name='PART_ContentHost' Background='Transparent' SnapsToDevicePixels='True'/>"
+            + "</Border>"
+            + "</ControlTemplate>";
+
+        var style = new Style(typeof(TextBox));
+        style.Setters.Add(new Setter(FrameworkElement.OverridesDefaultStyleProperty, true));
+        style.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
+        return style;
+    }
+
+    private static Style CreateLocalButtonStyle()
+    {
+        const string xaml =
+            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
+            + "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>"
+            + "<Border x:Name='Chrome' Background='#FF3A3A40' BorderBrush='#50C8C8D2' "
+            + "BorderThickness='1' CornerRadius='4' Padding='{TemplateBinding Padding}' "
+            + "SnapsToDevicePixels='True'>"
+            + "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>"
+            + "</Border>"
+            + "<ControlTemplate.Triggers>"
+            + "<Trigger Property='IsMouseOver' Value='True'>"
+            + "<Setter TargetName='Chrome' Property='Background' Value='#FF4A4A52'/>"
+            + "</Trigger>"
+            + "<Trigger Property='IsPressed' Value='True'>"
+            + "<Setter TargetName='Chrome' Property='Background' Value='#FF2E2E34'/>"
+            + "</Trigger>"
+            + "<Trigger Property='IsKeyboardFocused' Value='True'>"
+            + "<Setter TargetName='Chrome' Property='BorderBrush' Value='#FF48D26E'/>"
+            + "</Trigger>"
+            + "<Trigger Property='IsEnabled' Value='False'>"
+            + "<Setter TargetName='Chrome' Property='Opacity' Value='0.45'/>"
+            + "</Trigger>"
+            + "</ControlTemplate.Triggers>"
+            + "</ControlTemplate>";
+
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(FrameworkElement.OverridesDefaultStyleProperty, true));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, new SolidColorBrush(Color.FromRgb(230, 230, 234))));
+        style.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
+        return style;
     }
 }

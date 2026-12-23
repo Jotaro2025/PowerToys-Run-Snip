@@ -45,7 +45,10 @@ internal static class EditorShortcuts
     /// <summary>
     /// Decides whether a key belongs to the inline text editor instead of
     /// the whole image. Shift+Enter is a newline inside the editor, so it
-    /// is suppressed at the window level and inserted by the text box.
+    /// is suppressed at the window level and inserted by the text box;
+    /// plain Enter and Ctrl+Enter (the commit chord users bring from
+    /// other multi-line editors) commit. Alt/Windows+Enter stay with the
+    /// system/text box instead of committing.
     /// </summary>
     internal static EditorKeyGate GateFor(Key key, ModifierKeys modifiers, bool isInlineTextEditing, bool focusIsTextBox)
     {
@@ -54,7 +57,8 @@ internal static class EditorShortcuts
             return EditorKeyGate.HandleNormally;
         }
 
-        if (isInlineTextEditing && key == Key.Enter && (modifiers & ModifierKeys.Shift) == 0)
+        if (isInlineTextEditing && key == Key.Enter
+            && (modifiers & (ModifierKeys.Shift | ModifierKeys.Alt | ModifierKeys.Windows)) == 0)
         {
             return EditorKeyGate.CommitInlineText;
         }
@@ -118,6 +122,7 @@ internal static class EditorShortcuts
                 Key.R => new EditorShortcut(EditorShortcutKind.RecordGif),
                 Key.T => new EditorShortcut(EditorShortcutKind.ToggleTextBackground),
                 Key.OemQuestion => new EditorShortcut(EditorShortcutKind.Help),
+                Key.F1 => new EditorShortcut(EditorShortcutKind.Help),
                 _ => default,
             };
         }

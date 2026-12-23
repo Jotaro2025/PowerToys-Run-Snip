@@ -61,8 +61,13 @@ internal static class SelectionGeometry
         => double.IsFinite(ratio) && ratio >= 0.1 && ratio <= 10.0;
 
     /// <summary>
-    /// Parses a user-entered custom ratio ("21:9", "21/9", "2.39:1", full-width
-    /// colon tolerated) into its value and a normalized "W:H" label.
+    /// Parses a user-entered custom ratio ("21:9", "21/9", "2.39:1") into
+    /// its value and a normalized "W:H" label. Full-width digits and
+    /// separators from a CJK IME ("２１：９", "21／9") are folded to ASCII
+    /// first. The label round-trips: reopening the dialog with it and
+    /// pressing OK yields the same ratio (the old "0.##" formatting
+    /// turned 2.394:1 into 2.39:1 and 0.004:0.004 into the unparseable
+    /// "0:0").
     /// </summary>
     public static bool TryParseCustomRatio(string? text, out double ratio, out string label)
     {
@@ -73,7 +78,7 @@ internal static class SelectionGeometry
             return false;
         }
 
-        string[] parts = text.Trim().Replace('：', ':').Split([':', '/']);
+        string[] parts = FoldFullWidth(text.Trim()).Split([':', '/']);
         if (parts.Length != 2
             || !double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double width)
             || !double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double height)
@@ -92,10 +97,56 @@ internal static class SelectionGeometry
             return false;
         }
 
-        label = string.Create(
-            CultureInfo.InvariantCulture,
-            $"{width:0.##}:{height:0.##}");
+        label = FormatRatioLabel(width, parts[0].Trim(), height, parts[1].Trim(), ratio);
         return true;
+    }
+
+    /// <summary>Folds full-width digits/punctuation (CJK IME output) to ASCII.</summary>
+    private static string FoldFullWidth(string text)
+    {
+        char[] chars = text.ToCharArray();
+        for (int i = 0; i < chars.Length; i++)
+        {
+            chars[i] = chars[i] switch
+            {
+                >= '０' and <= '９' => (char)('0' + (chars[i] - '０')),
+                '：' or '∶' => ':',
+                '／' => '/',
+                '．' => '.',
+                '＋' => '+',
+                '－' => '-',
+                _ => chars[i],
+            };
+        }
+
+        return new string(chars);
+    }
+
+    private static string FormatRatioLabel(double width, string widthToken, double height, string heightToken, double ratio)
+    {
+        string label = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{FormatRatioSide(width, widthToken)}:{FormatRatioSide(height, heightToken)}");
+        if (label.Length <= 15)
+        {
+            return label;
+        }
+
+        // Absurd sides ("1000000:476190", "1e308:1e308") would blow up
+        // the toolbar chip; fall back to the normalized value form.
+        return ratio >= 1
+            ? string.Create(CultureInfo.InvariantCulture, $"{ratio:0.####}:1")
+            : string.Create(CultureInfo.InvariantCulture, $"1:{1.0 / ratio:0.####}");
+    }
+
+    private static string FormatRatioSide(double value, string token)
+    {
+        // Integer sides lose leading zeros / exponent spelling ("021",
+        // "1e1" -> "21", "10"); fractional sides keep the user's token
+        // verbatim so the label parses back to the exact same value.
+        return value == Math.Truncate(value) && value < 1e15
+            ? ((long)value).ToString(CultureInfo.InvariantCulture)
+            : token;
     }
 
     /// <summary>
@@ -110,7 +161,7 @@ internal static class SelectionGeometry
     /// <summary>Drag constraint for an explicit ratio value (custom lock); 0 = free.</summary>
     public static Rect ConstrainDrag(Point anchor, Point current, double ratio, Rect bounds)
     {
-        if (ratio <= 0)
+        if (!double.IsFinite(ratio) || ratio <= 0)
         {
             return Normalize(anchor, current);
         }
@@ -160,7 +211,7 @@ internal static class SelectionGeometry
         double ratio,
         Rect bounds)
     {
-        if (ratio <= 0)
+        if (!double.IsFinite(ratio) || ratio <= 0)
         {
             double l = start.X, t = start.Y, r = start.Right, b = start.Bottom;
             switch (handle)
@@ -254,7 +305,7 @@ internal static class SelectionGeometry
     /// <summary>Center-shrink for an explicit ratio value (custom lock); 0 = unchanged.</summary>
     public static Rect AdjustExisting(Rect selection, double ratio, Rect bounds)
     {
-        if (ratio <= 0 || selection.Width <= 0 || selection.Height <= 0)
+        if (!double.IsFinite(ratio) || ratio <= 0 || selection.Width <= 0 || selection.Height <= 0)
         {
             return selection;
         }
@@ -285,9 +336,15 @@ internal static class SelectionGeometry
     /// <summary>Keyboard nudge for an explicit ratio value (custom lock); 0 = free.</summary>
     public static Rect Nudge(Rect selection, double dx, double dy, bool resize, double ratio, Rect bounds)
     {
-        if (selection.Width <= 0 || selection.Height <= 0)
+        if (selection.Width <= 0 || selection.Height <= 0
+            || !double.IsFinite(dx) || !double.IsFinite(dy))
         {
             return selection;
+        }
+
+        if (!double.IsFinite(ratio))
+        {
+            ratio = 0;
         }
 
         if (!resize)
@@ -345,6 +402,16 @@ internal static class SelectionGeometry
                     height = width / ratio;
                 }
             }
+        }
+
+        // The minimum-size floor above can push the derived dimension
+        // back past the bounds at extreme ratios (10:1 with only 20 DIP
+        // of width left: height floored to 5 forces width 50). Bounds
+        // win over the floor; shrink keeping the ratio.
+        if (ratio > 0 && (width > maxWidth || height > maxHeight))
+        {
+            width = Math.Min(maxWidth, maxHeight * ratio);
+            height = width / ratio;
         }
 
         return new Rect(selection.X, selection.Y, width, height);

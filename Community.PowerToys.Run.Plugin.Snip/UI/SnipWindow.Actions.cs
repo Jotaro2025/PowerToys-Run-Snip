@@ -173,7 +173,15 @@ public sealed partial class SnipWindow
                 return;
             }
 
-            Result ??= new EditResult { Outcome = EditOutcome.Cancelled };
+            // Keep the overlay for a retry and leave Result unset: a
+            // pre-set Cancelled here would be read as the session
+            // outcome if the window then closed without an explicit
+            // Cancel/confirm overwriting it.
+            ShowOverlayMessageBox(
+                Properties.Resources.ocr_copy_failed,
+                Title,
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
         finally
         {

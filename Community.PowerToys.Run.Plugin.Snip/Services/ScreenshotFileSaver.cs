@@ -36,7 +36,21 @@ public static class ScreenshotFileSaver
             return fallbackDirectory;
         }
 
-        var candidate = configured.Trim().TrimEnd('\\', '/');
+        var candidate = configured.Trim();
+
+        // Trim trailing separators, but never into the root itself:
+        // "C:\" (a legitimate folder-picker result) must stay rooted
+        // instead of degrading to the drive-relative "C:" and falling
+        // back to the default folder.
+        string root = Path.GetPathRoot(candidate) ?? string.Empty;
+        if (candidate.Length > root.Length)
+        {
+            candidate = candidate.TrimEnd('\\', '/');
+            if (candidate.Length < root.Length)
+            {
+                candidate = root;
+            }
+        }
 
         // GetInvalidPathChars only carries control characters; < > | " etc. come
         // from GetInvalidFileNameChars. Check the directory's name segments
@@ -102,7 +116,19 @@ public static class ScreenshotFileSaver
         }
 
         string ext = extension.Trim().ToLowerInvariant();
-        return ext.StartsWith('.') ? ext : "." + ext;
+        if (!ext.StartsWith('.'))
+        {
+            ext = "." + ext;
+        }
+
+        // Whitelist the formats the saver can actually produce. Anything
+        // else (including separators that would let the suffix escape
+        // the save directory when combined into a path) falls back to
+        // PNG instead of being spliced into a file name verbatim.
+        return ext is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp"
+            or ".tif" or ".tiff" or ".gif"
+            ? ext
+            : ".png";
     }
 
     /// <summary>Suggested PNG file name for a translated image (Save File dialog default).</summary>
@@ -195,6 +221,7 @@ public static class ScreenshotFileSaver
         string extension = ".png")
     {
         var directory = ResolveDirectory(configuredDirectory, fallbackDirectory);
+        string? createdPath = null;
         try
         {
             if (!Directory.Exists(directory))
@@ -230,6 +257,7 @@ public static class ScreenshotFileSaver
                     continue;
                 }
 
+                createdPath = path;
                 await using (fs.ConfigureAwait(false))
                 {
                     await fs.WriteAsync(imageBytes).ConfigureAwait(false);
@@ -241,15 +269,35 @@ public static class ScreenshotFileSaver
         }
         catch (UnauthorizedAccessException ex)
         {
+            TryDeletePartial(createdPath);
             return (false, null, Properties.Resources.msg_save_access_denied.Replace("{0}", directory, StringComparison.Ordinal) + "\r\n" + ex.Message);
         }
         catch (IOException ex) when (ex is not DirectoryNotFoundException)
         {
+            TryDeletePartial(createdPath);
             return (false, null, Properties.Resources.msg_save_write_failed.Replace("{0}", directory, StringComparison.Ordinal).Replace("{1}", ex.Message, StringComparison.Ordinal));
         }
         catch (Exception ex)
         {
+            TryDeletePartial(createdPath);
             return (false, null, ex.Message);
+        }
+    }
+
+    // A mid-write failure (disk full, device removed) must not leave a
+    // truncated image at the final path masquerading as a saved capture.
+    private static void TryDeletePartial(string? path)
+    {
+        try
+        {
+            if (path != null && File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best-effort; the save already reported its failure.
         }
     }
 
@@ -259,20 +307,25 @@ public static class ScreenshotFileSaver
     /// </summary>
     public static bool OpenFolderForFile(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        // A quote would break out of the /select argument quoting, and a
+        // missing file makes Explorer open an unrelated folder; both are
+        // reported as "not opened" instead of launching anything.
+        if (string.IsNullOrWhiteSpace(path)
+            || path.Contains('"')
+            || !File.Exists(path))
         {
             return false;
         }
 
         try
         {
-            Process.Start(new ProcessStartInfo
+            using var process = Process.Start(new ProcessStartInfo
             {
                 FileName = "explorer.exe",
                 Arguments = "/select,\"" + path + "\"",
                 UseShellExecute = true,
             });
-            return true;
+            return process != null;
         }
         catch (Exception)
         {

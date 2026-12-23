@@ -43,6 +43,31 @@ public static class PngEncoder
     }
 
     /// <summary>
+    /// Encodes in any supported format on the thread pool (auto-save in
+    /// the configured default format must not stall the capture STA on a
+    /// large TIFF/GIF/WebP encode). Snapshot rules as
+    /// <see cref="EncodeAsync(BitmapSource, CancellationToken)"/>.
+    /// </summary>
+    public static Task<byte[]> EncodeAsync(
+        BitmapSource bitmap,
+        ImageFileFormat format,
+        int jpegQuality,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        BitmapSource frozen = FreezeSnapshot(bitmap);
+        return Task.Run(
+            () =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var buffer = new MemoryStream();
+                EncodeToStream(frozen, buffer, format, jpegQuality);
+                return MaterializeBuffer(buffer);
+            },
+            cancellationToken);
+    }
+
+    /// <summary>
     /// Encodes PNG straight into <paramref name="stream"/> (no intermediate
     /// <c>byte[]</c>). Caller owns the stream.
     /// </summary>

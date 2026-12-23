@@ -48,6 +48,10 @@ public class UiLanguageHelperTests
     [TestMethod]
     public void ApplySetsResourcesCulture()
     {
+        // Apply also sets the thread's CurrentUICulture, and Apply("system")
+        // does not restore it: without saving/restoring here, every later
+        // test on this thread would run under zh-CN resource strings.
+        var originalUiCulture = System.Globalization.CultureInfo.CurrentUICulture;
         try
         {
             UiLanguageHelper.Apply("en");
@@ -63,6 +67,7 @@ public class UiLanguageHelperTests
         finally
         {
             UiLanguageHelper.Apply("system");
+            System.Globalization.CultureInfo.CurrentUICulture = originalUiCulture;
         }
     }
 }
