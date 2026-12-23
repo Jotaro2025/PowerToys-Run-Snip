@@ -82,6 +82,21 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     private Annotation? _editSnapshot;
     private int _editIndex = -1;
     private Rect _editStartBounds;
+
+    // Body-drag translation preview: Items is not mutated during the drag,
+    // RenderCore draws the dragged annotation under this transform, and
+    // FinishDrag applies Move(snapshot, delta) once. Mutating Items per
+    // mouse-move created a new annotation instance each frame, invalidating
+    // every per-instance cache (pen geometry, text layout, arrowhead) and
+    // copying pen point arrays. Mosaic is excluded: it must resample at the
+    // new rect, so it keeps the live-mutation path.
+    private Vector _editDelta;
+
+    private bool IsBodyDragTransformActive =>
+        _dragging
+        && _editHandle == AnnotationEditor.HandleKind.Body
+        && _editSnapshot is not null and not MosaicAnnotation;
+
     private DateTime _lastClickUtc;
     private int _lastClickIndex = -1;
 
@@ -512,10 +527,21 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     {
         for (int i = 0; i < Items.Count; i++)
         {
+            bool transformed = includeChrome && IsBodyDragTransformActive && i == _editIndex;
+            if (transformed)
+            {
+                drawingContext.PushTransform(new TranslateTransform(_editDelta.X, _editDelta.Y));
+            }
+
             DrawAnnotation(drawingContext, Items[i], allowMosaicPreview, pixelsPerDip);
             if (includeChrome && SelectedIndex == i)
             {
                 DrawSelectionChrome(drawingContext, Items[i]);
+            }
+
+            if (transformed)
+            {
+                drawingContext.Pop();
             }
         }
 

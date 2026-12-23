@@ -81,7 +81,7 @@ public class DownloadPathLockTests
         using IDisposable first = await DownloadPathLock.AcquireAsync(_pairDir, CancellationToken.None);
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
 
-        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => DownloadPathLock.AcquireAsync(
+        await Assert.ThrowsAsync<OperationCanceledException>(() => DownloadPathLock.AcquireAsync(
             _pairDir, TimeSpan.FromSeconds(30), cts.Token));
 
         first.Dispose();

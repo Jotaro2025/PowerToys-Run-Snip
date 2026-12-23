@@ -474,7 +474,8 @@ public partial class Main
         {
             SnipSettingsPersister.MigrateLegacyHistoryDefault(
                 _settings,
-                () => ScreenshotHistoryStore.Default.Count > 0);
+                () => ScreenshotHistoryStore.Default.Count > 0,
+                HistorySettingsPathOverrideForTests);
         }
         else if (wasHistoryEnabled && !_settings.HistoryEnabled)
         {

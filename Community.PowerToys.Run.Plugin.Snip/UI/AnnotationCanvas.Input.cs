@@ -100,6 +100,7 @@ public sealed partial class AnnotationCanvas
                 _editSnapshot = selected;
                 _editIndex = idx;
                 _editStartBounds = AnnotationEditor.GetBounds(selected);
+                _editDelta = default;
                 _dragging = true;
                 return;
             }
@@ -126,6 +127,7 @@ public sealed partial class AnnotationCanvas
             _editSnapshot = Items[hit];
             _editIndex = hit;
             _editStartBounds = AnnotationEditor.GetBounds(Items[hit]);
+            _editDelta = default;
             _dragging = true;
             InvalidateVisual();
             return;
@@ -148,7 +150,12 @@ public sealed partial class AnnotationCanvas
             && _editIndex >= 0
             && _editIndex < Items.Count)
         {
-            if (_editHandle == AnnotationEditor.HandleKind.Body)
+            if (_editHandle == AnnotationEditor.HandleKind.Body && _editSnapshot is not MosaicAnnotation)
+            {
+                // Preview only: Items stays untouched until FinishDrag.
+                _editDelta = p - _editStartPoint;
+            }
+            else if (_editHandle == AnnotationEditor.HandleKind.Body)
             {
                 var delta = p - _editStartPoint;
                 Items[_editIndex] = AnnotationEditor.Move(_editSnapshot, delta);
@@ -269,14 +276,24 @@ public sealed partial class AnnotationCanvas
         {
             var snapshot = _editSnapshot;
             int editIndex = _editIndex;
+            bool bodyTransform = _editHandle == AnnotationEditor.HandleKind.Body
+                && snapshot is not null and not MosaicAnnotation;
+            var editDelta = _editDelta;
             _editHandle = null;
             _editSnapshot = null;
             _editIndex = -1;
+            _editDelta = default;
             ReleaseMouseCapture();
 
             if (snapshot != null && editIndex >= 0 && editIndex < Items.Count)
             {
-                if (commit)
+                if (commit && bodyTransform)
+                {
+                    // Items was never mutated; apply the whole translation
+                    // once as a single undoable modify.
+                    ModifyAt(editIndex, AnnotationEditor.Move(snapshot, editDelta));
+                }
+                else if (commit)
                 {
                     // The drag mutated Items[editIndex] live from the
                     // snapshot; commit the whole move/resize as a single

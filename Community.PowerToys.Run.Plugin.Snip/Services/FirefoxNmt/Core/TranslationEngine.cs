@@ -132,34 +132,6 @@ public sealed class TranslationEngine : IDisposable
             : await TranslateTextAsync(text, ct).ConfigureAwait(false);
     }
 
-    public async Task<string[]> TranslateBatchAsync(IReadOnlyList<string> texts, bool isHtml = false, CancellationToken ct = default)
-    {
-        if (texts.Count == 0) return [];
-
-        // Outer lease so a Dispose during the batch retires the engine
-        // instead of rejecting the remaining items / tearing down mid-batch.
-        AcquireRun();
-        try
-        {
-            if (_maxConcurrentRuns > 1 && texts.Count > 1)
-            {
-                var tasks = new Task<string>[texts.Count];
-                for (int i = 0; i < texts.Count; i++)
-                    tasks[i] = TranslateCoreAsync(texts[i], isHtml, ct);
-                return await Task.WhenAll(tasks).ConfigureAwait(false);
-            }
-
-            var results = new string[texts.Count];
-            for (int i = 0; i < texts.Count; i++)
-                results[i] = await TranslateCoreAsync(texts[i], isHtml, ct).ConfigureAwait(false);
-            return results;
-        }
-        finally
-        {
-            ReleaseRun();
-        }
-    }
-
     private async Task<string> TranslateTextAsync(string text, CancellationToken ct)
     {
         if (!TextProcessing.HasProtectedTokens(text))

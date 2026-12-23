@@ -218,6 +218,59 @@ public static class SnipController
     }
 
     /// <summary>
+    /// Opens the first readable image from a dropped/copied file list,
+    /// trying each supported file in order (a corrupt first file must not
+    /// block a valid second one). Returns immediately.
+    /// </summary>
+    public static void StartImageFilesEdit(
+        SnipSettings settings,
+        Action<string, string> notify,
+        System.Collections.Generic.IReadOnlyList<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+        ArgumentNullException.ThrowIfNull(paths);
+        StartImageEdit(settings, notify, () => RunImageFilesEditAsync(settings, notify, paths));
+    }
+
+    private static async Task RunImageFilesEditAsync(
+        SnipSettings settings,
+        Action<string, string> notify,
+        System.Collections.Generic.IReadOnlyList<string> paths)
+    {
+        try
+        {
+            ImageLoadError firstError = ImageLoadError.Unsupported;
+            string? firstPath = null;
+            foreach (string path in paths)
+            {
+                var (bitmap, error) = await Task.Run(() => ImageFileLoader.LoadFile(path)).ConfigureAwait(true);
+                if (bitmap != null)
+                {
+                    await RunImageEditorAsync(bitmap, settings, notify, ImageEditOrigin.File).ConfigureAwait(true);
+                    return;
+                }
+
+                if (firstPath == null)
+                {
+                    firstError = error;
+                    firstPath = path;
+                }
+            }
+
+            if (firstPath != null)
+            {
+                notify(ImageLoadErrorMessage(firstError), firstPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Snip image files edit failed: {ex.Message}", ex, typeof(SnipController));
+            notify(Properties.Resources.msg_failed, ex.Message);
+        }
+    }
+
+    /// <summary>
     /// Reopens a screenshot-history entry in the editor. Returns immediately.
     /// </summary>
     public static void StartHistoryEntryEdit(SnipSettings settings, Action<string, string> notify, string entryId)
@@ -528,14 +581,30 @@ public static class SnipController
                 return (converted, ImageLoadError.None, false);
             }
 
-            // 4) Copied file list: read the paths on the STA, decode the
-            // file off it (same as the open-file path).
-            string? file = ReadClipboardImageFileOnSta();
-            if (file != null)
+            // 4) Copied file list: read the paths on the STA, decode off it,
+            // trying each supported file in order.
+            var files = ReadClipboardImageFilesOnSta();
+            ImageLoadError firstError = ImageLoadError.Unsupported;
+            bool anyFile = false;
+            foreach (string file in files)
             {
                 var (bitmap, error) = await Task.Run(() => ImageFileLoader.LoadFile(file))
                     .ConfigureAwait(true);
-                return (bitmap, error, true);
+                if (bitmap != null)
+                {
+                    return (bitmap, ImageLoadError.None, true);
+                }
+
+                if (!anyFile)
+                {
+                    firstError = error;
+                    anyFile = true;
+                }
+            }
+
+            if (anyFile)
+            {
+                return (null, firstError, true);
             }
 
             return (null, ImageLoadError.NoClipboardImage, false);
@@ -648,9 +717,10 @@ public static class SnipController
         return image;
     }
 
-    /// <summary>First supported image path in a copied file list, if any. STA only.</summary>
-    private static string? ReadClipboardImageFileOnSta()
+    /// <summary>Supported image paths in a copied file list, in order. STA only.</summary>
+    private static System.Collections.Generic.List<string> ReadClipboardImageFilesOnSta()
     {
+        var result = new System.Collections.Generic.List<string>();
         System.Windows.IDataObject? data = System.Windows.Clipboard.GetDataObject();
         if (data != null
             && data.GetDataPresent(System.Windows.DataFormats.FileDrop)
@@ -660,12 +730,12 @@ public static class SnipController
             {
                 if (ImageFileLoader.IsSupportedExtension(file))
                 {
-                    return file;
+                    result.Add(file);
                 }
             }
         }
 
-        return null;
+        return result;
     }
 
     /// <summary>

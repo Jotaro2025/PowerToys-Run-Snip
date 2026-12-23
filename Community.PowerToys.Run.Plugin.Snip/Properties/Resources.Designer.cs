@@ -1886,6 +1886,42 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
 
         internal static string settings_apply => ResourceManager.GetString("settings_apply", resourceCulture);
 
+        internal static string settings_fnmt_packs_delete_confirm => ResourceManager.GetString("settings_fnmt_packs_delete_confirm", resourceCulture);
+
+        internal static string settings_fnmt_packs_delete_failed => ResourceManager.GetString("settings_fnmt_packs_delete_failed", resourceCulture);
+
+        internal static string settings_pairs_loaded => ResourceManager.GetString("settings_pairs_loaded", resourceCulture);
+
+        internal static string settings_number_adjusted => ResourceManager.GetString("settings_number_adjusted", resourceCulture);
+
+        internal static string hotkey_err_need_modifier_and_key => ResourceManager.GetString("hotkey_err_need_modifier_and_key", resourceCulture);
+
+        internal static string hotkey_err_one_key => ResourceManager.GetString("hotkey_err_one_key", resourceCulture);
+
+        internal static string hotkey_err_unrecognized_key => ResourceManager.GetString("hotkey_err_unrecognized_key", resourceCulture);
+
+        internal static string hotkey_err_need_modifier => ResourceManager.GetString("hotkey_err_need_modifier", resourceCulture);
+
+        internal static string hotkey_err_need_key => ResourceManager.GetString("hotkey_err_need_key", resourceCulture);
+
+        internal static string hotkey_err_modifier_alone => ResourceManager.GetString("hotkey_err_modifier_alone", resourceCulture);
+
+        internal static string hotkey_err_no_vk => ResourceManager.GetString("hotkey_err_no_vk", resourceCulture);
+
+        internal static string settings_chars => ResourceManager.GetString("settings_chars", resourceCulture);
+
+        internal static string msg_save_dir_failed => ResourceManager.GetString("msg_save_dir_failed", resourceCulture);
+
+        internal static string msg_save_access_denied => ResourceManager.GetString("msg_save_access_denied", resourceCulture);
+
+        internal static string msg_save_write_failed => ResourceManager.GetString("msg_save_write_failed", resourceCulture);
+
+        internal static string msg_hotkey_register_failed => ResourceManager.GetString("msg_hotkey_register_failed", resourceCulture);
+
+        internal static string msg_clipboard_open_failed => ResourceManager.GetString("msg_clipboard_open_failed", resourceCulture);
+
+        internal static string msg_clipboard_place_failed => ResourceManager.GetString("msg_clipboard_place_failed", resourceCulture);
+
         internal static string settings_applied => ResourceManager.GetString("settings_applied", resourceCulture);
 
         internal static string settings_local_api_restart => ResourceManager.GetString("settings_local_api_restart", resourceCulture);

@@ -492,7 +492,7 @@
     <value>Browse…</value>
   </data>
   <data name="settings_hotkey_hint" xml:space="preserve">
-    <value>Click a box and press a modifier combination (Ctrl / Alt / Shift / Win + key); Backspace/Delete or Clear disables that action. Each action is independent and empty means disabled, so Snip does not steal keys unexpectedly.</value>
+    <value>Click a box and press a modifier combination (Ctrl / Alt / Shift / Win + key); Backspace/Delete (without modifiers) or Clear disables that action; Tab moves focus as usual. Each action is independent and empty means disabled, so Snip does not steal keys unexpectedly.</value>
   </data>
   <data name="settings_hotkey_clear" xml:space="preserve">
     <value>Clear</value>
@@ -852,6 +852,60 @@
   <data name="settings_apply" xml:space="preserve">
     <value>Apply</value>
   </data>
+  <data name="settings_fnmt_packs_delete_confirm" xml:space="preserve">
+    <value>Delete the {0} language pack ({1:F1} MB)? It can be downloaded again later.</value>
+  </data>
+  <data name="settings_fnmt_packs_delete_failed" xml:space="preserve">
+    <value>Could not delete the {0} language pack (it may be in use).</value>
+  </data>
+  <data name="settings_pairs_loaded" xml:space="preserve">
+    <value>{0} pairs loaded.</value>
+  </data>
+  <data name="settings_number_adjusted" xml:space="preserve">
+    <value>Adjusted to the allowed range: {0}</value>
+  </data>
+  <data name="hotkey_err_need_modifier_and_key" xml:space="preserve">
+    <value>Hotkey needs at least one modifier and one key (e.g. Ctrl+Shift+S).</value>
+  </data>
+  <data name="hotkey_err_one_key" xml:space="preserve">
+    <value>Hotkey may contain only one non-modifier key.</value>
+  </data>
+  <data name="hotkey_err_unrecognized_key" xml:space="preserve">
+    <value>Unrecognized key: {0}</value>
+  </data>
+  <data name="hotkey_err_need_modifier" xml:space="preserve">
+    <value>Hotkey needs at least one modifier (Ctrl / Alt / Shift / Win).</value>
+  </data>
+  <data name="hotkey_err_need_key" xml:space="preserve">
+    <value>Hotkey needs a non-modifier key.</value>
+  </data>
+  <data name="hotkey_err_modifier_alone" xml:space="preserve">
+    <value>Hotkey key cannot be a modifier alone.</value>
+  </data>
+  <data name="hotkey_err_no_vk" xml:space="preserve">
+    <value>Key has no virtual-key mapping: {0}</value>
+  </data>
+  <data name="settings_chars" xml:space="preserve">
+    <value>{0} chars</value>
+  </data>
+  <data name="msg_save_dir_failed" xml:space="preserve">
+    <value>Failed to create directory: {0}</value>
+  </data>
+  <data name="msg_save_access_denied" xml:space="preserve">
+    <value>Access denied: {0}</value>
+  </data>
+  <data name="msg_save_write_failed" xml:space="preserve">
+    <value>Failed to write file under {0}: {1}</value>
+  </data>
+  <data name="msg_hotkey_register_failed" xml:space="preserve">
+    <value>RegisterHotKey failed (Win32 {0}). The combination may be in use by another app.</value>
+  </data>
+  <data name="msg_clipboard_open_failed" xml:space="preserve">
+    <value>Could not open the clipboard.</value>
+  </data>
+  <data name="msg_clipboard_place_failed" xml:space="preserve">
+    <value>Could not place the image on the clipboard.</value>
+  </data>
   <data name="settings_applied" xml:space="preserve">
     <value>Settings saved and applied.</value>
   </data>
@@ -889,7 +943,7 @@
     <value>No image on the clipboard</value>
   </data>
   <data name="msg_image_unsupported" xml:space="preserve">
-    <value>Unsupported image format (PNG, JPEG, WebP, BMP, GIF, TIFF, HEIC, ICO, QOI, Netpbm or JPEG 2000)</value>
+    <value>Unsupported image format (PNG, JPEG, WebP, BMP, GIF, TIFF, HEIC, ICO/CUR, QOI, Netpbm, JPEG 2000 or JBIG2)</value>
   </data>
   <data name="msg_image_too_large" xml:space="preserve">
     <value>Image is too large to edit</value>

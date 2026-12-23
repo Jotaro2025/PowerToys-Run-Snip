@@ -49,6 +49,9 @@ public sealed partial class SnipSettingsWindow : Window
     private CheckBox _beautifyShadow = null!;
     private TextBox _beautifyBackground = null!;
     private CheckBox _copyAfter = null!;
+    private CheckBox _notifyOnCopy = null!;
+    private CheckBox _checkForUpdates = null!;
+    private CheckBox _verboseScrollLogging = null!;
     private CheckBox _autoSave = null!;
     private CheckBox _historyEnabled = null!;
     private TextBlock _historyStatus = null!;

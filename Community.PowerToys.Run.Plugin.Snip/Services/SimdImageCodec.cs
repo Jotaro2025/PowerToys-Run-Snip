@@ -30,7 +30,16 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// </summary>
 public static class SimdImageCodec
 {
-    private static int _heifRegistered;
+    // Lazy gives exactly-once registration without the publish-before-register
+    // race of a flag flipped before Register runs; a failed registration is
+    // not latched as success (the exception propagates to the caller's guard).
+    private static readonly Lazy<bool> HeifRegistration = new(
+        () =>
+        {
+            ImageCodecs.Register(HeifImageDecoder.Registration);
+            return true;
+        },
+        LazyThreadSafetyMode.ExecutionAndPublication);
 
     /// <summary>
     /// Header-only probe (format + stored dimensions) via the codec facade,
@@ -42,9 +51,9 @@ public static class SimdImageCodec
     {
         pixelWidth = 0;
         pixelHeight = 0;
-        EnsureHeifRegistered();
         try
         {
+            EnsureHeifRegistered();
             if (!ImageCodecs.TryReadInfo(bytes, out ImageInfo info)
                 || info.Width <= 0 || info.Height <= 0)
             {
@@ -55,7 +64,8 @@ public static class SimdImageCodec
             pixelHeight = info.Height;
             return true;
         }
-        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException)
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException
+            or IOException or InvalidOperationException or OverflowException or IndexOutOfRangeException)
         {
             return false;
         }
@@ -76,11 +86,31 @@ public static class SimdImageCodec
             CodecPixelFormat.Bgra32,
             new DecodeOptions { ApplyOrientation = true });
         var bitmap = new WriteableBitmap(image.Width, image.Height, 96, 96, PixelFormats.Bgra32, null);
-        bitmap.WritePixels(
-            new Int32Rect(0, 0, image.Width, image.Height),
-            image.Pixels.ToArray(),
-            image.Stride,
-            0);
+        bitmap.Lock();
+        try
+        {
+            // Copy straight from the codec buffer into the back buffer:
+            // WritePixels over image.Pixels.ToArray() would allocate and copy
+            // a second full frame for every opened image.
+            unsafe
+            {
+                byte* destination = (byte*)bitmap.BackBuffer;
+                ReadOnlySpan<byte> source = image.Pixels;
+                int rowBytes = checked(image.Width * 4);
+                for (int y = 0; y < image.Height; y++)
+                {
+                    source.Slice(y * image.Stride, rowBytes)
+                        .CopyTo(new Span<byte>(destination + (y * bitmap.BackBufferStride), rowBytes));
+                }
+            }
+
+            bitmap.AddDirtyRect(new Int32Rect(0, 0, image.Width, image.Height));
+        }
+        finally
+        {
+            bitmap.Unlock();
+        }
+
         return bitmap;
     }
 
@@ -170,11 +200,5 @@ public static class SimdImageCodec
         return (image.Pixels.ToArray(), image.Width, image.Height);
     }
 
-    private static void EnsureHeifRegistered()
-    {
-        if (Interlocked.Exchange(ref _heifRegistered, 1) == 0)
-        {
-            ImageCodecs.Register(HeifImageDecoder.Registration);
-        }
-    }
+    private static void EnsureHeifRegistered() => _ = HeifRegistration.Value;
 }

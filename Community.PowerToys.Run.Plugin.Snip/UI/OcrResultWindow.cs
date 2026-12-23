@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
+using System.Buffers;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -276,15 +277,53 @@ public sealed class OcrResultWindow : Window, IDisposable
         // making the OCR wait for a full-image barcode scan.
         var image = _image;
         var token = _cts.Token;
-        var scanTask = Task.Run(
-            () => ScanCodesSafely(image, token),
-            token);
+
+        // Shared-frame fast path: when no OCR upscale is needed, copy the
+        // frame once into a pooled BGRA32 buffer and let both the QR scanner
+        // and OCR read it (previously each copied the full frame, and the
+        // PNG path decoded the PNG again inside OCR). Small images keep the
+        // upscale path, which needs its own scaled bitmap.
+        byte[]? sharedPixels = null;
+        int sharedStride = 0;
+        int sharedByteCount = 0;
+        Task<System.Collections.Generic.IReadOnlyList<QrAndBarcodeScanner.ScanResult>> scanTask;
+        Task<System.Collections.Generic.IReadOnlyList<OcrTextLine>> linesTask;
+        if (!OcrUpscalePolicy.NeedsUpscale(image.PixelWidth, image.PixelHeight)
+            && image.PixelWidth > 0 && image.PixelHeight > 0)
+        {
+            var bgra = image.Format == PixelFormats.Bgra32
+                ? image
+                : new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+            if (!bgra.IsFrozen && bgra.CanFreeze)
+            {
+                bgra.Freeze();
+            }
+
+            sharedStride = checked(bgra.PixelWidth * 4);
+            sharedByteCount = checked(sharedStride * bgra.PixelHeight);
+            sharedPixels = ArrayPool<byte>.Shared.Rent(sharedByteCount);
+            bgra.CopyPixels(sharedPixels, sharedStride, 0);
+            var shared = new ReadOnlyMemory<byte>(sharedPixels, 0, sharedByteCount);
+            int w = bgra.PixelWidth;
+            int h = bgra.PixelHeight;
+            int stride = sharedStride;
+            scanTask = Task.Run(
+                () => ScanCodesSafely(shared, w, h, stride, token),
+                token);
+            linesTask = OcrService.RecognizeLinesAsync(shared, w, h, stride, _settings, token);
+        }
+        else
+        {
+            scanTask = Task.Run(
+                () => ScanCodesSafely(image, token),
+                token);
+            linesTask = _png != null
+                ? OcrService.RecognizeLinesAsync(_png, _settings, token)
+                : OcrService.RecognizeLinesAsync(image, _settings, token);
+        }
 
         try
         {
-            var linesTask = _png != null
-                ? OcrService.RecognizeLinesAsync(_png, _settings, token)
-                : OcrService.RecognizeLinesAsync(image, _settings, token);
             await Task.WhenAll(scanTask, linesTask).ConfigureAwait(true);
 
             if (_closed)
@@ -356,6 +395,22 @@ public sealed class OcrResultWindow : Window, IDisposable
             {
                 // Already reported by WhenAll above, or the owner has closed.
             }
+
+            // Both consumers are done (or cancelled) by now; the shared
+            // buffer must not return to the pool while either still reads it.
+            try
+            {
+                await linesTask.ConfigureAwait(true);
+            }
+            catch (Exception)
+            {
+                // Already reported above.
+            }
+
+            if (sharedPixels != null)
+            {
+                ArrayPool<byte>.Shared.Return(sharedPixels);
+            }
         }
     }
 
@@ -371,6 +426,32 @@ public sealed class OcrResultWindow : Window, IDisposable
         try
         {
             return (scanner ?? QrAndBarcodeScanner.Scan)(image, token);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (ObjectDisposedException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Snip QR/barcode scan skipped: {ex.Message}", typeof(OcrResultWindow));
+            return Array.Empty<QrAndBarcodeScanner.ScanResult>();
+        }
+    }
+
+    private static System.Collections.Generic.IReadOnlyList<QrAndBarcodeScanner.ScanResult> ScanCodesSafely(
+        ReadOnlyMemory<byte> bgra,
+        int width,
+        int height,
+        int stride,
+        CancellationToken token)
+    {
+        try
+        {
+            return QrAndBarcodeScanner.ScanBgra(bgra.Span, width, height, stride, token);
         }
         catch (OperationCanceledException)
         {

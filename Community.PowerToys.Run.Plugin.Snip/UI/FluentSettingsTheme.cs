@@ -298,26 +298,6 @@ internal sealed class FluentSettingsTheme
         };
     }
 
-    public Border CreateGroupCard(params UIElement[] children)
-    {
-        var stack = new StackPanel();
-        foreach (var child in children)
-        {
-            stack.Children.Add(child);
-        }
-
-        return new Border
-        {
-            Background = CardBg,
-            BorderBrush = CardBorder,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(16, 14, 16, 6),
-            Margin = new Thickness(0, 0, 0, 8),
-            Child = stack,
-        };
-    }
-
     public UIElement CreateSettingsRow(
         string? glyph,
         string title,

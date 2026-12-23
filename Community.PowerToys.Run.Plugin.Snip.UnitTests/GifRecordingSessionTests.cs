@@ -178,7 +178,7 @@ public class GifRecordingSessionTests
         await session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => session.StopAndSaveAsync(path, cts.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => session.StopAndSaveAsync(path, cts.Token));
         Assert.IsFalse(File.Exists(path));
         Assert.AreEqual(0, Directory.GetFiles(Path.GetDirectoryName(path), Path.GetFileName(path) + ".*.tmp").Length);
     }

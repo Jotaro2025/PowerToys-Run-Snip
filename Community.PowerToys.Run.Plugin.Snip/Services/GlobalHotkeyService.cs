@@ -88,7 +88,7 @@ internal sealed class GlobalHotkeyService : IDisposable
             if (!Win32.RegisterHotKey(_source!.Handle, HotkeyId(action), mods, virtualKey))
             {
                 var code = Marshal.GetLastWin32Error();
-                string error = $"RegisterHotKey failed (Win32 {code}). The combination may be in use by another app.";
+                string error = Properties.Resources.msg_hotkey_register_failed.Replace("{0}", code.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
                 Log.Warn($"Snip global hotkey register failed for {action} '{hotkey}': {error}", typeof(GlobalHotkeyService));
                 failures.Add(new HotkeyRegistrationFailure(action, HotkeyParser.Normalize(hotkey), error));
                 continue;

@@ -427,8 +427,11 @@ public static class ImageFileLoader
         {
             return SimdImageCodec.DecodeToEditorBitmap(bytes);
         }
-        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException
+            or InvalidDataException or OverflowException or IndexOutOfRangeException)
         {
+            // InvalidDataException is the codec's corrupt-data signal; without
+            // it here the WIC fallback below would never run.
             Log.Warn($"Snip image decode (bundled codec) failed: {ex.Message}", typeof(ImageFileLoader));
             return null;
         }
@@ -456,7 +459,8 @@ public static class ImageFileLoader
 
             return ToEditorBitmap(ApplyExifOrientation(frame));
         }
-        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException
+            or InvalidDataException or OverflowException or IndexOutOfRangeException)
         {
             // Includes "no WIC codec for this container" and corrupt files.
             Log.Warn($"Snip image decode (WIC) failed: {ex.Message}", typeof(ImageFileLoader));
@@ -481,7 +485,14 @@ public static class ImageFileLoader
         }
 
         long boxSize = ReadUInt32BigEndian(header, 0);
-        long limit = boxSize >= 16 && boxSize <= header.Length ? boxSize : header.Length;
+        if (boxSize < 16)
+        {
+            // 0/1 (extends-to-EOF / largesize) is not a legal ftyp box; do
+            // not scan the whole file for brands that may sit in mdat.
+            return false;
+        }
+
+        long limit = boxSize <= header.Length ? boxSize : header.Length;
         for (int offset = 16; offset + 4 <= limit; offset += 4)
         {
             if (IsHeifBrandCode(header, offset))
@@ -507,117 +518,6 @@ public static class ImageFileLoader
             || brand.SequenceEqual("hevm"u8) || brand.SequenceEqual("hevs"u8)
             || brand.SequenceEqual("mif1"u8) || brand.SequenceEqual("mif2"u8)
             || brand.SequenceEqual("msf1"u8);
-    }
-
-    /// <summary>
-    /// Takes the current clipboard image, if any. The returned bitmap is
-    /// frozen; materialize it with <see cref="ToEditorBitmap"/> on the editor
-    /// STA before use. Prefers a PNG clipboard
-    /// payload (lossless, keeps alpha), then the standard bitmap, then the
-    /// first supported image in a copied file list. Must run on an STA thread.
-    /// </summary>
-    public static (WriteableBitmap? Bitmap, ImageLoadError Error, bool FromFile) LoadClipboard()
-    {
-        try
-        {
-            IDataObject? data = Clipboard.GetDataObject();
-            if (data == null)
-            {
-                return (null, ImageLoadError.NoClipboardImage, false);
-            }
-
-            // Many apps (browsers, other screenshot tools) place a "PNG" stream
-            // next to CF_DIB; it preserves alpha that DIB round-trips lose.
-            if (data.GetDataPresent("PNG") && data.GetData("PNG") is Stream pngStream)
-            {
-                // Bounded read: at most MaxImageFileBytes+1 bytes are ever
-                // materialized, however large (or dishonest about its
-                // length) the clipboard stream is. DecodeBytes re-checks
-                // the cap and preflights the header dimensions.
-                byte[]? png = ReadStreamCapped(pngStream, MaxImageFileBytes);
-                if (png == null)
-                {
-                    return (null, ImageLoadError.TooLarge, false);
-                }
-
-                if (png.Length > 0 && DetectFormat(png) == DetectedImageFormat.Png)
-                {
-                    var (bitmap, error) = DecodeBytes(png);
-                    if (bitmap != null)
-                    {
-                        return (bitmap, ImageLoadError.None, false);
-                    }
-
-                    if (error == ImageLoadError.TooLarge)
-                    {
-                        return (null, error, false);
-                    }
-                }
-            }
-
-            // CF_DIB preflight, as far as the clipboard allows: when the
-            // DIB is exposed as a stream, check its byte count and its
-            // BITMAPINFOHEADER dimensions from the first header bytes
-            // only, before Clipboard.GetImage() materializes a bitmap (and
-            // ToEditorBitmap a second, editor-sized copy). OLE may already
-            // have copied the DIB into that stream — that copy is the
-            // clipboard's, not ours — but an over-cap DIB is rejected
-            // without any bitmap allocation on top of it. When no stream
-            // is exposed, GetImage() is the first materialization and its
-            // dimensions are validated immediately, before any copy.
-            var dibError = PreflightClipboardDib(data);
-            if (dibError != ImageLoadError.None)
-            {
-                return (null, dibError, false);
-            }
-
-            if (Clipboard.ContainsImage())
-            {
-                BitmapSource? image = Clipboard.GetImage();
-                if (image != null)
-                {
-                    var sizeError = ValidateDimensions(image.PixelWidth, image.PixelHeight);
-                    if (sizeError != ImageLoadError.None)
-                    {
-                        // Drop the only reference before returning: the
-                        // over-cap bitmap must not be kept alive by this
-                        // frame, and no editor copy is made from it.
-                        image = null;
-                        return (null, sizeError, false);
-                    }
-
-                    return (Freeze(ToEditorBitmap(image)), ImageLoadError.None, false);
-                }
-            }
-
-            if (data.GetDataPresent(DataFormats.FileDrop)
-                && data.GetData(DataFormats.FileDrop) is string[] files)
-            {
-                foreach (string file in files)
-                {
-                    if (!IsSupportedExtension(file))
-                    {
-                        continue;
-                    }
-
-                    var (bitmap, error) = LoadFile(file);
-                    if (bitmap != null)
-                    {
-                        return (bitmap, ImageLoadError.None, true);
-                    }
-
-                    return (null, error, true);
-                }
-            }
-
-            return (null, ImageLoadError.NoClipboardImage, false);
-        }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
-        {
-            // Clipboard locked by another process or unavailable.
-            Log.Warn($"Snip clipboard image load failed: {ex.Message}", typeof(ImageFileLoader));
-            return (null, ImageLoadError.NoClipboardImage, false);
-        }
     }
 
     /// <summary>
@@ -767,50 +667,6 @@ public static class ImageFileLoader
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// Byte/dimension preflight for the clipboard's CF_DIB when it is
-    /// exposed as a stream; <see cref="ImageLoadError.None"/> when there
-    /// is no DIB stream to check (the caller then validates the
-    /// materialized bitmap immediately) or the DIB is within caps. Only
-    /// the header bytes are read, never the whole payload.
-    /// </summary>
-    private static ImageLoadError PreflightClipboardDib(IDataObject data)
-    {
-        if (!data.GetDataPresent(DataFormats.Dib) || data.GetData(DataFormats.Dib) is not Stream dibStream)
-        {
-            return ImageLoadError.None;
-        }
-
-        long totalBytes = -1;
-        if (dibStream.CanSeek)
-        {
-            totalBytes = dibStream.Length;
-            if (ValidateByteCount(totalBytes) == ImageLoadError.TooLarge)
-            {
-                return ImageLoadError.TooLarge;
-            }
-
-            dibStream.Position = 0;
-        }
-
-        // Largest DIB header (BITMAPV5HEADER) is 124 bytes.
-        byte[] header = new byte[124];
-        int headerBytes = 0;
-        int read;
-        while (headerBytes < header.Length
-            && (read = dibStream.Read(header, headerBytes, header.Length - headerBytes)) > 0)
-        {
-            headerBytes += read;
-        }
-
-        if (headerBytes == 0)
-        {
-            return ImageLoadError.None;
-        }
-
-        return ValidateDibHeader(header.AsSpan(0, headerBytes), totalBytes);
     }
 
     /// <summary>

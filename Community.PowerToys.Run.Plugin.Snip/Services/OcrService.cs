@@ -92,6 +92,26 @@ public static class OcrService
     }
 
     /// <summary>
+    /// Recognizes lines from a caller-owned BGRA32 buffer shared with the QR
+    /// scanner (one frame copy for both). No upscaling: callers use this only
+    /// when <see cref="OcrUpscalePolicy.NeedsUpscale"/> is false.
+    /// </summary>
+    public static Task<IReadOnlyList<OcrTextLine>> RecognizeLinesAsync(
+        ReadOnlyMemory<byte> bgra,
+        int width,
+        int height,
+        int stride,
+        SnipSettings settings,
+        CancellationToken cancellationToken = default)
+        => SimdPaddleOcrService.RecognizeLinesAsync(
+            bgra,
+            width,
+            height,
+            stride,
+            settings?.OcrBackend ?? OcrBackendKind.Cpu,
+            cancellationToken);
+
+    /// <summary>
     /// Small selections are upscaled up front (the detector does not enlarge
     /// below its side-length limit either, and a 2x upscale only ever helps),
     /// then boxes are mapped back to source space.
@@ -221,18 +241,5 @@ public static class OcrService
         }
 
         return RecognizeWithSimdPaddleAsync(png!, backend, cancellationToken);
-    }
-
-    /// <summary>Recognized text joined by new lines; empty when no text was found.</summary>
-    public static async Task<string> RecognizeAsync(byte[] png, SnipSettings settings, CancellationToken cancellationToken = default)
-    {
-        var lines = await RecognizeLinesAsync(png, settings, cancellationToken).ConfigureAwait(false);
-        var sb = new StringBuilder();
-        foreach (var line in lines)
-        {
-            sb.AppendLine(line.Text);
-        }
-
-        return sb.ToString().TrimEnd();
     }
 }

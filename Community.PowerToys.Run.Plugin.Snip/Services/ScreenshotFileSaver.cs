@@ -184,7 +184,7 @@ public static class ScreenshotFileSaver
                 }
                 catch (Exception ex)
                 {
-                    return (false, null, $"Failed to create directory: {directory}\r\n{ex.Message}");
+                    return (false, null, Properties.Resources.msg_save_dir_failed.Replace("{0}", directory, StringComparison.Ordinal) + "\r\n" + ex.Message);
                 }
             }
 
@@ -220,11 +220,11 @@ public static class ScreenshotFileSaver
         }
         catch (UnauthorizedAccessException ex)
         {
-            return (false, null, $"Access denied: {directory}\r\n{ex.Message}");
+            return (false, null, Properties.Resources.msg_save_access_denied.Replace("{0}", directory, StringComparison.Ordinal) + "\r\n" + ex.Message);
         }
         catch (IOException ex) when (ex is not DirectoryNotFoundException)
         {
-            return (false, null, $"Failed to write file under {directory}\r\n{ex.Message}");
+            return (false, null, Properties.Resources.msg_save_write_failed.Replace("{0}", directory, StringComparison.Ordinal).Replace("{1}", ex.Message, StringComparison.Ordinal));
         }
         catch (Exception ex)
         {

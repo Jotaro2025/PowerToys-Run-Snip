@@ -124,7 +124,7 @@ public static class ClipboardService
         byte[] bytes = BuildUnicodeTextBytes(text);
         if (!TryOpenClipboard())
         {
-            throw new InvalidOperationException("Failed to open the clipboard for text copy.");
+            throw new InvalidOperationException(Properties.Resources.msg_clipboard_open_failed);
         }
 
         try
@@ -133,7 +133,7 @@ public static class ClipboardService
             PutExclusionFormats();
             if (!SetHGlobalFormat(CfUnicodeText, bytes))
             {
-                throw new InvalidOperationException("Failed to place text on the clipboard.");
+                throw new InvalidOperationException(Properties.Resources.msg_clipboard_place_failed);
             }
         }
         finally

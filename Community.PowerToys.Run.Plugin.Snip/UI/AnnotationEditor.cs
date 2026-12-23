@@ -369,8 +369,6 @@ public static class AnnotationEditor
     public static bool SupportsResize(Annotation a)
         => a is RectAnnotation or EllipseAnnotation or MosaicAnnotation or HighlightAnnotation or TextAnnotation;
 
-    public static bool SupportsRotate(Annotation a) => a is ArrowAnnotation or LineAnnotation;
-
     private static Annotation ApplyTextHandle(TextAnnotation t, HandleKind handle, Point current, Rect startBounds)
     {
         double l = startBounds.X, tp = startBounds.Y, r2 = startBounds.Right, b = startBounds.Bottom;

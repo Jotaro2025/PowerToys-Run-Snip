@@ -60,6 +60,11 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     // first UpdateSettings (see Main.Settings.cs).
     private int _historyMigrationDone;
 
+    // Test seam: when set, the history-default migration reads/writes this
+    // settings file instead of the real PowerToys settings.json, so unit
+    // tests never depend on (or mutate) the developer machine's settings.
+    internal static string? HistorySettingsPathOverrideForTests { get; set; }
+
     // Read by Query/Result.Action/hotkey callbacks on arbitrary threads.
     private volatile bool _disposed;
 

@@ -444,7 +444,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
                     .Replace("{0}", p.Completed.ToString(System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal)
                     .Replace("{1}", p.Total.ToString(System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal)));
 
-            // HyMT2Sharp loads the GGUF and runs inference synchronously on the calling
+            // The translator loads its model and runs inference synchronously on the calling
             // thread; on the UI dispatcher that froze the busy animation and the progress
             // bar for the whole model load / generation. Progress<T> still marshals back.
             string? warningText = null;

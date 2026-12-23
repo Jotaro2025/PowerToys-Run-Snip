@@ -30,7 +30,7 @@ public static partial class FileNameTemplate
     /// <summary>Longest base name produced; keeps the full path well under Windows limits.</summary>
     public const int MaxBaseNameLength = 180;
 
-    private static readonly string[] KnownExtensions = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"];
+    private static readonly string[] KnownExtensions = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"];
 
     private static readonly string[] ReservedNames =
     [
