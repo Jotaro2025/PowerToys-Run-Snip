@@ -21,16 +21,23 @@ public static class TranslationPipeline
     /// <summary>
     /// Translates <paramref name="sources"/> preserving order, deduplicating
     /// identical texts and consulting the disk cache when enabled.
+    /// Lines whose translation fails (or comes back missing/blank) keep
+    /// their original text; <paramref name="onPartialFallback"/> then
+    /// receives (fallbackLines, totalNonEmptyLines) counted in display
+    /// lines (duplicates expanded), so the caller can warn instead of
+    /// presenting source text as translated. Fallbacks are never cached.
     /// </summary>
     public static async Task<IReadOnlyList<string>> TranslateAsync(
         ITranslator translator,
         SnipSettings settings,
         IReadOnlyList<string> sources,
         IProgress<TranslatorProgress>? progress = null,
+        Action<int, int>? onPartialFallback = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(translator);
         ArgumentNullException.ThrowIfNull(sources);
+
         if (settings == null)
         {
             return await translator.TranslateAsync(sources, "简体中文", progress, cancellationToken).ConfigureAwait(false);
@@ -105,16 +112,52 @@ public static class TranslationPipeline
                 : new DelegatingProgress<TranslatorProgress>(p =>
                     progress.Report(new TranslatorProgress(cachedCount + p.Completed, uniqueTexts.Count)));
 
+            IReadOnlyList<int>? translatorFailed = null;
             var translated = await translator
-                .TranslateAsync(missTexts, target, missProgress, cancellationToken)
+                .TranslateAsync(
+                    missTexts,
+                    target,
+                    missProgress,
+                    allowPartialFallback: true,
+                    onPartialFallback: failed => translatorFailed = failed,
+                    cancellationToken)
                 .ConfigureAwait(false);
+            var translatorFailedSet = translatorFailed == null
+                ? null
+                : new HashSet<int>(translatorFailed);
+
+            // A translator that returns fewer lines than asked (or null/blank
+            // entries) leaves those lines in the original language. Surface
+            // that instead of silently presenting source text as translated,
+            // and never cache the fallback as if it were a translation.
+            var fellBack = new bool[uniqueTexts.Count];
+            int fallbackLines = 0;
+            int totalLines = 0;
+            foreach (var indices in unique.Values)
+            {
+                totalLines += indices.Count;
+            }
 
             for (int i = 0; i < missing.Count; i++)
             {
                 int index = missing[i];
-                resolved[index] = translated != null && i < translated.Count
-                    ? translated[i] ?? uniqueTexts[index]
-                    : uniqueTexts[index];
+                string? value = translated != null && i < translated.Count ? translated[i] : null;
+                if (string.IsNullOrWhiteSpace(value)
+                    || (translatorFailedSet != null && translatorFailedSet.Contains(i)))
+                {
+                    resolved[index] = uniqueTexts[index];
+                    fellBack[index] = true;
+                    fallbackLines += unique[uniqueTexts[index]].Count;
+                }
+                else
+                {
+                    resolved[index] = value;
+                }
+            }
+
+            if (fallbackLines > 0)
+            {
+                onPartialFallback?.Invoke(fallbackLines, totalLines);
             }
 
             if (useCache)
@@ -123,6 +166,11 @@ public static class TranslationPipeline
                 var storeValues = new List<string>(missing.Count);
                 for (int i = 0; i < missing.Count; i++)
                 {
+                    if (fellBack[missing[i]])
+                    {
+                        continue;
+                    }
+
                     storeSources.Add(uniqueTexts[missing[i]]);
                     storeValues.Add(resolved[missing[i]]);
                 }

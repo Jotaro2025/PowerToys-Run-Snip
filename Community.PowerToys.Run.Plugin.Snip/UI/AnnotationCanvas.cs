@@ -43,9 +43,12 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     /// <summary>
     /// Rendered mosaic bitmaps keyed per annotation instance. Annotations are
     /// immutable records (edits create new instances), so the instance reference
-    /// uniquely identifies region+effect+block size; entries die with the annotation.
+    /// identifies region+effect+block size; the sampled source bitmap and its
+    /// pixel origin can still change under the same instance (scroll capture
+    /// swaps <see cref="SourceBitmap"/>), so both are part of the cache key
+    /// checked before reuse. Entries die with the annotation.
     /// </summary>
-    private readonly ConditionalWeakTable<MosaicAnnotation, StrongBox<WriteableBitmap>> _mosaicCache = new();
+    private readonly ConditionalWeakTable<MosaicAnnotation, StrongBox<CachedMosaic>> _mosaicCache = new();
 
     // FormattedText layouts keyed per annotation instance, like the mosaic
     // cache: annotations are immutable, so text/number/font/brush are fixed
@@ -588,7 +591,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                     return;
                 }
 
-                drawingContext.DrawGeometry(null, GetAnnotationPen(pen), GetPenGeometry(pen));
+                DrawPen(drawingContext, pen);
                 break;
             case ArrowAnnotation arr:
                 DrawArrow(drawingContext, arr);
@@ -828,25 +831,71 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     // preview is excluded — its point list is still mutating.
     private readonly ConditionalWeakTable<PenAnnotation, StreamGeometry> _penGeometryCache = new();
 
-    private StreamGeometry GetPenGeometry(PenAnnotation pen)
+    // Live-stroke prefix cache: rebuilding the whole polyline geometry on
+    // every mouse move makes a long stroke O(n^2). The frozen prefix covers
+    // all but the last LivePenTailPoints points and only grows (in chunks)
+    // as points append; each frame then builds just the short tail. The
+    // tail starts at the prefix's last point so the joint has no gap, and
+    // the round line caps/joins hide the overlap. Invalidated when a new
+    // stroke starts or decimation rewrites the point list.
+    private const int LivePenTailPoints = 64;
+    private StreamGeometry? _livePenPrefixGeometry;
+    private int _livePenPrefixCount;
+
+    private void DrawPen(DrawingContext dc, PenAnnotation pen)
     {
-        if (ReferenceEquals(pen, _livePenPreview))
+        var strokePen = GetAnnotationPen(pen);
+        if (!ReferenceEquals(pen, _livePenPreview))
         {
-            return CreatePolyline(pen.Points, false);
+            dc.DrawGeometry(
+                null,
+                strokePen,
+                _penGeometryCache.GetValue(pen, static p => CreatePolyline(p.Points, false)));
+            return;
         }
 
-        return _penGeometryCache.GetValue(
-            pen,
-            static p => CreatePolyline(p.Points, false));
+        var points = pen.Points;
+        if (points.Count <= LivePenTailPoints * 2)
+        {
+            dc.DrawGeometry(null, strokePen, CreatePolyline(points, false));
+            return;
+        }
+
+        int prefixTarget = points.Count - LivePenTailPoints;
+        if (_livePenPrefixGeometry == null || _livePenPrefixCount > prefixTarget)
+        {
+            _livePenPrefixGeometry = CreatePolyline(points, 0, prefixTarget, false);
+            _livePenPrefixCount = prefixTarget;
+        }
+        else if (prefixTarget - _livePenPrefixCount >= LivePenTailPoints)
+        {
+            _livePenPrefixGeometry = CreatePolyline(points, 0, prefixTarget, false);
+            _livePenPrefixCount = prefixTarget;
+        }
+
+        dc.DrawGeometry(null, strokePen, _livePenPrefixGeometry);
+        dc.DrawGeometry(
+            null,
+            strokePen,
+            CreatePolyline(points, _livePenPrefixCount - 1, points.Count - _livePenPrefixCount + 1, false));
+    }
+
+    private void InvalidateLivePenPrefix()
+    {
+        _livePenPrefixGeometry = null;
+        _livePenPrefixCount = 0;
     }
 
     private static StreamGeometry CreatePolyline(IReadOnlyList<Point> points, bool isFilled)
+        => CreatePolyline(points, 0, points.Count, isFilled);
+
+    private static StreamGeometry CreatePolyline(IReadOnlyList<Point> points, int start, int count, bool isFilled)
     {
         var geometry = new StreamGeometry();
         using (var ctx = geometry.Open())
         {
-            ctx.BeginFigure(points[0], isFilled, false);
-            for (int i = 1; i < points.Count; i++)
+            ctx.BeginFigure(points[start], isFilled, false);
+            for (int i = start + 1; i < start + count; i++)
             {
                 // isStroked must be true or DrawGeometry draws nothing with a pen:
                 // the segment is only part of the filled area, never of the stroke.
@@ -901,6 +950,15 @@ public sealed partial class AnnotationCanvas : FrameworkElement
             step.Center.Y - (ft.Height / 2));
         dc.DrawText(ft, origin);
     }
+
+    /// <summary>A cached mosaic render plus the sampling inputs that can vary per render pass.</summary>
+    private readonly record struct CachedMosaic(
+        WriteableBitmap Source,
+        int OriginX,
+        int OriginY,
+        int BlockSize,
+        MosaicEffectKind Effect,
+        WriteableBitmap Bitmap);
 
     /// <summary>A cached <see cref="FormattedText"/> plus the inputs that can vary per render pass.</summary>
     private readonly record struct CachedTextLayout(

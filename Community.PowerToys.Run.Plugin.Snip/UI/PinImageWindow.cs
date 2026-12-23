@@ -256,8 +256,10 @@ public sealed class PinImageWindow : Window
     {
         try
         {
-            await ClipboardService.CopyBitmapAsync(_bitmap).ConfigureAwait(true);
-            ShowTransientBadge(Properties.Resources.pin_copied, Color.FromRgb(48, 175, 85));
+            bool copied = await ClipboardService.CopyBitmapAsync(_bitmap).ConfigureAwait(true);
+            ShowTransientBadge(
+                copied ? Properties.Resources.pin_copied : Properties.Resources.pin_copy_failed,
+                copied ? Color.FromRgb(48, 175, 85) : Color.FromRgb(214, 48, 49));
         }
         catch (Exception ex)
         {

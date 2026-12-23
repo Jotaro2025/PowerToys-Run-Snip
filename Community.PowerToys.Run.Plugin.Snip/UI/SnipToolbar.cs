@@ -59,6 +59,7 @@ public sealed class SnipToolbar : Border
     private string _tipDoneDefault = string.Empty;
     private string _tipSaveDefault = string.Empty;
     private bool _scrollTilesPending;
+    private Size _lastConstrainedViewport;
 
     public SnipToolbar(EditRequest request)
     {
@@ -355,6 +356,17 @@ public sealed class SnipToolbar : Border
     /// </summary>
     internal void ConstrainToViewport(Size viewport)
     {
+        // Selection drags call this on every mouse move with the same
+        // viewport and unchanged toolbar content; re-measuring dozens of
+        // buttons per frame is pure waste. Any content change that could
+        // alter the desired size (visibility, text, children) invalidates
+        // measure through WPF layout, which re-arms this path automatically.
+        if (viewport == _lastConstrainedViewport && IsMeasureValid)
+        {
+            return;
+        }
+
+        _lastConstrainedViewport = viewport;
         LayoutTransform = null;
         if (!double.IsFinite(viewport.Width) || !double.IsFinite(viewport.Height)
             || viewport.Width <= 0 || viewport.Height <= 0)

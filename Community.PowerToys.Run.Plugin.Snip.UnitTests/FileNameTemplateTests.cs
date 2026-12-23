@@ -284,4 +284,26 @@ public sealed class FileNameTemplateTests
         Assert.AreEqual(FileNameTemplate.MaxBaseNameLength - 1, dotted.Length);
         Assert.IsTrue(dotted.All(c => c == 'a'));
     }
+
+    [TestMethod]
+    public void SanitizeBaseNameAdversarialBoundaries()
+    {
+        // Reserved name exactly at the cap: the "_" prefix stays within it.
+        string reserved = FileNameTemplate.SanitizeBaseName(
+            "CON." + new string('a', FileNameTemplate.MaxBaseNameLength - 4));
+        Assert.IsTrue(reserved.Length <= FileNameTemplate.MaxBaseNameLength);
+        Assert.IsTrue(reserved.StartsWith("_CON", StringComparison.Ordinal));
+
+        // Extension-only template has no base name: Expand falls back to
+        // the historical default instead of ".png.png".
+        Assert.AreEqual(string.Empty, FileNameTemplate.SanitizeBaseName(".png"));
+        string expanded = FileNameTemplate.Expand(".png", new DateTime(2026, 12, 23, 1, 2, 3, 4), 1, 1);
+        Assert.IsTrue(expanded.StartsWith("snapshot_", StringComparison.Ordinal));
+
+        // Truncation never splits a surrogate pair.
+        string emoji = FileNameTemplate.SanitizeBaseName(
+            new string('a', FileNameTemplate.MaxBaseNameLength - 1) + "😀bbb");
+        Assert.IsTrue(emoji.Length <= FileNameTemplate.MaxBaseNameLength);
+        Assert.IsFalse(char.IsHighSurrogate(emoji[^1]), "no lone high surrogate at the cap");
+    }
 }

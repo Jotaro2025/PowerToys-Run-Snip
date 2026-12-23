@@ -28,10 +28,12 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed partial class SnipSettingsWindow : Window
 {
+    private const int TranslatePageIndex = 2;
     private const string GitHubUrl = "https://github.com/Jotaro2025/PowerToys-Run-Snip";
 
     private readonly SnipSettings _target;
     private readonly SnipSettings _draft;
+    private readonly Action? _onApplied;
 
     private readonly Dictionary<HotkeyAction, TextBox> _hotkeyBoxes = new();
     private TextBox _saveDir = null!;
@@ -95,11 +97,14 @@ public sealed partial class SnipSettingsWindow : Window
     private TextBlock _pageTitleBlock = null!;
     private ContentControl _pageHost = null!;
     private string[] _pageTitles = [];
+    private bool _draftLoadedIntoUi;
+    private bool _translatePageDataLoaded;
 
-    public SnipSettingsWindow(SnipSettings settings)
+    public SnipSettingsWindow(SnipSettings settings, Action? onApplied = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         _target = settings;
+        _onApplied = onApplied;
         _draft = settings.Clone();
 
         Width = 780;
@@ -125,7 +130,17 @@ public sealed partial class SnipSettingsWindow : Window
         {
             Interval = TimeSpan.FromSeconds(2),
         };
-        _apiStatusTimer.Tick += (_, _) => UpdateLocalApiStatus();
+        _apiStatusTimer.Tick += (_, _) =>
+        {
+            try
+            {
+                UpdateLocalApiStatus();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Snip settings API status refresh failed: {ex.Message}", typeof(SnipSettingsWindow));
+            }
+        };
         _apiStatusTimer.Start();
 
         Closed += (_, _) =>
@@ -144,6 +159,10 @@ public sealed partial class SnipSettingsWindow : Window
     /// <summary>Rebuilds chrome + pages from current resource culture (live language switch).</summary>
     private void BuildUi()
     {
+        // Fresh controls: draft values and the translate page's disk-backed
+        // status must be (re)loaded into them.
+        _draftLoadedIntoUi = false;
+        _translatePageDataLoaded = false;
         _theme = FluentSettingsTheme.Detect();
         _theme.ApplyWindowChrome(this);
 
@@ -395,6 +414,31 @@ public sealed partial class SnipSettingsWindow : Window
             _navButtons[i].Background = active ? _theme.NavItemActive : Brushes.Transparent;
             _navIndicators[i].Visibility = active ? Visibility.Visible : Visibility.Hidden;
         }
+
+        if (index == TranslatePageIndex)
+        {
+            EnsureTranslatePageData();
+        }
+    }
+
+    /// <summary>
+    /// Loads the translate page's disk-backed status (installed model packs
+    /// with sizes, translation-cache entry count) on first visit instead of
+    /// synchronously at window construction: opening settings to change a
+    /// hotkey should not enumerate the model directory or deserialize the
+    /// whole translation cache. No-op until the draft is in the controls,
+    /// because the pack list is read from the model-dir text box.
+    /// </summary>
+    private void EnsureTranslatePageData()
+    {
+        if (_translatePageDataLoaded || !_draftLoadedIntoUi)
+        {
+            return;
+        }
+
+        _translatePageDataLoaded = true;
+        UpdateTranslationCacheStatus(cleared: false);
+        RefreshInstalledFirefoxNmtPacks();
     }
 
     private Image? LoadHeaderIcon()

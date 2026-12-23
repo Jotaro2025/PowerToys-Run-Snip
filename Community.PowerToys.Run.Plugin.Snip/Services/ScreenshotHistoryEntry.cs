@@ -43,7 +43,20 @@ public sealed record ScreenshotHistoryEntry
     /// </summary>
     public required ImageEditOrigin Origin { get; init; }
 
-    /// <summary>Total bytes this entry counts against the history size cap.</summary>
+    /// <summary>
+    /// Total bytes this entry counts against the history size cap.
+    /// Saturating: sizes come from the on-disk index, and a tampered entry
+    /// claiming near-<see cref="long.MaxValue"/> bytes must read as
+    /// over-cap, not wrap negative and read as empty.
+    /// </summary>
     [JsonIgnore]
-    public long TotalByteSize => ByteSize + ThumbnailByteSize;
+    public long TotalByteSize
+    {
+        get
+        {
+            long a = Math.Max(0, ByteSize);
+            long b = Math.Max(0, ThumbnailByteSize);
+            return a > long.MaxValue - b ? long.MaxValue : a + b;
+        }
+    }
 }

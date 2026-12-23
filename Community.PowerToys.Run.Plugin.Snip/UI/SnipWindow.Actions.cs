@@ -104,7 +104,20 @@ public sealed partial class SnipWindow
             }
 
             // CopyPixels / DIB build off the UI thread for large frames.
-            await ClipboardService.CopyBitmapAsync(built.Value.Bitmap, built.Value.Png).ConfigureAwait(true);
+            bool copied = await ClipboardService.CopyBitmapAsync(built.Value.Bitmap, built.Value.Png).ConfigureAwait(true);
+            if (!copied)
+            {
+                // Clipboard held by another app past the retry window:
+                // keep the overlay (and annotations) so the user can retry
+                // instead of closing as if the copy had succeeded.
+                ShowOverlayMessageBox(
+                    Properties.Resources.ocr_copy_failed,
+                    Title,
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
             Result = new EditResult
             {
                 Outcome = EditOutcome.Copied,

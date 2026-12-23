@@ -1017,10 +1017,17 @@ public static class SnipController
         // dispatcher callback: an escape here would be an unhandled Dispatcher
         // exception in the host, so the whole sequence is guarded.
         bool saved;
+        bool applied = false;
         try
         {
             UiLanguageHelper.Apply(settings.UiLanguage);
-            var window = new SnipSettingsWindow(settings);
+            var window = new SnipSettingsWindow(
+                settings,
+                onApplied: () =>
+                {
+                    applied = true;
+                    onSaved?.Invoke();
+                });
             if (setOwner)
             {
                 // Only set Owner on the same thread as MainWindow (never cross-dispatcher).
@@ -1039,7 +1046,7 @@ public static class SnipController
             return;
         }
 
-        if (saved)
+        if (saved && !applied)
         {
             try
             {
@@ -1730,9 +1737,10 @@ public static class SnipController
         }
 
         // Confirmed: apply the user's clipboard / auto-save preferences.
+        bool copyFailed = false;
         if (settings!.CopyAfterCapture)
         {
-            await TryCopyAsync(result.Result, result.PngBytes).ConfigureAwait(true);
+            copyFailed = !await TryCopyAsync(result.Result, result.PngBytes).ConfigureAwait(true);
         }
 
         if (settings.AutoSaveAfterCapture)
@@ -1754,7 +1762,11 @@ public static class SnipController
             return;
         }
 
-        if (settings.CopyAfterCapture && settings.NotifyOnCopy)
+        if (copyFailed)
+        {
+            notify(Properties.Resources.ocr_copy_failed, string.Empty);
+        }
+        else if (settings.CopyAfterCapture && settings.NotifyOnCopy)
         {
             notify(Properties.Resources.msg_copied, string.Empty);
         }
@@ -1921,6 +1933,26 @@ public static class SnipController
             return;
         }
 
+        // Without beautification the result bitmap IS the recorded image:
+        // shrink it to a frozen thumbnail here on the owning STA instead of
+        // decoding the full-size PNG (plus its editor-bitmap copy) on the
+        // thread pool just to produce a 320px thumbnail. With beautification
+        // the recorded original exists only as PNG bytes, so that path
+        // keeps the background decode. Any failure falls back to decoding.
+        System.Windows.Media.Imaging.BitmapSource? thumbnailBitmap = null;
+        if (result.UnbeautifiedPngBytes == null
+            && ScreenshotHistoryStore.IsWithinPixelLimits(width, height))
+        {
+            try
+            {
+                thumbnailBitmap = BitmapPreview.CreateThumbnail(result.Result);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Snip history thumbnail pre-shrink failed, will decode instead: {ex.Message}", typeof(SnipController));
+            }
+        }
+
         long generation = ScreenshotHistoryStore.Default.SnapshotGeneration();
         SafeFireAndForget.Run(
             () => Task.Run(() =>
@@ -1949,16 +1981,25 @@ public static class SnipController
                         return;
                     }
 
-                    var (decoded, _) = ImageFileLoader.DecodeBytes(png);
-                    if (decoded == null)
+                    byte[] thumbnail;
+                    if (thumbnailBitmap != null)
                     {
-                        Log.Warn(
-                            "Snip history recording skipped: capture could not be decoded for its thumbnail.",
-                            typeof(SnipController));
-                        return;
+                        thumbnail = BitmapPreview.EncodeThumbnailPng(thumbnailBitmap);
+                    }
+                    else
+                    {
+                        var (decoded, _) = ImageFileLoader.DecodeBytes(png);
+                        if (decoded == null)
+                        {
+                            Log.Warn(
+                                "Snip history recording skipped: capture could not be decoded for its thumbnail.",
+                                typeof(SnipController));
+                            return;
+                        }
+
+                        thumbnail = BitmapPreview.EncodeThumbnailPng(decoded);
                     }
 
-                    byte[] thumbnail = BitmapPreview.EncodeThumbnailPng(decoded);
                     if (thumbnail.Length == 0)
                     {
                         Log.Warn(
@@ -1985,20 +2026,21 @@ public static class SnipController
     }
 
     /// <summary>Large frames: CopyPixels/DIB build off the UI thread via <see cref="ClipboardService.CopyBitmapAsync"/>.</summary>
-    private static async Task TryCopyAsync(System.Windows.Media.Imaging.BitmapSource? bitmap, byte[]? pngBytes = null)
+    private static async Task<bool> TryCopyAsync(System.Windows.Media.Imaging.BitmapSource? bitmap, byte[]? pngBytes = null)
     {
         if (bitmap == null)
         {
-            return;
+            return false;
         }
 
         try
         {
-            await ClipboardService.CopyBitmapAsync(bitmap, pngBytes).ConfigureAwait(true);
+            return await ClipboardService.CopyBitmapAsync(bitmap, pngBytes).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
             Log.Exception($"Snip clipboard copy failed: {ex.Message}", ex, typeof(SnipController));
+            return false;
         }
     }
 }

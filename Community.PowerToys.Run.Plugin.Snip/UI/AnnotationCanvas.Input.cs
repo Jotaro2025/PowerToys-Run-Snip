@@ -61,6 +61,7 @@ public sealed partial class AnnotationCanvas
         if (ActiveTool == ToolIds.Pen)
         {
             _penPoints.Clear();
+            InvalidateLivePenPrefix();
             _penPoints.Add(p);
             _penMinDistance = InitialPenMinDistance(CurrentStrokeWidth);
             _livePenPreview = new PenAnnotation
@@ -180,6 +181,7 @@ public sealed partial class AnnotationCanvas
                     // harder from here, instead of growing without limit
                     // (and instead of truncating the stroke at the cap).
                     DecimatePenPoints(_penPoints);
+                    InvalidateLivePenPrefix();
                     _penMinDistance *= 1.5;
                 }
 
@@ -310,6 +312,7 @@ public sealed partial class AnnotationCanvas
                 if (_penPoints.Count >= MaxPenPoints)
                 {
                     DecimatePenPoints(_penPoints);
+                    InvalidateLivePenPrefix();
                 }
 
                 _penPoints.Add(end);

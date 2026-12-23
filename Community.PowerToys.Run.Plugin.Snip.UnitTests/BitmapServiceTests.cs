@@ -367,6 +367,28 @@ public class BitmapServiceTests
     }
 
     [TestMethod]
+    public void BitmapPreviewForPinReusesFrozenStandaloneBitmap()
+    {
+        RunOnStaThread(() =>
+        {
+            var bitmap = new WriteableBitmap(64, 48, 96, 96, PixelFormats.Bgra32, null);
+            bitmap.Freeze();
+
+            // Immutable and standalone: no copy needed.
+            Assert.AreSame(bitmap, BitmapPreview.ForPin(bitmap));
+
+            // A frozen crop chain still materializes so the pin window
+            // cannot keep the larger source alive.
+            var crop = new CroppedBitmap(bitmap, new Int32Rect(0, 0, 32, 24));
+            crop.Freeze();
+            var pin = BitmapPreview.ForPin(crop);
+            Assert.AreNotSame(crop, pin);
+            Assert.IsTrue(pin.IsFrozen);
+            Assert.AreEqual(32, pin.PixelWidth);
+        });
+    }
+
+    [TestMethod]
     public void BitmapPreviewForPinPreservesFullResolutionForLargeScrolledImage()
     {
         RunOnStaThread(() =>

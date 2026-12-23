@@ -266,7 +266,7 @@ public static class LocalTranslationApi
 
         string effectiveTarget = string.IsNullOrWhiteSpace(targetLanguage) ? snapshot.TargetLanguage : targetLanguage.Trim();
         return await translator
-            .TranslateWithOptionsAsync(texts, fromLanguage, effectiveTarget, isHtml, progress: null, cancellationToken)
+            .TranslateWithOptionsAsync(texts, fromLanguage, effectiveTarget, isHtml, progress: null, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
     }
 }

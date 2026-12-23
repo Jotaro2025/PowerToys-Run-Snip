@@ -129,7 +129,7 @@ public static class ScreenshotFileSaver
             for (var seq = 1; seq < 10000; seq++)
             {
                 var candidate = Path.Combine(directory, FileNameTemplate.Expand(template, now, width, height, seq) + ext);
-                if (!File.Exists(candidate))
+                if (!PathTaken(candidate))
                 {
                     return candidate;
                 }
@@ -144,7 +144,7 @@ public static class ScreenshotFileSaver
             ? string.Format(CultureInfo.InvariantCulture, "{0}_{1:yyyyMMdd_HHmmss_fff}", FileNamePrefix, now)
             : FileNameTemplate.Expand(template, now, width, height);
         var path = Path.Combine(directory, baseName + ext);
-        if (!File.Exists(path))
+        if (!PathTaken(path))
         {
             return path;
         }
@@ -152,7 +152,7 @@ public static class ScreenshotFileSaver
         for (var i = 1; i < 1000; i++)
         {
             path = Path.Combine(directory, string.Format(CultureInfo.InvariantCulture, "{0}_{1}{2}", baseName, i, ext));
-            if (!File.Exists(path))
+            if (!PathTaken(path))
             {
                 return path;
             }
@@ -160,6 +160,10 @@ public static class ScreenshotFileSaver
 
         return Path.Combine(directory, string.Format(CultureInfo.InvariantCulture, "{0}_{1:N}{2}", baseName, Guid.NewGuid(), ext));
     }
+
+    // A directory squatting on the candidate name blocks CreateNew just
+    // like a file does, so both count as taken.
+    private static bool PathTaken(string path) => File.Exists(path) || Directory.Exists(path);
 
     public static async Task<(bool Ok, string? Path, string? Error)> SavePngAsync(
         byte[] pngBytes,
@@ -200,7 +204,7 @@ public static class ScreenshotFileSaver
                     fs = new FileStream(
                         path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
                 }
-                catch (IOException) when (attempt < maxAttempts && File.Exists(path))
+                catch (IOException) when (attempt < maxAttempts && PathTaken(path))
                 {
                     continue;
                 }

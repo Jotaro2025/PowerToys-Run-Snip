@@ -702,9 +702,20 @@ public sealed partial class SnipWindow
             _lastUiaTargetScreenRect = targetScreenRect;
         }
 
-        _hoveredSnapDipRect = targetScreenRect.HasValue
+        var newSnapDipRect = targetScreenRect.HasValue
             ? WindowSnapService.ScreenRectToOverlayDip(targetScreenRect.Value, _physicalBounds, _logicalSize)
             : null;
-        UpdateSelectionVisuals();
+
+        // Hovering inside the same window fires this per mouse move; when
+        // the snap target (and its stroke) is unchanged the visuals are
+        // already correct, so skip the full refresh.
+        bool unchanged = Nullable.Equals(newSnapDipRect, _hoveredSnapDipRect)
+            && ReferenceEquals(_snapPreviewRect.Stroke, _lastSnapStroke);
+        _hoveredSnapDipRect = newSnapDipRect;
+        _lastSnapStroke = _snapPreviewRect.Stroke;
+        if (!unchanged)
+        {
+            UpdateSelectionVisuals();
+        }
     }
 }

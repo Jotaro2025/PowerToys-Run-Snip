@@ -161,13 +161,23 @@ public sealed class ScreenshotHistoryWindow : Window
             return;
         }
 
-        await Task.Run(() => ScreenshotHistoryStore.Default.Clear()).ConfigureAwait(true);
+        bool cleared = await Task.Run(() => ScreenshotHistoryStore.Default.Clear()).ConfigureAwait(true);
+        if (!cleared)
+        {
+            _notify(Properties.Resources.settings_history_clear_failed, string.Empty);
+        }
+
         await RefreshAsync().ConfigureAwait(true);
     }
 
     private async Task DeleteEntryAsync(ScreenshotHistoryEntry entry)
     {
-        await Task.Run(() => ScreenshotHistoryStore.Default.Delete(entry.Id)).ConfigureAwait(true);
+        bool deleted = await Task.Run(() => ScreenshotHistoryStore.Default.Delete(entry.Id)).ConfigureAwait(true);
+        if (!deleted)
+        {
+            _notify(Properties.Resources.settings_history_clear_failed, string.Empty);
+        }
+
         await RefreshAsync().ConfigureAwait(true);
     }
 
@@ -340,8 +350,10 @@ public sealed class ScreenshotHistoryWindow : Window
             return;
         }
 
-        await ClipboardService.CopyBitmapAsync(bitmap, png).ConfigureAwait(true);
-        _notify(Properties.Resources.msg_copied, string.Empty);
+        bool copied = await ClipboardService.CopyBitmapAsync(bitmap, png).ConfigureAwait(true);
+        _notify(
+            copied ? Properties.Resources.msg_copied : Properties.Resources.ocr_copy_failed,
+            string.Empty);
     }
 
     private async Task SaveEntryAsync(ScreenshotHistoryEntry entry)

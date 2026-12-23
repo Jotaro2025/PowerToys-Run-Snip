@@ -9,7 +9,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
@@ -18,8 +17,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// </summary>
 internal static partial class TranslatorBatch
 {
-    private static string? _pendingPartialWarning;
-
     [GeneratedRegex(@"^\s*(\d+)\s*[\.\)\:\、]\s*(.*)$", RegexOptions.CultureInvariant)]
     private static partial Regex NumberedLineRegex();
 
@@ -172,9 +169,15 @@ internal static partial class TranslatorBatch
         return list;
     }
 
-    /// <summary>Consumes and clears the most recent partial-fallback warning message, if any.</summary>
-    public static string? ConsumePartialFallbackWarning()
-        => Interlocked.Exchange(ref _pendingPartialWarning, null);
+    /// <summary>
+    /// Warning text for a multi-line translation where
+    /// <paramref name="failedCount"/> of <paramref name="totalCount"/>
+    /// lines fell back to their original source text.
+    /// </summary>
+    public static string FormatPartialFallback(int failedCount, int totalCount)
+        => Properties.Resources.tr_status_partial_fallback
+            .Replace("{0}", failedCount.ToString(CultureInfo.CurrentCulture), StringComparison.Ordinal)
+            .Replace("{1}", totalCount.ToString(CultureInfo.CurrentCulture), StringComparison.Ordinal);
 
     /// <summary>
     /// Formats source and translated lines as interleaved bilingual text (<c>source</c> followed by <c>translation</c>).

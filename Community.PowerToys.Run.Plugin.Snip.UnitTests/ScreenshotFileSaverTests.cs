@@ -93,6 +93,20 @@ public class ScreenshotFileSaverTests
     }
 
     [TestMethod]
+    public void BuildUniquePathSkipsDirectorySquattingOnCandidateName()
+    {
+        Directory.CreateDirectory(Path.Combine(_tempDirectory, "shot_1.png"));
+        Assert.AreEqual(
+            Path.Combine(_tempDirectory, "shot_2.png"),
+            ScreenshotFileSaver.BuildUniquePath(_tempDirectory, "shot_{seq}", 800, 600));
+
+        Directory.CreateDirectory(Path.Combine(_tempDirectory, "fixed.png"));
+        Assert.AreEqual(
+            Path.Combine(_tempDirectory, "fixed_1.png"),
+            ScreenshotFileSaver.BuildUniquePath(_tempDirectory, "fixed", 800, 600));
+    }
+
+    [TestMethod]
     public async Task SavePngAsyncWritesFileAndCreatesDirectory()
     {
         var target = Path.Combine(_tempDirectory, "sub", "dir");
