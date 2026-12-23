@@ -11,35 +11,6 @@ using System.Windows.Media.Imaging;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
-/// <summary>Raised when no WebP encoder is available on this system.</summary>
-public sealed class WebPEncoderUnavailableException : Exception
-{
-    public WebPEncoderUnavailableException(string message, Exception? innerException = null)
-        : base(message, innerException)
-    {
-    }
-}
-
-/// <summary>
-/// Seam for WebP encoding. The default implementation
-/// (<see cref="WicWebPEncoder"/>) uses whatever WIC WebP encoder is
-/// registered on the system; a future bundled codec (e.g. libwebp) can be
-/// dropped in here without touching the save paths.
-/// </summary>
-public interface IWebPEncoder
-{
-    /// <summary>Encodes <paramref name="bitmap"/> as WebP into <paramref name="stream"/>.</summary>
-    /// <exception cref="WebPEncoderUnavailableException">No usable WebP encoder.</exception>
-    void Encode(BitmapSource bitmap, Stream stream);
-}
-
-/// <summary>Process-wide WebP encoder selection (WIC by default).</summary>
-public static class WebPEncoding
-{
-    /// <summary>The encoder used by <see cref="PngEncoder"/> for <see cref="ImageFileFormat.WebP"/>.</summary>
-    public static IWebPEncoder Encoder { get; set; } = new WicWebPEncoder();
-}
-
 /// <summary>
 /// WebP encoding through the system WIC codec registry
 /// (<see cref="BitmapEncoder.Create(Guid)"/> with the WebP container format).

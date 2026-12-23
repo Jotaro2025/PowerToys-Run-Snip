@@ -99,7 +99,7 @@ public static class ClipboardService
     /// working. Synchronous; call from the same UI-thread contexts that
     /// previously called Clipboard.SetText.
     /// </summary>
-    /// <exception cref="ExternalException">
+    /// <exception cref="InvalidOperationException">
     /// The clipboard could not be opened or the text could not be placed —
     /// same failure surface as Clipboard.SetText, so callers' existing
     /// copy-failed handling still applies (unlike the image path, which
@@ -117,7 +117,7 @@ public static class ClipboardService
         byte[] bytes = BuildUnicodeTextBytes(text);
         if (!TryOpenClipboard())
         {
-            throw new ExternalException("Failed to open the clipboard for text copy.");
+            throw new InvalidOperationException("Failed to open the clipboard for text copy.");
         }
 
         try
@@ -126,7 +126,7 @@ public static class ClipboardService
             PutExclusionFormats();
             if (!SetHGlobalFormat(CfUnicodeText, bytes))
             {
-                throw new ExternalException("Failed to place text on the clipboard.");
+                throw new InvalidOperationException("Failed to place text on the clipboard.");
             }
         }
         finally

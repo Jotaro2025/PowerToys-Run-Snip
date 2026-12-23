@@ -36,6 +36,13 @@ public sealed class ColorPickerWindow : Window
     private readonly TextBox _rBox;
     private readonly TextBox _gBox;
     private readonly TextBox _bBox;
+
+    // Mutable brushes reused by RefreshFromHsv (fires per mouse move while
+    // dragging): only their Color changes, so no new brush — and no
+    // Background dependency-property change — per move.
+    private readonly SolidColorBrush _svHueBrush = new SolidColorBrush(Colors.Black);
+    private readonly SolidColorBrush _previewBrush = new SolidColorBrush(Colors.Black);
+
     private bool _updatingFields;
 
     private double _hue;
@@ -63,7 +70,7 @@ public sealed class ColorPickerWindow : Window
         var root = new StackPanel { Margin = new Thickness(16) };
 
         // Saturation/value square: hue base, white->transparent, transparent->black.
-        _svHueLayer = new Border { Width = SquareWidth, Height = SquareHeight };
+        _svHueLayer = new Border { Width = SquareWidth, Height = SquareHeight, Background = _svHueBrush };
         var svWhite = new Border
         {
             Width = SquareWidth,
@@ -144,6 +151,7 @@ public sealed class ColorPickerWindow : Window
         {
             Width = 44,
             Height = 30,
+            Background = _previewBrush,
             CornerRadius = new CornerRadius(4),
             BorderBrush = new SolidColorBrush(Color.FromArgb(80, 255, 255, 255)),
             BorderThickness = new Thickness(1),
@@ -261,10 +269,10 @@ public sealed class ColorPickerWindow : Window
     private void RefreshFromHsv(bool updateHex = true, bool updateRgb = true)
     {
         var color = CurrentColor;
-        _svHueLayer.Background = new SolidColorBrush(ColorMath.HsvToRgb(_hue, 1, 1));
+        _svHueBrush.Color = ColorMath.HsvToRgb(_hue, 1, 1);
         Canvas.SetLeft(_svMarker, (_saturation * SquareWidth) - 6);
         Canvas.SetTop(_svMarker, ((1 - _value) * SquareHeight) - 6);
-        _preview.Background = new SolidColorBrush(color);
+        _previewBrush.Color = color;
 
         _updatingFields = true;
         try

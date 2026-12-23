@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.IO;
 using System.Threading;
@@ -15,8 +17,8 @@ namespace Community.PowerToys.Run.Plugin.Snip.UnitTests;
 [TestClass]
 public class DownloadPathLockTests
 {
-    private string _root;
-    private string _pairDir;
+    private string _root = null!;
+    private string _pairDir = null!;
 
     [TestInitialize]
     public void Setup()
@@ -129,6 +131,6 @@ public class DownloadPathLockTests
 
         first.Dispose();
         Assert.IsTrue(DownloadPathLock.TryAcquire(_pairDir, out IDisposable? lease));
-        lease.Dispose();
+        lease!.Dispose();
     }
 }

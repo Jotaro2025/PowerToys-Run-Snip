@@ -31,6 +31,8 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     private const string ActionContextTag = "snip:action";
 
     private readonly object _lifecycleLock = new();
+    private readonly object _hotkeyLock = new();
+    private readonly HotkeyFailureNotifier _hotkeyFailureNotifier = new();
 
     // Replaced on every Init (and captured by Dispose) so a Dispose -> Init
     // cycle never touches the previous, already-disposed source. Guarded by
@@ -52,9 +54,7 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
     // an unchanged set must not unregister/re-register all six hotkeys —
     // nor re-notify a persistent conflict. Cleared on Dispose so a
     // Dispose -> Init cycle registers afresh.
-    private readonly object _hotkeyLock = new();
     private IReadOnlyDictionary<HotkeyAction, string>? _registeredHotkeyBindings;
-    private readonly HotkeyFailureNotifier _hotkeyFailureNotifier = new();
 
     // One-shot legacy screenshot-history default migration, run on the
     // first UpdateSettings (see Main.Settings.cs).

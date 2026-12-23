@@ -9,29 +9,6 @@ using Community.PowerToys.Run.Plugin.Snip.Models;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
-/// <summary>Why one hotkey binding is not usable.</summary>
-internal enum HotkeyBindingErrorKind
-{
-    /// <summary>The text is not a valid modifier+key combination.</summary>
-    InvalidFormat,
-
-    /// <summary>Another Snip action already uses the same combination.</summary>
-    Duplicate,
-}
-
-/// <summary>
-/// One validation problem. For <see cref="HotkeyBindingErrorKind.Duplicate"/>,
-/// <see cref="OtherAction"/> is the action that claimed the combination first
-/// and <see cref="Hotkey"/> its normalized display form; for invalid format,
-/// <see cref="Detail"/> carries the parser's explanation.
-/// </summary>
-internal sealed record HotkeyBindingError(
-    HotkeyAction Action,
-    HotkeyBindingErrorKind Kind,
-    HotkeyAction? OtherAction = null,
-    string? Hotkey = null,
-    string? Detail = null);
-
 /// <summary>
 /// Maps <see cref="HotkeyAction"/>s to their persisted settings fields and
 /// validates a whole binding set. Validation covers format and conflicts
@@ -213,6 +190,9 @@ internal static class HotkeyBindings
     public static string Describe(HotkeyBindingError error)
     {
         ArgumentNullException.ThrowIfNull(error);
+        string detail = string.IsNullOrWhiteSpace(error.Detail)
+            ? Properties.Resources.settings_hotkey_invalid
+            : error.Detail;
         return error.Kind == HotkeyBindingErrorKind.Duplicate
             ? Properties.Resources.settings_hotkey_conflict
                 .Replace("{0}", Label(error.Action), StringComparison.Ordinal)
@@ -220,11 +200,6 @@ internal static class HotkeyBindings
                 .Replace("{2}", error.Hotkey ?? string.Empty, StringComparison.Ordinal)
             : Properties.Resources.settings_hotkey_invalid_action
                 .Replace("{0}", Label(error.Action), StringComparison.Ordinal)
-                .Replace(
-                    "{1}",
-                    string.IsNullOrWhiteSpace(error.Detail)
-                        ? Properties.Resources.settings_hotkey_invalid
-                        : error.Detail,
-                    StringComparison.Ordinal);
+                .Replace("{1}", detail, StringComparison.Ordinal);
     }
 }

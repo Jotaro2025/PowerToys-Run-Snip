@@ -230,19 +230,20 @@ public sealed partial class SnipWindow
         double dx = _lastHandlePosition.X - _dragStartPoint.X;
         double dy = _lastHandlePosition.Y - _dragStartPoint.Y;
         var mode = EffectiveAspectRatio;
+        var handle = _lastHandleKind switch
+        {
+            SelectionAdorner.HandleKind.TopLeft => SelectionResizeHandle.TopLeft,
+            SelectionAdorner.HandleKind.Top => SelectionResizeHandle.Top,
+            SelectionAdorner.HandleKind.TopRight => SelectionResizeHandle.TopRight,
+            SelectionAdorner.HandleKind.Left => SelectionResizeHandle.Left,
+            SelectionAdorner.HandleKind.Right => SelectionResizeHandle.Right,
+            SelectionAdorner.HandleKind.BottomLeft => SelectionResizeHandle.BottomLeft,
+            SelectionAdorner.HandleKind.Bottom => SelectionResizeHandle.Bottom,
+            _ => SelectionResizeHandle.BottomRight,
+        };
         _selection = SelectionGeometry.Resize(
             _dragStartSelection,
-            _lastHandleKind switch
-            {
-                SelectionAdorner.HandleKind.TopLeft => SelectionResizeHandle.TopLeft,
-                SelectionAdorner.HandleKind.Top => SelectionResizeHandle.Top,
-                SelectionAdorner.HandleKind.TopRight => SelectionResizeHandle.TopRight,
-                SelectionAdorner.HandleKind.Left => SelectionResizeHandle.Left,
-                SelectionAdorner.HandleKind.Right => SelectionResizeHandle.Right,
-                SelectionAdorner.HandleKind.BottomLeft => SelectionResizeHandle.BottomLeft,
-                SelectionAdorner.HandleKind.Bottom => SelectionResizeHandle.Bottom,
-                _ => SelectionResizeHandle.BottomRight,
-            },
+            handle,
             dx,
             dy,
             mode,

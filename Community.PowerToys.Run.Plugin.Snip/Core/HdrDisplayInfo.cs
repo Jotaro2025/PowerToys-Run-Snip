@@ -71,15 +71,6 @@ internal static class HdrDisplayInfo
         return state;
     }
 
-    /// <summary>Drops cached values (tests / display mode changes).</summary>
-    internal static void InvalidateCache()
-    {
-        lock (CacheLock)
-        {
-            Cache.Clear();
-        }
-    }
-
     private static HdrDisplayState Query(IntPtr hMonitor)
     {
         try

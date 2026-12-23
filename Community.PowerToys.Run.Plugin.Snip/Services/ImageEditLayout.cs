@@ -49,15 +49,9 @@ public static class ImageEditLayout
         double viewportDipHeight,
         double windowDpiScale)
     {
-        if (imagePixelWidth <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(imagePixelWidth));
-        }
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(imagePixelWidth);
 
-        if (imagePixelHeight <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(imagePixelHeight));
-        }
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(imagePixelHeight);
 
         double dpi = double.IsFinite(windowDpiScale) && windowDpiScale > 0 ? windowDpiScale : 1.0;
         double viewportW = double.IsFinite(viewportDipWidth) ? Math.Max(1, viewportDipWidth) : 1;

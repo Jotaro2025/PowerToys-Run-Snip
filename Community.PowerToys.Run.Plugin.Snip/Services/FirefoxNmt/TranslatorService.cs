@@ -212,7 +212,7 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
     private async Task DisposeCoreAsync(Task drained)
     {
         // Started under _lock; yield so no teardown runs synchronously there.
-        await Task.Yield().ConfigureAwait(false);
+        await Task.Yield();
 
         await drained.ConfigureAwait(false);
 

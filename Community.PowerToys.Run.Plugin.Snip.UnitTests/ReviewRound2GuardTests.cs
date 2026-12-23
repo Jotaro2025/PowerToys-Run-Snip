@@ -2,6 +2,8 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+#nullable enable
+
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -172,7 +174,7 @@ public class ReviewRound2GuardTests
             Task.CompletedTask, TimeSpan.FromSeconds(5), "test", () => false);
 
         var faulted = Task.FromException(new InvalidOperationException("boom"));
-        var ex = Assert.ThrowsException<InvalidOperationException>(() =>
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() =>
             SnipController.WaitForDispatcherOperation(
                 faulted, TimeSpan.FromSeconds(5), "test", () => false));
         Assert.AreEqual("boom", ex.Message);
@@ -183,7 +185,7 @@ public class ReviewRound2GuardTests
     {
         bool abortCalled = false;
         var never = new TaskCompletionSource().Task;
-        Assert.ThrowsException<TimeoutException>(() =>
+        Assert.ThrowsExactly<TimeoutException>(() =>
             SnipController.WaitForDispatcherOperation(
                 never,
                 TimeSpan.FromMilliseconds(50),

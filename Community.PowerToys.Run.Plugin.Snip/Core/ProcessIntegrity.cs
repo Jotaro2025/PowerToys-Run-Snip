@@ -19,14 +19,6 @@ internal static class ProcessIntegrity
     private const uint TokenQuery = 0x0008;
     private const int TokenIntegrityLevel = 25;
 
-    // Well-known mandatory label RIDs (SID S-1-16-*).
-    internal const int RidUntrusted = 0x0000;
-    internal const int RidLow = 0x1000;
-    internal const int RidMedium = 0x2000;
-    internal const int RidMediumPlus = 0x2100;
-    internal const int RidHigh = 0x3000;
-    internal const int RidSystem = 0x4000;
-
     /// <summary>
     /// True when <paramref name="hwnd"/>'s process integrity is strictly higher than
     /// this process (or the target token cannot be opened — often UIPI). False when

@@ -49,7 +49,7 @@ public class ClipboardTextTests
     [TestMethod]
     public void BuildUnicodeTextBytesNullThrows()
     {
-        Assert.ThrowsException<ArgumentNullException>(() => ClipboardService.BuildUnicodeTextBytes(null!));
+        Assert.ThrowsExactly<ArgumentNullException>(() => ClipboardService.BuildUnicodeTextBytes(null!));
     }
 
     [TestMethod]

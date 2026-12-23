@@ -200,6 +200,7 @@ public sealed partial class SnipSettingsWindow
                 : HotkeyBindings.Get(_draft, action);
             HotkeyBindings.Set(_draft, action, HotkeyParser.Normalize(text));
         }
+
         // PaddleOCR is the only engine; persist the migrated value so a
         // legacy engine setting is overwritten on save.
         _draft.OcrEngine = OcrEngineKind.SimdPaddle;

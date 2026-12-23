@@ -4,8 +4,6 @@
 
 using System;
 using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
 using ZstdSharp;
 
 namespace FirefoxNmt.Internal;
@@ -28,14 +26,6 @@ internal static class ZstdHelper
     {
         using var decompressor = new Decompressor();
         return decompressor.Unwrap(compressed).ToArray();
-    }
-
-    public static async Task DecompressFileAsync(string sourcePath, string destinationPath, CancellationToken cancellationToken = default)
-    {
-        await using var input = File.OpenRead(sourcePath);
-        await using var zstd = new DecompressionStream(input);
-        await using var output = File.Create(destinationPath);
-        await zstd.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
     }
 
     public static byte[] Compress(ReadOnlySpan<byte> raw)

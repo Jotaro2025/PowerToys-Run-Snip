@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 
@@ -38,6 +39,14 @@ public static class AnnotationEditor
     private const double HandleHalf = HandleSize / 2;
 
     private static readonly Typeface TextTypeface = new Typeface("Segoe UI");
+
+    // Measured text sizes keyed per annotation instance: annotations are
+    // immutable, so text + font size are fixed for the instance and only
+    // the UI culture can differ between calls (checked before reuse).
+    // GetBounds/HitTest run on every render pass (selection chrome) and
+    // every hit test; without this each one re-ran a FormattedText layout.
+    // Entries die with the annotation, so the cache cannot grow unbounded.
+    private static readonly ConditionalWeakTable<TextAnnotation, StrongBox<CachedTextSize>> TextSizeCache = new();
 
     public static Rect GetBounds(Annotation a)
     {
@@ -395,17 +404,37 @@ public static class AnnotationEditor
         };
     }
 
+    /// <summary>A cached text size plus the culture it was measured under.</summary>
+    private readonly record struct CachedTextSize(CultureInfo Culture, Size Size);
+
     private static Size EstimateTextSize(TextAnnotation t)
     {
+        var culture = CultureInfo.CurrentCulture;
+        if (TextSizeCache.TryGetValue(t, out var box) && box.Value.Culture.Equals(culture))
+        {
+            return box.Value.Size;
+        }
+
         var ft = new FormattedText(
             t.Text,
-            CultureInfo.CurrentCulture,
+            culture,
             FlowDirection.LeftToRight,
             TextTypeface,
             t.FontSize,
             Brushes.White,
             1.0);
-        return new Size(ft.Width, ft.Height);
+        var size = new Size(ft.Width, ft.Height);
+        var cached = new CachedTextSize(culture, size);
+        if (box == null)
+        {
+            TextSizeCache.Add(t, new StrongBox<CachedTextSize>(cached));
+        }
+        else
+        {
+            box.Value = cached;
+        }
+
+        return size;
     }
 
     private static Rect Pad(Rect r, double amount) => Inflate(r, amount);

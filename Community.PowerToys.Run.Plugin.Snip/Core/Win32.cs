@@ -26,7 +26,6 @@ internal static partial class Win32
     public const int SrcCopy = 0x00CC0020;
     public const uint CaptureBlt = 0x40000000;
     public const uint SwpNoZOrder = 0x0004;
-    public const uint SwpNoRedraw = 0x0008;
     public const uint SwpNoActivate = 0x0010;
     public const uint SwpNoMove = 0x0002;
     public const uint SwpNoSize = 0x0001;
@@ -136,9 +135,6 @@ internal static partial class Win32
     [LibraryImport(Gdi32, SetLastError = true)]
     internal static partial IntPtr CreateCompatibleDC(IntPtr hdc);
 
-    [LibraryImport(Gdi32, SetLastError = true)]
-    internal static partial IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
-
     /// <summary>
     /// Device-independent bitmap whose bits pointer is written by GDI (e.g. BitBlt).
     /// Use negative <c>biHeight</c> for top-down BGRA matching WPF.
@@ -175,20 +171,6 @@ internal static partial class Win32
         int nXSrc,
         int nYSrc,
         int dwRop);
-
-    [LibraryImport(Gdi32, SetLastError = true)]
-    internal static partial int GetDIBits(
-        IntPtr hdc,
-        IntPtr hbm,
-        uint start,
-        uint lines,
-        IntPtr lpvBits,
-        ref BITMAPINFO lpbmi,
-        uint usage);
-
-    [LibraryImport(Kernel32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool QueryPerformanceFrequency(out long lpFrequency);
 
     [LibraryImport(User32, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -260,9 +242,6 @@ internal static partial class Win32
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
-    /// <summary>PrintWindow: copy window into DC. Use with <see cref="PwRenderFullContent"/> for DWM/Chromium.</summary>
-    public const uint PwClientOnly = 0x00000001;
-
     /// <summary>Windows 8.1+: render full DWM content (needed for Edge/Chrome).</summary>
     public const uint PwRenderFullContent = 0x00000002;
 
@@ -326,11 +305,9 @@ internal static partial class Win32
     internal static partial IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     public const uint InputMouse = 0;
-    public const uint MouseEventFMove = 0x0001;
     public const uint MouseEventFLeftDown = 0x0002;
     public const uint MouseEventFLeftUp = 0x0004;
     public const uint MouseEventFWheel = 0x0800;
-    public const uint MouseEventFAbsolute = 0x8000;
 
     /// <summary>
     /// Native <c>MOUSEINPUT</c>. On x64 <c>dwExtraInfo</c> forces 8-byte alignment

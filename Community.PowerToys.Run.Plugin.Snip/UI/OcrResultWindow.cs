@@ -473,7 +473,7 @@ public sealed class OcrResultWindow : Window, IDisposable
             ClipboardService.CopyText(text);
             ShowTransientStatus(Properties.Resources.ocr_copied, Color.FromRgb(48, 175, 85));
         }
-        catch (ExternalException ex)
+        catch (Exception ex) when (ex is ExternalException or InvalidOperationException)
         {
             Log.Exception($"Snip OCR clipboard copy failed: {ex.Message}", ex, GetType());
             ShowTransientStatus(Properties.Resources.ocr_copy_failed, ErrorColor);

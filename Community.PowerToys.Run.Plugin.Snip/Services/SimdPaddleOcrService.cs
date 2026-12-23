@@ -226,9 +226,9 @@ public static class SimdPaddleOcrService
                     pixels.AsSpan(0, byteCount),
                     bgra.PixelWidth,
                     bgra.PixelHeight,
-                    returnCtcAlignment: true,
                     stride,
-                    ImagePixelFormat.Bgra32);
+                    ImagePixelFormat.Bgra32,
+                    new PaddleOcrRunOptions { ReturnCtcAlignment = true });
                 return ExtractLines(result);
             }
             finally

@@ -38,11 +38,6 @@ public sealed class SnipToolbar : Border
     private readonly ToolbarButton _undoButton;
     private readonly ToolbarButton _redoButton;
     private readonly Dictionary<Color, Border> _colorChips = new();
-    private StackPanel _colorPanel = null!;
-    private Border _customColorChip = null!;
-    private Border _textBackgroundChip = null!;
-    private TextBlock _textBackgroundChipText = null!;
-    private List<Color> _recentColors = new();
     private readonly Dictionary<double, Border> _widthChips = new();
     private readonly List<double> _widthPresets = [2, 3, 5, 8];
     private readonly List<UIElement> _hiddenDuringScroll = new();
@@ -55,6 +50,11 @@ public sealed class SnipToolbar : Border
     private readonly Border _aspectChip;
     private readonly TextBlock _aspectChipText;
     private readonly WrapPanel _root;
+    private StackPanel _colorPanel = null!;
+    private Border _customColorChip = null!;
+    private Border _textBackgroundChip = null!;
+    private TextBlock _textBackgroundChipText = null!;
+    private List<Color> _recentColors = new();
     private string _tipCancelDefault = string.Empty;
     private string _tipDoneDefault = string.Empty;
     private string _tipSaveDefault = string.Empty;
@@ -367,6 +367,7 @@ public sealed class SnipToolbar : Border
 
         double availableWidth = Math.Max(160, viewport.Width - 16);
         double availableHeight = Math.Max(80, viewport.Height - 16);
+
         // Minus this Border's horizontal padding/border, so the wrapped
         // toolbar's total width stays inside the available width.
         _root.MaxWidth = Math.Max(144, availableWidth - 17);

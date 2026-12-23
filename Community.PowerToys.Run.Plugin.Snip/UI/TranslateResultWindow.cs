@@ -914,7 +914,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             _status.Foreground = SuccessBrush;
             _status.Text = Properties.Resources.ocr_copied;
         }
-        catch (ExternalException ex)
+        catch (Exception ex) when (ex is ExternalException or InvalidOperationException)
         {
             Log.Exception($"Snip translate clipboard copy failed: {ex.Message}", ex, GetType());
             _status.Foreground = ErrorBrush;
