@@ -76,8 +76,6 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
 
     public string Description => Properties.Resources.plugin_description;
 
-    public static string PluginID => "7667E8C5E74948F7B2D6B5E7CED60783";
-
     public List<Result> Query(Query query)
     {
         ArgumentNullException.ThrowIfNull(query);

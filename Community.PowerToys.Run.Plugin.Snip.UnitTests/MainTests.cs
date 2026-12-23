@@ -22,6 +22,7 @@ public class MainTests
 {
     private CultureInfo originalCulture;
     private CultureInfo originalUiCulture;
+    private Main createdMain;
 
     [TestInitialize]
     public void Setup()
@@ -44,6 +45,10 @@ public class MainTests
     [TestCleanup]
     public void Cleanup()
     {
+        // Dispose the instance CreateMain built so its hotkey/lifetime
+        // registrations do not leak into the next test.
+        createdMain?.Dispose();
+        createdMain = null;
         CultureInfo.CurrentCulture = originalCulture;
         CultureInfo.CurrentUICulture = originalUiCulture;
         if (Main.HistorySettingsPathOverrideForTests is string path && File.Exists(path))
@@ -54,14 +59,15 @@ public class MainTests
         Main.HistorySettingsPathOverrideForTests = null;
     }
 
-    private static Main CreateMain()
+    private Main CreateMain()
     {
         var api = new Mock<IPublicAPI>();
         api.Setup(a => a.GetCurrentTheme()).Returns(Theme.Dark);
 
-        var main = new Main();
-        main.Init(new PluginInitContext { API = api.Object });
-        return main;
+        createdMain?.Dispose();
+        createdMain = new Main();
+        createdMain.Init(new PluginInitContext { API = api.Object });
+        return createdMain;
     }
 
     [TestMethod]

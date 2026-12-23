@@ -186,6 +186,33 @@ public static class AnnotationEditor
             return null;
         }
 
+        if (a is LineAnnotation line)
+        {
+            // Only the endpoints are handles (as drawn); the generic
+            // bounds corners below would start a drag ApplyHandle
+            // ignores — a dead drag that also swallows the click.
+            if (InHandle(p, line.Start))
+            {
+                return HandleKind.StartPoint;
+            }
+
+            if (InHandle(p, line.End))
+            {
+                return HandleKind.EndPoint;
+            }
+
+            return HitTest(line, p) ? HandleKind.Body : null;
+        }
+
+        if (a is PenAnnotation or StepAnnotation)
+        {
+            // No resize handles are drawn for pen/step (GetHandleCenters
+            // yields none) and ApplyHandle cannot resize them, so never
+            // report a corner/edge handle: the click is a body move (or
+            // a miss), not a dead resize drag.
+            return HitTest(a, p) ? HandleKind.Body : null;
+        }
+
         var b = GetBounds(a);
         if (b.Width <= 0)
         {
@@ -351,16 +378,24 @@ public static class AnnotationEditor
             yield break;
         }
 
-        var b = GetBounds(a);
-        var c = Center(b);
-        yield return (HandleKind.TopLeft, new Point(b.X, b.Y));
-        yield return (HandleKind.Top, new Point(c.X, b.Y));
-        yield return (HandleKind.TopRight, new Point(b.Right, b.Y));
-        yield return (HandleKind.Left, new Point(b.X, c.Y));
-        yield return (HandleKind.Right, new Point(b.Right, c.Y));
-        yield return (HandleKind.BottomLeft, new Point(b.X, b.Bottom));
-        yield return (HandleKind.Bottom, new Point(c.X, b.Bottom));
-        yield return (HandleKind.BottomRight, new Point(b.Right, b.Bottom));
+        foreach (var center in GetHandleCenters(GetBounds(a)))
+        {
+            yield return center;
+        }
+    }
+
+    /// <summary>The eight resize-handle centers around <paramref name="bounds"/>.</summary>
+    public static IEnumerable<(HandleKind Kind, Point Center)> GetHandleCenters(Rect bounds)
+    {
+        var c = Center(bounds);
+        yield return (HandleKind.TopLeft, new Point(bounds.X, bounds.Y));
+        yield return (HandleKind.Top, new Point(c.X, bounds.Y));
+        yield return (HandleKind.TopRight, new Point(bounds.Right, bounds.Y));
+        yield return (HandleKind.Left, new Point(bounds.X, c.Y));
+        yield return (HandleKind.Right, new Point(bounds.Right, c.Y));
+        yield return (HandleKind.BottomLeft, new Point(bounds.X, bounds.Bottom));
+        yield return (HandleKind.Bottom, new Point(c.X, bounds.Bottom));
+        yield return (HandleKind.BottomRight, new Point(bounds.Right, bounds.Bottom));
     }
 
     /// <summary>Center point of a rect. WPF's <see cref="Rect"/> has no Center member.</summary>
@@ -371,6 +406,84 @@ public static class AnnotationEditor
 
     private static Annotation ApplyTextHandle(TextAnnotation t, HandleKind handle, Point current, Rect startBounds)
     {
+        if (!TryComputeTextHandle(t, handle, current, startBounds, out var next, out double newFontSize))
+        {
+            return t;
+        }
+
+        // Keep the text anchored at the top-left of the new bounds
+        return t with
+        {
+            Origin = new Point(next.X + 4, next.Y + 2),
+            FontSize = newFontSize,
+        };
+    }
+
+    /// <summary>
+    /// Preview transform for a text resize-handle drag: drawing the
+    /// unmodified annotation under uniform <paramref name="scale"/> +
+    /// <paramref name="offset"/> (point' = scale·point + offset) matches
+    /// where <see cref="ApplyHandle"/> will commit it — same clamped
+    /// scale (0.3–3, font floor 8) and same origin anchoring — without
+    /// minting a new annotation (and a new FormattedText layout) per
+    /// mouse move. <paramref name="previewBounds"/> is
+    /// <paramref name="startBounds"/> under the same transform, for
+    /// drawing selection chrome outside the transform so handle size and
+    /// dash pattern stay unscaled. The one deliberate approximation: the
+    /// 4/2 DIP text padding scales with the preview, while the committed
+    /// annotation keeps it fixed, so the background box can differ by a
+    /// few DIPs at extreme scales; glyph size and origin are exact.
+    /// Returns <c>false</c> for non-resize handles.
+    /// </summary>
+    public static bool TryGetTextHandlePreview(
+        TextAnnotation t,
+        HandleKind handle,
+        Point current,
+        Rect startBounds,
+        out double scale,
+        out Vector offset,
+        out Rect previewBounds)
+    {
+        scale = 1;
+        offset = default;
+        previewBounds = startBounds;
+        if (t.FontSize <= 0
+            || !TryComputeTextHandle(t, handle, current, startBounds, out var next, out double newFontSize))
+        {
+            return false;
+        }
+
+        // Effective scale after the font floor: what the committed font
+        // size actually grows by, which is what the preview must show.
+        scale = newFontSize / t.FontSize;
+        var newOrigin = new Point(next.X + 4, next.Y + 2);
+        offset = new Vector(
+            newOrigin.X - (scale * t.Origin.X),
+            newOrigin.Y - (scale * t.Origin.Y));
+        previewBounds = new Rect(
+            (scale * startBounds.X) + offset.X,
+            (scale * startBounds.Y) + offset.Y,
+            scale * startBounds.Width,
+            scale * startBounds.Height);
+        return true;
+    }
+
+    /// <summary>
+    /// The shared text-resize math: the normalized target bounds and the
+    /// font size they imply (isotropic scale from the tighter axis,
+    /// clamped to 0.3–3, font floored at 8). False for Body/endpoint
+    /// handles, which do not resize text.
+    /// </summary>
+    private static bool TryComputeTextHandle(
+        TextAnnotation t,
+        HandleKind handle,
+        Point current,
+        Rect startBounds,
+        out Rect next,
+        out double newFontSize)
+    {
+        next = startBounds;
+        newFontSize = t.FontSize;
         double l = startBounds.X, tp = startBounds.Y, r2 = startBounds.Right, b = startBounds.Bottom;
         switch (handle)
         {
@@ -382,24 +495,18 @@ public static class AnnotationEditor
             case HandleKind.BottomLeft: l = current.X; b = current.Y; break;
             case HandleKind.Bottom: b = current.Y; break;
             case HandleKind.BottomRight: r2 = current.X; b = current.Y; break;
-            default: return t;
+            default: return false;
         }
 
-        var next = Normalize(l, tp, r2, b);
+        next = Normalize(l, tp, r2, b);
         var origSize = EstimateTextSize(t);
         double origW = Math.Max(1, origSize.Width + 8);
         double origH = Math.Max(1, origSize.Height + 4);
         double scaleW = next.Width / origW;
         double scaleH = next.Height / origH;
         double scale = Math.Max(0.3, Math.Min(3.0, Math.Min(scaleW, scaleH)));
-        double newFontSize = Math.Max(8, t.FontSize * scale);
-
-        // Keep the text anchored at the top-left of the new bounds
-        return t with
-        {
-            Origin = new Point(next.X + 4, next.Y + 2),
-            FontSize = newFontSize,
-        };
+        newFontSize = Math.Max(8, t.FontSize * scale);
+        return true;
     }
 
     /// <summary>A cached text size plus the culture it was measured under.</summary>

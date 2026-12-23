@@ -87,8 +87,6 @@ public sealed class MozillaModelManager : IDisposable
 
     public string ModelDirectory => _modelDir;
 
-    public string ConfigDirectory => _configDir;
-
     public MozillaModelManager(string? modelDir = null, string? configDir = null, bool offline = false, HttpClient? httpClient = null)
     {
         string appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

@@ -454,7 +454,7 @@ public sealed class ScreenshotHistoryWindow : Window
             }
 
             var (bitmap, _) = ImageFileLoader.DecodeBytes(png);
-            return ((BitmapSource?)bitmap, bitmap == null ? null : png);
+            return (bitmap, bitmap == null ? null : png);
         });
 
     /// <summary>

@@ -161,9 +161,6 @@ public sealed class PinImageWindow : Window
         Loaded += (sender, e) => PlaceNearCursor();
     }
 
-    /// <summary>Gets a value indicating whether mouse click-through is currently active.</summary>
-    public bool IsClickThrough => _isClickThrough;
-
     /// <summary>Applies a mouse-wheel zoom factor; clamps to <see cref="MinZoom"/>..<see cref="MaxZoom"/>.</summary>
     internal static double ApplyZoom(double current, int wheelDelta)
     {

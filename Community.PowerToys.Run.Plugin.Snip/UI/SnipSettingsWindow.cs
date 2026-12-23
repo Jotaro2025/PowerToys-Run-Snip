@@ -76,7 +76,6 @@ public sealed partial class SnipSettingsWindow : Window
     private TextBlock _footerStatus = null!;
     private System.Windows.Threading.DispatcherTimer? _apiStatusTimer;
     private bool _suppressApiLiveApply;
-    private bool _appliedOnce;
     private Border _firefoxNmtPanel = null!;
     private TextBox _fnmtModelDir = null!;
     private ComboBox _fnmtSourceLang = null!;
@@ -90,7 +89,6 @@ public sealed partial class SnipSettingsWindow : Window
     private ComboBox _uiLanguage = null!;
     private ComboBox _ocrBackend = null!;
     private CheckBox _prewarmOcr = null!;
-    private TabControl _tabs = null!;
     private bool _suppressLanguageChanged;
     private FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
     private int _selectedPageIndex;
@@ -149,11 +147,17 @@ public sealed partial class SnipSettingsWindow : Window
         Closed += (_, _) =>
         {
             _apiStatusTimer?.Stop();
-            if (DialogResult != true && !_appliedOnce)
+            if (DialogResult != true)
             {
-                // Guarded: this window may outlive plugin Dispose, whose
-                // teardown already stopped the API; reverting the live
-                // draft must not resurrect it.
+                // Revert any live-applied draft (API settings preview) to
+                // the saved target. This must run even after an earlier
+                // Apply: Apply copied the then-draft into _target, but
+                // edits made after it were live-applied from the draft
+                // only, so skipping the revert would leave unsaved API
+                // settings running. Save-and-close sets DialogResult, so
+                // the saved state is never reverted. Guarded: this window
+                // may outlive plugin Dispose, whose teardown already
+                // stopped the API; reverting must not resurrect it.
                 LocalTranslationApi.TryApplyUnlessStopped(_target);
             }
         };
@@ -273,8 +277,6 @@ public sealed partial class SnipSettingsWindow : Window
         shell.Children.Add(contentGrid);
         root.Children.Add(shell);
 
-        // Keep hidden _tabs null-safe if anything inspects it.
-        _tabs = new TabControl { Visibility = Visibility.Collapsed };
         SelectPage(_selectedPageIndex);
     }
 

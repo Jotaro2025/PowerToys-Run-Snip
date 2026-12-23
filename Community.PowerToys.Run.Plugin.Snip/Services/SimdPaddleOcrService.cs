@@ -48,9 +48,6 @@ public static class SimdPaddleOcrService
     /// <summary>True when another recognition currently holds the process-wide gate.</summary>
     public static bool IsBusy => Gate.CurrentCount == 0;
 
-    /// <summary>Backend of the currently loaded pipeline (CPU until first use).</summary>
-    public static OcrBackendKind ActiveBackend => _activeBackend;
-
     /// <summary>True when a model pipeline is currently loaded (test/diagnostics).</summary>
     internal static bool IsPipelineLoaded => _sharedOcr != null;
 

@@ -345,6 +345,29 @@ public class ImageFileLoaderTests
     }
 
     [TestMethod]
+    public void CoerceExifOrientationAcceptsNumericTypes()
+    {
+        // SHORT is the spec type; LONG/other integer storage must coerce too.
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation((ushort)6));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation((short)6));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation(6u));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation(6));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation(6L));
+        Assert.AreEqual(6, ImageFileLoader.CoerceExifOrientation((byte)6));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation((ushort)1));
+        Assert.AreEqual(8, ImageFileLoader.CoerceExifOrientation(8L));
+
+        // Missing, non-numeric, or out-of-range values mean upright.
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(null));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation("6"));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(0));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(9));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(-6));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(uint.MaxValue));
+        Assert.AreEqual(1, ImageFileLoader.CoerceExifOrientation(long.MaxValue));
+    }
+
+    [TestMethod]
     public void NormalizePathArgumentStripsQuotesAndWhitespace()
     {
         Assert.AreEqual(@"C:\a b\shot.png", ImageFileLoader.NormalizePathArgument("  \"C:\\a b\\shot.png\"  "));
@@ -400,6 +423,17 @@ public class ImageFileLoaderTests
             Assert.AreEqual(ImageLoadError.None, error);
             Assert.IsNotNull(bitmap);
             Assert.IsTrue(SampleBlue(bitmap, 5, 10) > 150, "left should be blue after 180");
+
+            // Orientation stored as LONG (type 4) instead of SHORT: some
+            // writers do this and WIC surfaces a wider CLR type, which
+            // must not be dropped (same result as SHORT orientation 6).
+            (bitmap, error) = ImageFileLoader.DecodeBytes(WithExifOrientation(jpeg, 6, type: 4));
+            Assert.AreEqual(ImageLoadError.None, error);
+            Assert.IsNotNull(bitmap);
+            Assert.AreEqual(20, bitmap.PixelWidth);
+            Assert.AreEqual(40, bitmap.PixelHeight);
+            Assert.IsTrue(SampleRed(bitmap, 10, 5) > 150, "top should be red after LONG-typed 90 CW");
+            Assert.IsTrue(SampleBlue(bitmap, 10, 35) > 150, "bottom should be blue after LONG-typed 90 CW");
         });
     }
 
@@ -434,7 +468,9 @@ public class ImageFileLoaderTests
     }
 
     // Inserts a minimal EXIF APP1 segment (one Orientation tag) after SOI.
-    private static byte[] WithExifOrientation(byte[] jpeg, ushort orientation)
+    // Type 3 is SHORT (the spec type); type 4 is LONG, which some writers
+    // use instead. The 4-byte value field holds either little-endian.
+    private static byte[] WithExifOrientation(byte[] jpeg, ushort orientation, ushort type = 3)
     {
         byte[] app1 =
         [
@@ -442,8 +478,8 @@ public class ImageFileLoaderTests
             (byte)'E', (byte)'x', (byte)'i', (byte)'f', 0, 0,
             (byte)'I', (byte)'I', 42, 0, 8, 0, 0, 0, // TIFF header, IFD at 8
             1, 0, // one entry
-            0x12, 0x01, 3, 0, 1, 0, 0, 0, // tag 0x0112, SHORT, count 1
-            (byte)orientation, 0, 0, 0, // value + padding
+            0x12, 0x01, (byte)type, (byte)(type >> 8), 1, 0, 0, 0, // tag 0x0112, count 1
+            (byte)orientation, (byte)(orientation >> 8), 0, 0, // value (+ padding for SHORT)
             0, 0, 0, 0, // next IFD: none
         ];
         byte[] result = new byte[jpeg.Length + app1.Length];
@@ -453,16 +489,16 @@ public class ImageFileLoaderTests
         return result;
     }
 
-    private static byte SampleChannel(WriteableBitmap bitmap, int x, int y, int channel)
+    private static byte SampleChannel(BitmapSource bitmap, int x, int y, int channel)
     {
         byte[] pixel = new byte[4];
         bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
         return pixel[channel];
     }
 
-    private static byte SampleRed(WriteableBitmap bitmap, int x, int y) => SampleChannel(bitmap, x, y, 2);
+    private static byte SampleRed(BitmapSource bitmap, int x, int y) => SampleChannel(bitmap, x, y, 2);
 
-    private static byte SampleBlue(WriteableBitmap bitmap, int x, int y) => SampleChannel(bitmap, x, y, 0);
+    private static byte SampleBlue(BitmapSource bitmap, int x, int y) => SampleChannel(bitmap, x, y, 0);
 
     [TestMethod]
     public void DecodeBytesRejectsNonImageAndTruncatedData()

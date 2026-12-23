@@ -57,24 +57,10 @@ public static class PngEncoder
     }
 
     /// <summary>
-    /// Freeze on the calling thread, then write a PNG file on the thread pool
-    /// without building a full extra <c>byte[]</c> via <see cref="MemoryStream.ToArray"/>.
+    /// Encodes to a file with an explicit JPEG quality (1-100, clamped).
+    /// Freezes on the calling thread, then writes on the thread pool without
+    /// building a full extra <c>byte[]</c> via <see cref="MemoryStream.ToArray"/>.
     /// </summary>
-    public static Task EncodeToFileAsync(
-        BitmapSource bitmap,
-        string path,
-        CancellationToken cancellationToken = default)
-        => EncodeToFileAsync(bitmap, path, FormatFromPath(path), cancellationToken);
-
-    /// <summary>Encodes to a file; format from extension (.png default, .jpg/.jpeg, .webp, .bmp, .tif/.tiff, .gif).</summary>
-    public static Task EncodeToFileAsync(
-        BitmapSource bitmap,
-        string path,
-        ImageFileFormat format,
-        CancellationToken cancellationToken = default)
-        => EncodeToFileAsync(bitmap, path, format, jpegQuality: 92, cancellationToken);
-
-    /// <summary>Encodes to a file with an explicit JPEG quality (1-100, clamped).</summary>
     public static Task EncodeToFileAsync(
         BitmapSource bitmap,
         string path,
@@ -142,9 +128,6 @@ public static class PngEncoder
 
     /// <summary>Clamps a configured JPEG/WebP quality into the encoder's 1-100 range.</summary>
     public static int ClampJpegQuality(int quality) => Math.Clamp(quality, 1, 100);
-
-    public static void EncodeToStream(BitmapSource bitmap, Stream stream, ImageFileFormat format)
-        => EncodeToStream(bitmap, stream, format, jpegQuality: 92);
 
     public static void EncodeToStream(BitmapSource bitmap, Stream stream, ImageFileFormat format, int jpegQuality)
     {

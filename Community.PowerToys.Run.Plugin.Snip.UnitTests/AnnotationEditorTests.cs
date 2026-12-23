@@ -88,6 +88,80 @@ public class AnnotationEditorTests
     }
 
     [TestMethod]
+    public void HitTestHandleReturnsNoResizeHandlesForPenOrStep()
+    {
+        // Pen/step draw no resize handles and ApplyHandle cannot resize
+        // them: a bounds-corner click must not start a dead resize drag.
+        var pen = new PenAnnotation
+        {
+            Kind = AnnotationKind.Pen,
+            Stroke = Colors.Red,
+            StrokeWidth = 2,
+            Points = new[] { new Point(10, 10), new Point(110, 110) },
+        };
+        var penBounds = AnnotationEditor.GetBounds(pen);
+        Assert.AreNotEqual(
+            AnnotationEditor.HandleKind.TopLeft,
+            AnnotationEditor.HitTestHandle(pen, new Point(penBounds.X, penBounds.Y)));
+        Assert.AreEqual(
+            AnnotationEditor.HandleKind.Body,
+            AnnotationEditor.HitTestHandle(pen, new Point(60, 60)));
+
+        var step = new StepAnnotation
+        {
+            Kind = AnnotationKind.Step,
+            Stroke = Colors.Red,
+            StrokeWidth = 2,
+            Center = new Point(100, 100),
+            Number = 1,
+            Radius = 14,
+        };
+        var stepBounds = AnnotationEditor.GetBounds(step);
+        Assert.AreNotEqual(
+            AnnotationEditor.HandleKind.TopLeft,
+            AnnotationEditor.HitTestHandle(step, new Point(stepBounds.X, stepBounds.Y)));
+        Assert.AreEqual(
+            AnnotationEditor.HandleKind.Body,
+            AnnotationEditor.HitTestHandle(step, new Point(100, 100)));
+    }
+
+    [TestMethod]
+    public void TextHandlePreviewMatchesApplyHandleCommit()
+    {
+        var text = new TextAnnotation
+        {
+            Kind = AnnotationKind.Text,
+            Stroke = Colors.Red,
+            StrokeWidth = 0,
+            Text = "hello",
+            Origin = new Point(100, 100),
+            FontSize = 20,
+        };
+        var bounds = AnnotationEditor.GetBounds(text);
+        var dragTo = new Point(bounds.Right + 60, bounds.Bottom + 30);
+
+        Assert.IsTrue(AnnotationEditor.TryGetTextHandlePreview(
+            text, AnnotationEditor.HandleKind.BottomRight, dragTo, bounds,
+            out double scale, out var offset, out var previewBounds));
+
+        var committed = Cast<TextAnnotation>(AnnotationEditor.ApplyHandle(
+            text, AnnotationEditor.HandleKind.BottomRight, dragTo, bounds));
+
+        // Preview scale is the committed font growth, and the transform
+        // maps the old origin exactly onto the committed origin.
+        Assert.AreEqual(committed.FontSize / text.FontSize, scale, 1e-9);
+        Assert.AreEqual(committed.Origin.X, (scale * text.Origin.X) + offset.X, 1e-9);
+        Assert.AreEqual(committed.Origin.Y, (scale * text.Origin.Y) + offset.Y, 1e-9);
+        Assert.AreEqual(scale * bounds.Width, previewBounds.Width, 1e-9);
+        Assert.AreEqual(scale * bounds.Height, previewBounds.Height, 1e-9);
+
+        // Body is not a resize handle: no preview.
+        Assert.IsFalse(AnnotationEditor.TryGetTextHandlePreview(
+            text, AnnotationEditor.HandleKind.Body, dragTo, bounds,
+            out _, out _, out _));
+    }
+
+    [TestMethod]
     public void MoveOffsetsTheWholeAnnotation()
     {
         var moved = AnnotationEditor.Move(Rect(10, 10, 20, 20), new Vector(5, -3));

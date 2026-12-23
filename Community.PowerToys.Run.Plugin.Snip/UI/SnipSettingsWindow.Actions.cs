@@ -144,7 +144,6 @@ public sealed partial class SnipSettingsWindow
         }
 
         _target.CopyFrom(_draft);
-        _appliedOnce = true;
         UiLanguageHelper.Apply(_target.UiLanguage);
 
         // Guarded: saving from a window that outlived plugin Dispose must

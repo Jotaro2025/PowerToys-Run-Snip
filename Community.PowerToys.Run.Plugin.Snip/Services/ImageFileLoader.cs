@@ -49,10 +49,14 @@ public enum ImageLoadError
 }
 
 /// <summary>
-/// Loads an existing image (file or clipboard) into the bitmap form the snip
-/// editor expects: an unfrozen BGRA32 <see cref="WriteableBitmap"/> at the
-/// image's original resolution. Format probing and size validation are pure
-/// functions so they can be unit-tested without WPF decoding.
+/// Loads an existing image (file or clipboard) as a frozen
+/// <see cref="BitmapSource"/> at the image's original resolution, in
+/// whatever pixel format the decoder produced; the editor materializes its
+/// unfrozen BGRA32 working copy from it exactly once
+/// (<see cref="ToEditorBitmap"/>), so opening an image costs one full-frame
+/// copy past the decoder instead of two. Format probing and size
+/// validation are pure functions so they can be unit-tested without WPF
+/// decoding.
 /// </summary>
 /// <remarks>
 /// Supported containers are PNG, JPEG, WebP, BMP, GIF, TIFF, HEIF/HEIC,
@@ -331,7 +335,7 @@ public static class ImageFileLoader
     /// returned bitmap is frozen so it can cross to the editor STA, where
     /// <see cref="ToEditorBitmap"/> materializes the unfrozen working copy.
     /// </summary>
-    public static (WriteableBitmap? Bitmap, ImageLoadError Error) LoadFile(string path)
+    public static (BitmapSource? Bitmap, ImageLoadError Error) LoadFile(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         try
@@ -364,7 +368,7 @@ public static class ImageFileLoader
     /// cap and the header dimension preflight also run before decoding, so
     /// an oversized payload — file or clipboard — never reaches the decoder.
     /// </summary>
-    public static (WriteableBitmap? Bitmap, ImageLoadError Error) DecodeBytes(byte[] bytes)
+    public static (BitmapSource? Bitmap, ImageLoadError Error) DecodeBytes(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         if (bytes.Length == 0 || DetectFormat(bytes) == DetectedImageFormat.Unknown)
@@ -404,7 +408,7 @@ public static class ImageFileLoader
         // orientation may swap the axes).
         bool simdFirst = DetectFormat(bytes) is not (DetectedImageFormat.Png
             or DetectedImageFormat.Jpeg or DetectedImageFormat.Bmp);
-        WriteableBitmap? bitmap = simdFirst
+        BitmapSource? bitmap = simdFirst
             ? TryDecodeSimd(bytes) ?? TryDecodeWic(bytes)
             : TryDecodeWic(bytes) ?? TryDecodeSimd(bytes);
         if (bitmap == null)
@@ -421,8 +425,16 @@ public static class ImageFileLoader
         return (Freeze(bitmap), ImageLoadError.None);
     }
 
-    private static WriteableBitmap? TryDecodeSimd(byte[] bytes)
+    private static BitmapSource? TryDecodeSimd(byte[] bytes)
     {
+        // No copy to save here, unlike the WIC path: the codec's pixel
+        // buffer is disposed with the decode, so materializing it into a
+        // WriteableBitmap is the decode output itself, and that bitmap
+        // must then be frozen to cross from the decode thread to the
+        // editor STA — a frozen bitmap cannot become the editor's
+        // unfrozen working copy, so the editor's one ToEditorBitmap copy
+        // remains. (Decoding on the STA instead would trade that copy
+        // for blocking the hotkey/overlay thread on a full decode.)
         try
         {
             return SimdImageCodec.DecodeToEditorBitmap(bytes);
@@ -437,7 +449,7 @@ public static class ImageFileLoader
         }
     }
 
-    private static WriteableBitmap? TryDecodeWic(byte[] bytes)
+    private static BitmapSource? TryDecodeWic(byte[] bytes)
     {
         try
         {
@@ -457,7 +469,13 @@ public static class ImageFileLoader
                 return null;
             }
 
-            return ToEditorBitmap(ApplyExifOrientation(frame));
+            // Return the decoded frame itself (frozen, so it can cross to
+            // the editor STA) instead of copying it into an editor bitmap
+            // here: the editor makes that copy once, on its own thread.
+            // Only a frame that cannot freeze — and so cannot cross
+            // threads — takes the old copy-then-freeze path.
+            BitmapSource oriented = ApplyExifOrientation(frame);
+            return oriented.CanFreeze ? Freeze(oriented) : Freeze(ToEditorBitmap(oriented));
         }
         catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException
             or InvalidDataException or OverflowException or IndexOutOfRangeException)
@@ -944,9 +962,9 @@ public static class ImageFileLoader
         => bytes[offset] | ((uint)bytes[offset + 1] << 8)
             | ((uint)bytes[offset + 2] << 16) | ((uint)bytes[offset + 3] << 24);
 
-    private static WriteableBitmap Freeze(WriteableBitmap bitmap)
+    private static BitmapSource Freeze(BitmapSource bitmap)
     {
-        if (bitmap.CanFreeze)
+        if (!bitmap.IsFrozen && bitmap.CanFreeze)
         {
             bitmap.Freeze();
         }
@@ -995,6 +1013,15 @@ public static class ImageFileLoader
 
         var rendered = new RenderTargetBitmap(newWidth, newHeight, 96, 96, PixelFormats.Pbgra32);
         rendered.Render(visual);
+
+        // Freeze here so the rotated result is directly returnable as the
+        // cross-thread decode output (TryDecodeWic also freezes, but the
+        // orientation render is the one place a fresh bitmap is created).
+        if (rendered.CanFreeze)
+        {
+            rendered.Freeze();
+        }
+
         return rendered;
     }
 
@@ -1005,11 +1032,7 @@ public static class ImageFileLoader
             if (frame.Metadata is BitmapMetadata metadata)
             {
                 // JPEG APP1 IFD0 orientation tag (0x0112).
-                object? value = metadata.GetQuery("/app1/ifd/{ushort=274}");
-                if (value is ushort orientation)
-                {
-                    return orientation;
-                }
+                return CoerceExifOrientation(metadata.GetQuery("/app1/ifd/{ushort=274}"));
             }
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException)
@@ -1018,5 +1041,27 @@ public static class ImageFileLoader
         }
 
         return 1;
+    }
+
+    /// <summary>
+    /// Coerces a raw EXIF orientation metadata value to 1-8, defaulting to
+    /// 1 (upright). The tag is normally SHORT (<see cref="ushort"/>), but
+    /// some writers store it as LONG or another integer type and WIC then
+    /// surfaces that CLR type instead; accepting only
+    /// <see cref="ushort"/> silently dropped those orientations.
+    /// </summary>
+    internal static int CoerceExifOrientation(object? value)
+    {
+        long orientation = value switch
+        {
+            ushort v => v,
+            short v => v,
+            uint v => v,
+            int v => v,
+            long v => v,
+            byte v => v,
+            _ => 1,
+        };
+        return orientation is >= 1 and <= 8 ? (int)orientation : 1;
     }
 }
