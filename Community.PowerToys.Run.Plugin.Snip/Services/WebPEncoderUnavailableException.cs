@@ -11,7 +11,7 @@ using System.Windows.Media.Imaging;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
-/// <summary>Raised when no WebP encoder is available on this system.</summary>
+/// <summary>Raised when WebP encoding fails; the save session is kept so another format can be chosen.</summary>
 public sealed class WebPEncoderUnavailableException : Exception
 {
     public WebPEncoderUnavailableException(string message, Exception? innerException = null)

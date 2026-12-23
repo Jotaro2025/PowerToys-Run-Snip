@@ -130,68 +130,14 @@ public sealed class FileNameTemplateTests
         Assert.AreEqual(ImageFileFormat.Jpeg, PngEncoder.FormatFromPath("a.jpeg"));
         Assert.AreEqual(ImageFileFormat.Png, PngEncoder.FormatFromPath("a.unknown"));
         Assert.AreEqual(".webp", PngEncoder.ExtensionFor(ImageFileFormat.WebP));
+        Assert.AreEqual(ImageFileFormat.Tiff, PngEncoder.FormatFromPath("a.tif"));
+        Assert.AreEqual(ImageFileFormat.Tiff, PngEncoder.FormatFromPath("a.TIFF"));
+        Assert.AreEqual(ImageFileFormat.Gif, PngEncoder.FormatFromPath("a.gif"));
+        Assert.AreEqual(".tiff", PngEncoder.ExtensionFor(ImageFileFormat.Tiff));
+        Assert.AreEqual(".gif", PngEncoder.ExtensionFor(ImageFileFormat.Gif));
         Assert.AreEqual(1, PngEncoder.ClampJpegQuality(0));
         Assert.AreEqual(100, PngEncoder.ClampJpegQuality(250));
         Assert.AreEqual(92, PngEncoder.ClampJpegQuality(92));
-    }
-
-    [TestMethod]
-    public void WebPProbeNegativeCacheExpiresAndInvalidates()
-    {
-        int probes = 0;
-        var originalTtl = WicWebPEncoder.NegativeProbeCacheTtl;
-        try
-        {
-            WicWebPEncoder.ProbeOverrideForTests = () =>
-            {
-                probes++;
-                return null;
-            };
-            WicWebPEncoder.InvalidateProbeCache();
-            WicWebPEncoder.NegativeProbeCacheTtl = TimeSpan.FromMinutes(5);
-
-            Assert.IsNull(WicWebPEncoder.GetContainerFormat());
-            Assert.IsNull(WicWebPEncoder.GetContainerFormat());
-            Assert.AreEqual(1, probes, "negative result is cached within the TTL");
-
-            WicWebPEncoder.NegativeProbeCacheTtl = TimeSpan.Zero;
-            Assert.IsNull(WicWebPEncoder.GetContainerFormat());
-            Assert.AreEqual(2, probes, "expired negative result re-probes (codec may have been installed)");
-
-            WicWebPEncoder.NegativeProbeCacheTtl = TimeSpan.FromMinutes(5);
-            WicWebPEncoder.InvalidateProbeCache();
-            Assert.IsNull(WicWebPEncoder.GetContainerFormat());
-            Assert.AreEqual(3, probes, "explicit invalidation re-probes");
-        }
-        finally
-        {
-            WicWebPEncoder.ProbeOverrideForTests = null;
-            WicWebPEncoder.NegativeProbeCacheTtl = originalTtl;
-            WicWebPEncoder.InvalidateProbeCache();
-        }
-    }
-
-    [TestMethod]
-    public void WebPCodecFailureClassification()
-    {
-        Assert.IsTrue(WicWebPEncoder.IsCodecUnavailableException(
-            new System.Runtime.InteropServices.COMException("component not found")));
-        Assert.IsTrue(WicWebPEncoder.IsCodecUnavailableException(new FileFormatException()));
-        Assert.IsTrue(WicWebPEncoder.IsCodecUnavailableException(new NotSupportedException()));
-
-        // Unrelated failures must not be misreported as a missing codec.
-        Assert.IsFalse(WicWebPEncoder.IsCodecUnavailableException(new ArgumentException()));
-        Assert.IsFalse(WicWebPEncoder.IsCodecUnavailableException(new OutOfMemoryException()));
-        Assert.IsFalse(WicWebPEncoder.IsCodecUnavailableException(new IOException()));
-    }
-
-    [TestMethod]
-    public void WebPMagicCheck()
-    {
-        byte[] webp = [(byte)'R', (byte)'I', (byte)'F', (byte)'F', 0, 0, 0, 0, (byte)'W', (byte)'E', (byte)'B', (byte)'P'];
-        Assert.IsTrue(WicWebPEncoder.IsWebP(webp));
-        Assert.IsFalse(WicWebPEncoder.IsWebP([0x89, (byte)'P', (byte)'N', (byte)'G', 0, 0, 0, 0, 0, 0, 0, 0]));
-        Assert.IsFalse(WicWebPEncoder.IsWebP([]));
     }
 
     [TestMethod]

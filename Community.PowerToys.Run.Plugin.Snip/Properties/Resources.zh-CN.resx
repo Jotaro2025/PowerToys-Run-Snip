@@ -174,7 +174,7 @@
     <value>保存截屏</value>
   </data>
   <data name="save_dialog_filter" xml:space="preserve">
-    <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp</value>
+    <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp|TIFF (*.tiff;*.tif)|*.tiff;*.tif|GIF (*.gif)|*.gif</value>
   </data>
   <data name="tip_ocr" xml:space="preserve">
     <value>文字提取</value>
@@ -877,19 +877,19 @@
     <value>打开图片文件…</value>
   </data>
   <data name="cmd_open_file_subtitle" xml:space="preserve">
-    <value>编辑 PNG、JPEG、WebP 或 BMP 图片文件（也可输入 "snip open &lt;路径&gt;"）</value>
+    <value>编辑 PNG、JPEG、WebP、BMP、GIF、TIFF 或 HEIC 图片文件（也可输入 "snip open &lt;路径&gt;"）</value>
   </data>
   <data name="open_image_dialog_title" xml:space="preserve">
     <value>打开图片</value>
   </data>
   <data name="open_image_dialog_filter" xml:space="preserve">
-    <value>图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|所有文件 (*.*)|*.*</value>
+    <value>图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.heic;*.heif;*.ico;*.cur;*.qoi;*.pbm;*.pgm;*.ppm;*.pam;*.pfm;*.jp2;*.j2k;*.jb2)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.heic;*.heif;*.ico;*.cur;*.qoi;*.pbm;*.pgm;*.ppm;*.pam;*.pfm;*.jp2;*.j2k;*.jb2|所有文件 (*.*)|*.*</value>
   </data>
   <data name="msg_no_clipboard_image" xml:space="preserve">
     <value>剪贴板中没有图片</value>
   </data>
   <data name="msg_image_unsupported" xml:space="preserve">
-    <value>不支持的图片格式（仅 PNG、JPEG、WebP、BMP）</value>
+    <value>不支持的图片格式（支持 PNG、JPEG、WebP、BMP、GIF、TIFF、HEIC、ICO、QOI、Netpbm、JPEG 2000）</value>
   </data>
   <data name="msg_image_too_large" xml:space="preserve">
     <value>图片过大，无法编辑</value>
@@ -1015,10 +1015,10 @@
     <value>占位符：{date} {time} {datetime} {ms} {width} {height} {seq}（或 {seq:000}）。留空保持 snapshot_yyyyMMdd_HHmmss_fff。非法字符替换为 _；重名自动取下一序号/后缀，永不覆盖。预览中 {seq} 固定显示为 1，实际保存时取第一个空闲序号。</value>
   </data>
   <data name="opt_jpeg_quality_label" xml:space="preserve">
-    <value>JPEG 质量（1-100）</value>
+    <value>JPEG / WebP 质量（1-100）</value>
   </data>
   <data name="opt_jpeg_quality_desc" xml:space="preserve">
-    <value>另存为 JPEG 时使用的质量，越高文件越大、画质越好。</value>
+    <value>另存为 JPEG 或 WebP 时使用的质量，越高文件越大、画质越好。</value>
   </data>
   <data name="settings_section_export" xml:space="preserve">
     <value>保存与导出</value>
@@ -1027,7 +1027,7 @@
     <value>预览：{0}</value>
   </data>
   <data name="msg_webp_unavailable" xml:space="preserve">
-    <value>无法保存为 WebP：本机未注册 WebP 编码器（Windows 只自带 WebP 解码器）。请改存 PNG 或 JPEG。</value>
+    <value>保存为 WebP 失败，请改存 PNG 或 JPEG。</value>
   </data>
   <data name="color_picker_title" xml:space="preserve">
     <value>自定义颜色</value>

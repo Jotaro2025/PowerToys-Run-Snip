@@ -11,9 +11,9 @@ using System.Windows.Media.Imaging;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
-/// <summary>Process-wide WebP encoder selection (WIC by default).</summary>
+/// <summary>Process-wide WebP encoder selection (bundled codec by default).</summary>
 public static class WebPEncoding
 {
     /// <summary>The encoder used by <see cref="PngEncoder"/> for <see cref="ImageFileFormat.WebP"/>.</summary>
-    public static IWebPEncoder Encoder { get; set; } = new WicWebPEncoder();
+    public static IWebPEncoder Encoder { get; set; } = new SimdWebPEncoder();
 }

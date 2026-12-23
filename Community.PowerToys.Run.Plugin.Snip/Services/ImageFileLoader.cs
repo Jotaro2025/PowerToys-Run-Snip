@@ -20,6 +20,14 @@ public enum DetectedImageFormat
     Jpeg = 2,
     WebP = 3,
     Bmp = 4,
+    Gif = 5,
+    Tiff = 6,
+    Heif = 7,
+    Ico = 8,
+    Qoi = 9,
+    Pnm = 10,
+    Jpeg2000 = 11,
+    Jbig2 = 12,
 }
 
 /// <summary>Why an image could not be opened for editing.</summary>
@@ -27,7 +35,7 @@ public enum ImageLoadError
 {
     None = 0,
 
-    /// <summary>Not a PNG/JPEG/WebP/BMP image, or the decoder rejected it.</summary>
+    /// <summary>Not a supported image, or the decoder rejected it.</summary>
     Unsupported = 1,
 
     /// <summary>Pixel dimensions or file size exceed the editor caps.</summary>
@@ -47,7 +55,9 @@ public enum ImageLoadError
 /// functions so they can be unit-tested without WPF decoding.
 /// </summary>
 /// <remarks>
-/// Supported containers are PNG, JPEG, WebP and BMP, detected by magic bytes;
+/// Supported containers are PNG, JPEG, WebP, BMP, GIF, TIFF, HEIF/HEIC,
+/// ICO/CUR, QOI, Netpbm (PBM/PGM/PPM/PAM/PFM), JPEG 2000 and JBIG2, detected
+/// by magic bytes;
 /// a mismatched extension is ignored in favor of the actual content. Pixel
 /// dimensions are preflighted from the container header before the decoder
 /// runs, so a small compressed file cannot expand into an unbounded bitmap
@@ -61,12 +71,15 @@ public enum ImageLoadError
 /// same treatment as far as the clipboard allows: the PNG stream is read
 /// with a hard byte cap, and CF_DIB is byte/dimension-checked from its
 /// BITMAPINFOHEADER before <see cref="Clipboard.GetImage"/> materializes
-/// a bitmap. WebP
-/// decoding goes through WIC, so it needs the Windows WebP codec; when the
-/// codec is missing the load fails as <see cref="ImageLoadError.Unsupported"/>
-/// instead of throwing into the host. Only the first frame of a multi-frame
-/// file is edited. JPEG EXIF orientation is applied so phone photos open
-/// upright; other metadata is dropped (the editor exports a fresh PNG).
+/// a bitmap. PNG/JPEG/BMP decode through WIC first (the historical path,
+/// preserving its color/EXIF behavior) with the bundled Sdcb.SimdCodecs
+/// codec as fallback; WebP and the newer containers decode through the
+/// bundled codec first (stock Windows has no HEIC/QOI/Netpbm decoder and
+/// only an optional WebP one) with WIC as fallback. A decode failure in
+/// both is <see cref="ImageLoadError.Unsupported"/>, never a throw into
+/// the host. Only the first frame/page of a multi-frame file is edited.
+/// EXIF/TIFF orientation is applied so phone photos open upright; other
+/// metadata is dropped (the editor exports a fresh PNG).
 /// </remarks>
 public static class ImageFileLoader
 {
@@ -116,6 +129,80 @@ public static class ImageFileLoader
             return DetectedImageFormat.Bmp;
         }
 
+        // GIF: "GIF87a" / "GIF89a"
+        if (header.Length >= 6
+            && header[0] == (byte)'G' && header[1] == (byte)'I' && header[2] == (byte)'F'
+            && header[3] == (byte)'8' && (header[4] == (byte)'7' || header[4] == (byte)'9')
+            && header[5] == (byte)'a')
+        {
+            return DetectedImageFormat.Gif;
+        }
+
+        // TIFF: "II*\0" (little-endian), "MM\0*" (big-endian), BigTIFF 43.
+        if (header.Length >= 4
+            && ((header[0] == (byte)'I' && header[1] == (byte)'I' && header[2] == 42 && header[3] == 0)
+                || (header[0] == (byte)'M' && header[1] == (byte)'M' && header[2] == 0 && header[3] == 42)
+                || (header[0] == (byte)'I' && header[1] == (byte)'I' && header[2] == 43 && header[3] == 0)
+                || (header[0] == (byte)'M' && header[1] == (byte)'M' && header[2] == 0 && header[3] == 43)))
+        {
+            return DetectedImageFormat.Tiff;
+        }
+
+        // HEIF/HEIC: ISO-BMFF "ftyp" box with a HEIF brand. AVIF brands are
+        // deliberately not matched: the bundled codec does not decode AVIF.
+        if (header.Length >= 12
+            && header[4] == (byte)'f' && header[5] == (byte)'t' && header[6] == (byte)'y' && header[7] == (byte)'p'
+            && IsHeifBrand(header))
+        {
+            return DetectedImageFormat.Heif;
+        }
+
+        // ICO/CUR: reserved 0, type 1 (icon) or 2 (cursor), count >= 1.
+        if (header.Length >= 6
+            && header[0] == 0 && header[1] == 0
+            && (header[2] == 1 || header[2] == 2) && header[3] == 0
+            && (header[4] != 0 || header[5] != 0))
+        {
+            return DetectedImageFormat.Ico;
+        }
+
+        // QOI: "qoif"
+        if (header.Length >= 4
+            && header[0] == (byte)'q' && header[1] == (byte)'o' && header[2] == (byte)'i' && header[3] == (byte)'f')
+        {
+            return DetectedImageFormat.Qoi;
+        }
+
+        // Netpbm: P1-P7 (PBM/PGM/PPM plain+raw, PAM) and PFM "PF"/"Pf",
+        // followed by whitespace.
+        if (header.Length >= 3 && header[0] == (byte)'P'
+            && ((header[1] >= (byte)'1' && header[1] <= (byte)'7')
+                || header[1] == (byte)'F' || header[1] == (byte)'f')
+            && (header[2] == (byte)' ' || header[2] == (byte)'\t' || header[2] == (byte)'\r'
+                || header[2] == (byte)'\n' || header[2] == (byte)'#'))
+        {
+            return DetectedImageFormat.Pnm;
+        }
+
+        // JPEG 2000 codestream: FF 4F FF 51; JP2 container signature box.
+        if (header.Length >= 4
+            && ((header[0] == 0xFF && header[1] == 0x4F && header[2] == 0xFF && header[3] == 0x51)
+                || (header.Length >= 12
+                    && header[0] == 0 && header[1] == 0 && header[2] == 0 && header[3] == 12
+                    && header[4] == (byte)'j' && header[5] == (byte)'P'
+                    && header[6] == 0x20 && header[7] == 0x20)))
+        {
+            return DetectedImageFormat.Jpeg2000;
+        }
+
+        // JBIG2 file header: 97 4A 42 32 0D 0A 1A 0A
+        if (header.Length >= 8
+            && header[0] == 0x97 && header[1] == (byte)'J' && header[2] == (byte)'B' && header[3] == (byte)'2'
+            && header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A)
+        {
+            return DetectedImageFormat.Jbig2;
+        }
+
         return DetectedImageFormat.Unknown;
     }
 
@@ -132,7 +219,23 @@ public static class ImageFileLoader
             || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
             || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
             || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
+            || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".tif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".heic", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".heif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ico", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".cur", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".qoi", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".pbm", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".pgm", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ppm", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".pam", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".pfm", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jp2", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".j2k", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jb2", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -153,7 +256,9 @@ public static class ImageFileLoader
     /// <summary>
     /// Parses pixel dimensions from the container header without decoding:
     /// PNG IHDR, the first JPEG SOF segment, the BMP DIB header, or the WebP
-    /// VP8/VP8L/VP8X chunk. Returns <c>false</c> when the format is unknown,
+    /// VP8/VP8L/VP8X chunk (hand-written, strict); the newer containers go
+    /// through the bundled codec's header probe
+    /// (<see cref="SimdImageCodec.TryReadInfo"/>). Returns <c>false</c> when the format is unknown,
     /// the header is truncated or malformed, or it carries no usable
     /// dimensions (e.g. a JPEG SOF height of 0, defined later by DNL) — the
     /// caller must reject the image (fail-closed), never fall back to
@@ -170,7 +275,9 @@ public static class ImageFileLoader
             DetectedImageFormat.Jpeg => TryParseJpegDimensions(header, out pixelWidth, out pixelHeight),
             DetectedImageFormat.WebP => TryParseWebPDimensions(header, out pixelWidth, out pixelHeight),
             DetectedImageFormat.Bmp => TryParseBmpDimensions(header, out pixelWidth, out pixelHeight),
-            _ => false,
+            DetectedImageFormat.Unknown => false,
+            _ => SimdImageCodec.TryReadInfo(header, out int infoWidth, out int infoHeight)
+                && AssignDimensions(infoWidth, infoHeight, out pixelWidth, out pixelHeight),
         };
         if (!parsed)
         {
@@ -290,6 +397,45 @@ public static class ImageFileLoader
             return (null, headerError);
         }
 
+        // PNG/JPEG/BMP keep the historical WIC-first path; WebP and the
+        // newer containers go through the bundled codec first. Either way
+        // the other decoder is the fallback, and the decoded size is
+        // re-validated (a header may understate the frame, and EXIF
+        // orientation may swap the axes).
+        bool simdFirst = DetectFormat(bytes) is not (DetectedImageFormat.Png
+            or DetectedImageFormat.Jpeg or DetectedImageFormat.Bmp);
+        WriteableBitmap? bitmap = simdFirst
+            ? TryDecodeSimd(bytes) ?? TryDecodeWic(bytes)
+            : TryDecodeWic(bytes) ?? TryDecodeSimd(bytes);
+        if (bitmap == null)
+        {
+            return (null, ImageLoadError.Unsupported);
+        }
+
+        var sizeError = ValidateDimensions(bitmap.PixelWidth, bitmap.PixelHeight);
+        if (sizeError != ImageLoadError.None)
+        {
+            return (null, sizeError);
+        }
+
+        return (Freeze(bitmap), ImageLoadError.None);
+    }
+
+    private static WriteableBitmap? TryDecodeSimd(byte[] bytes)
+    {
+        try
+        {
+            return SimdImageCodec.DecodeToEditorBitmap(bytes);
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException)
+        {
+            Log.Warn($"Snip image decode (bundled codec) failed: {ex.Message}", typeof(ImageFileLoader));
+            return null;
+        }
+    }
+
+    private static WriteableBitmap? TryDecodeWic(byte[] bytes)
+    {
         try
         {
             using var stream = new MemoryStream(bytes, writable: false);
@@ -299,26 +445,68 @@ public static class ImageFileLoader
                 BitmapCacheOption.OnLoad);
             if (decoder.Frames.Count == 0)
             {
-                return (null, ImageLoadError.Unsupported);
+                return null;
             }
 
             BitmapFrame frame = decoder.Frames[0];
-            var sizeError = ValidateDimensions(frame.PixelWidth, frame.PixelHeight);
-            if (sizeError != ImageLoadError.None)
+            if (ValidateDimensions(frame.PixelWidth, frame.PixelHeight) != ImageLoadError.None)
             {
-                return (null, sizeError);
+                return null;
             }
 
-            BitmapSource oriented = ApplyExifOrientation(frame);
-            return (Freeze(ToEditorBitmap(oriented)), ImageLoadError.None);
+            return ToEditorBitmap(ApplyExifOrientation(frame));
         }
         catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException)
         {
-            // Includes "no WIC codec for this container" (e.g. WebP without the
-            // Windows WebP extensions) and truncated/corrupt files.
-            Log.Warn($"Snip image decode failed: {ex.Message}", typeof(ImageFileLoader));
-            return (null, ImageLoadError.Unsupported);
+            // Includes "no WIC codec for this container" and corrupt files.
+            Log.Warn($"Snip image decode (WIC) failed: {ex.Message}", typeof(ImageFileLoader));
+            return null;
         }
+    }
+
+    private static bool AssignDimensions(int width, int height, out long pixelWidth, out long pixelHeight)
+    {
+        pixelWidth = width;
+        pixelHeight = height;
+        return width > 0 && height > 0;
+    }
+
+    private static bool IsHeifBrand(ReadOnlySpan<byte> header)
+    {
+        // Major brand at offset 8; compatible brands follow the minor
+        // version (offset 16), four bytes each, bounded by the box size.
+        if (IsHeifBrandCode(header, 8))
+        {
+            return true;
+        }
+
+        long boxSize = ReadUInt32BigEndian(header, 0);
+        long limit = boxSize >= 16 && boxSize <= header.Length ? boxSize : header.Length;
+        for (int offset = 16; offset + 4 <= limit; offset += 4)
+        {
+            if (IsHeifBrandCode(header, offset))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsHeifBrandCode(ReadOnlySpan<byte> header, int offset)
+    {
+        if (offset + 4 > header.Length)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> brand = header.Slice(offset, 4);
+        return brand.SequenceEqual("heic"u8) || brand.SequenceEqual("heix"u8)
+            || brand.SequenceEqual("hevc"u8) || brand.SequenceEqual("hevx"u8)
+            || brand.SequenceEqual("heim"u8) || brand.SequenceEqual("heis"u8)
+            || brand.SequenceEqual("hevm"u8) || brand.SequenceEqual("hevs"u8)
+            || brand.SequenceEqual("mif1"u8) || brand.SequenceEqual("mif2"u8)
+            || brand.SequenceEqual("msf1"u8);
     }
 
     /// <summary>

@@ -152,6 +152,9 @@ foreach ($required in @(
         "plugin.json",
         "Community.PowerToys.Run.Plugin.Snip.deps.json",
         "Sdcb.SimdPaddleOCR.dll",
+        "Sdcb.SimdCodecs.dll",
+        "Sdcb.SimdCodecs.Heif.dll",
+        "Sdcb.SimdCodecs.Webp.dll",
         "Microsoft.ML.OnnxRuntime.dll",
         "ZstdSharp.dll")) {
     if (-not (Test-Path (Join-Path $BuildOut $required))) {

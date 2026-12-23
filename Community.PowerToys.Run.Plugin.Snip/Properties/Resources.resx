@@ -174,7 +174,7 @@
     <value>Save Screenshot</value>
   </data>
   <data name="save_dialog_filter" xml:space="preserve">
-    <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp</value>
+    <value>PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP (*.webp)|*.webp|BMP (*.bmp)|*.bmp|TIFF (*.tiff;*.tif)|*.tiff;*.tif|GIF (*.gif)|*.gif</value>
   </data>
   <data name="tip_ocr" xml:space="preserve">
     <value>Extract text (OCR)</value>
@@ -877,19 +877,19 @@
     <value>Open Image File…</value>
   </data>
   <data name="cmd_open_file_subtitle" xml:space="preserve">
-    <value>Edit a PNG, JPEG, WebP or BMP file (or type "snip open &lt;path&gt;")</value>
+    <value>Edit a PNG, JPEG, WebP, BMP, GIF, TIFF or HEIC file (or type "snip open &lt;path&gt;")</value>
   </data>
   <data name="open_image_dialog_title" xml:space="preserve">
     <value>Open Image</value>
   </data>
   <data name="open_image_dialog_filter" xml:space="preserve">
-    <value>Image files (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|All files (*.*)|*.*</value>
+    <value>Image files (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.heic;*.heif;*.ico;*.cur;*.qoi;*.pbm;*.pgm;*.ppm;*.pam;*.pfm;*.jp2;*.j2k;*.jb2)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.heic;*.heif;*.ico;*.cur;*.qoi;*.pbm;*.pgm;*.ppm;*.pam;*.pfm;*.jp2;*.j2k;*.jb2|All files (*.*)|*.*</value>
   </data>
   <data name="msg_no_clipboard_image" xml:space="preserve">
     <value>No image on the clipboard</value>
   </data>
   <data name="msg_image_unsupported" xml:space="preserve">
-    <value>Unsupported image format (PNG, JPEG, WebP or BMP only)</value>
+    <value>Unsupported image format (PNG, JPEG, WebP, BMP, GIF, TIFF, HEIC, ICO, QOI, Netpbm or JPEG 2000)</value>
   </data>
   <data name="msg_image_too_large" xml:space="preserve">
     <value>Image is too large to edit</value>
@@ -1015,10 +1015,10 @@
     <value>Placeholders: {date} {time} {datetime} {ms} {width} {height} {seq} (or {seq:000}). Empty keeps snapshot_yyyyMMdd_HHmmss_fff. Invalid characters become _; name collisions get the next sequence/suffix and never overwrite. The preview always shows {seq} as 1; the saved file uses the first free sequence.</value>
   </data>
   <data name="opt_jpeg_quality_label" xml:space="preserve">
-    <value>JPEG quality (1-100)</value>
+    <value>JPEG / WebP quality (1-100)</value>
   </data>
   <data name="opt_jpeg_quality_desc" xml:space="preserve">
-    <value>Quality used when saving as JPEG. Higher is larger and sharper.</value>
+    <value>Quality used when saving as JPEG or WebP. Higher is larger and sharper.</value>
   </data>
   <data name="settings_section_export" xml:space="preserve">
     <value>Save &amp; export</value>
@@ -1027,7 +1027,7 @@
     <value>Preview: {0}</value>
   </data>
   <data name="msg_webp_unavailable" xml:space="preserve">
-    <value>WebP saving is unavailable: no WebP encoder is registered on this system (Windows ships only a WebP decoder). Save as PNG or JPEG instead.</value>
+    <value>WebP saving failed. Save as PNG or JPEG instead.</value>
   </data>
   <data name="color_picker_title" xml:space="preserve">
     <value>Custom color</value>
