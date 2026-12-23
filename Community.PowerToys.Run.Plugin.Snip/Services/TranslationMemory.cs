@@ -786,6 +786,7 @@ public static class TranslationMemory
                 {
                     Value = value,
                     ProtectedValue = protectedValue,
+
                     // Legacy files have no creation time; last use is the
                     // best available proxy for the absolute-age cap.
                     CreatedUtcTicks = dto.CreatedUtcTicks > 0 ? dto.CreatedUtcTicks : dto.LastUsedUtcTicks,

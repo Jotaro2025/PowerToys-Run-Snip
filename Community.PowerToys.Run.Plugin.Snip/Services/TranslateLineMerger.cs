@@ -158,7 +158,6 @@ public static class TranslateLineMerger
         private readonly List<string> _parts = new();
         private List<System.Windows.Rect>? _charBoxes;
         private IReadOnlyList<System.Windows.Point>? _corners;
-        private int _mergeCount = 1;
 
         public MergedLine(OcrTextLine line)
         {
@@ -192,7 +191,6 @@ public static class TranslateLineMerger
             if (!_parts.Contains(line.Text, StringComparer.Ordinal))
             {
                 _parts.Add(line.Text);
-                _mergeCount++;
 
                 // Multi-fragment lines fall back to axis-aligned Box unless the new
                 // fragment is completely inside the existing box.

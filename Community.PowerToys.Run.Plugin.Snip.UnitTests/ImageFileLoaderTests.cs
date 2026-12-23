@@ -426,6 +426,224 @@ public class ImageFileLoaderTests
         });
     }
 
+    [TestMethod]
+    public void ValidateDimensionsExactCapBoundaries()
+    {
+        // Exactly at each cap is accepted; one past any cap is not.
+        Assert.AreEqual(ImageLoadError.None, ImageFileLoader.ValidateDimensions(ImageFileLoader.MaxImageEdge, 1));
+        Assert.AreEqual(ImageLoadError.None, ImageFileLoader.ValidateDimensions(1, ImageFileLoader.MaxImageEdge));
+        Assert.AreEqual(ImageLoadError.None, ImageFileLoader.ValidateDimensions(10000, 10000));
+        Assert.AreEqual(ImageLoadError.TooLarge, ImageFileLoader.ValidateDimensions(10001, 10000));
+        Assert.AreEqual(ImageLoadError.TooLarge, ImageFileLoader.ValidateDimensions(1, ImageFileLoader.MaxImageEdge + 1));
+        Assert.AreEqual(ImageLoadError.Unsupported, ImageFileLoader.ValidateDimensions(0, 0));
+        Assert.AreEqual(ImageLoadError.Unsupported, ImageFileLoader.ValidateDimensions(-1, -1));
+        Assert.AreEqual(ImageLoadError.Unsupported, ImageFileLoader.ValidateDimensions(int.MinValue, 10));
+
+        Assert.AreEqual(ImageLoadError.None, ImageFileLoader.ValidateByteCount(ImageFileLoader.MaxImageFileBytes - 1));
+        Assert.AreEqual(ImageLoadError.TooLarge, ImageFileLoader.ValidateByteCount(long.MaxValue));
+    }
+
+    [TestMethod]
+    public void DetectFormatExactMinimumLengths()
+    {
+        // Each container at exactly its magic length, and one byte short.
+        Assert.AreEqual(DetectedImageFormat.Png, ImageFileLoader.DetectFormat(PngHeader.AsSpan(0, 8)));
+        Assert.AreEqual(DetectedImageFormat.Unknown, ImageFileLoader.DetectFormat(PngHeader.AsSpan(0, 7)));
+        Assert.AreEqual(DetectedImageFormat.Jpeg, ImageFileLoader.DetectFormat(new byte[] { 0xFF, 0xD8, 0xFF }));
+        Assert.AreEqual(DetectedImageFormat.Unknown, ImageFileLoader.DetectFormat(new byte[] { 0xFF, 0xD8 }));
+        Assert.AreEqual(DetectedImageFormat.Unknown, ImageFileLoader.DetectFormat(new byte[] { 0xFF, 0xD8, 0x00 }));
+        Assert.AreEqual(DetectedImageFormat.WebP, ImageFileLoader.DetectFormat(WebPHeader));
+        Assert.AreEqual(DetectedImageFormat.Unknown, ImageFileLoader.DetectFormat(WebPHeader.AsSpan(0, 11)));
+        Assert.AreEqual(DetectedImageFormat.Bmp, ImageFileLoader.DetectFormat(BmpHeader));
+        Assert.AreEqual(DetectedImageFormat.Unknown, ImageFileLoader.DetectFormat(BmpHeader.AsSpan(0, 13)));
+
+        // Magic bytes are case-sensitive and every PNG signature byte counts.
+        byte[] lowerBmp = (byte[])BmpHeader.Clone();
+        lowerBmp[0] = (byte)'b';
+        Assert.AreEqual(DetectedImageFormat.Unknown, ImageFileLoader.DetectFormat(lowerBmp));
+        byte[] badPng = (byte[])PngHeader.Clone();
+        badPng[7] = 0x0B;
+        Assert.AreEqual(DetectedImageFormat.Unknown, ImageFileLoader.DetectFormat(badPng));
+    }
+
+    [TestMethod]
+    public void IsSupportedExtensionBoundaries()
+    {
+        Assert.IsTrue(ImageFileLoader.IsSupportedExtension("photo.PnG"));
+        Assert.IsTrue(ImageFileLoader.IsSupportedExtension("  photo.png  "));
+        Assert.IsTrue(ImageFileLoader.IsSupportedExtension(".png"));
+        Assert.IsFalse(ImageFileLoader.IsSupportedExtension("photo.png.txt"));
+        Assert.IsFalse(ImageFileLoader.IsSupportedExtension("photo.png?download=1"));
+        Assert.IsFalse(ImageFileLoader.IsSupportedExtension("C:/dir.with.dots/photo"));
+        Assert.IsFalse(ImageFileLoader.IsSupportedExtension("photo."));
+        Assert.IsFalse(ImageFileLoader.IsSupportedExtension(string.Empty));
+    }
+
+    [TestMethod]
+    public void TryParseHeaderDimensionsMoreMalformedHeaders()
+    {
+        // PNG: IHDR chunk length must be exactly 13; 1x1 parses.
+        byte[] pngBadLength = MakePngHeader(1920, 1080);
+        pngBadLength[11] = 12;
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(pngBadLength, out _, out _));
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(MakePngHeader(1920, 0), out _, out _));
+        AssertHeaderDimensions(MakePngHeader(1, 1), 1, 1);
+
+        // JPEG: EOI / stuffed byte / non-marker garbage / segment length
+        // below 2 / zero SOF width all fail closed.
+        byte[][] badJpegs =
+        [
+            [0xFF, 0xD8, 0xFF, 0xD9], // EOI before SOF
+            [0xFF, 0xD8, 0xFF, 0x00, 0x11], // stuffed byte
+            [0xFF, 0xD8, 0x00, 0x11, 0x22], // garbage where a marker belongs
+            [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x01], // segment length 1
+            [0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x06, 0x08, 0x00, 0x10], // SOF segment too short
+        ];
+        foreach (byte[] jpeg in badJpegs)
+        {
+            Assert.IsFalse(
+                ImageFileLoader.TryParseHeaderDimensions(jpeg, out _, out _),
+                "jpeg should not parse: " + Convert.ToHexString(jpeg));
+        }
+
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(MakeJpegHeader(0, 1080), out _, out _));
+
+        // Standalone TEM/RST markers and a DAC segment (0xCC, in the SOF
+        // range but not a frame) are skipped before the real SOF0.
+        byte[] jpegWithStandalone =
+        [
+            0xFF, 0xD8,
+            0xFF, 0x01, // TEM, no length
+            0xFF, 0xD3, // RST3, no length
+            0xFF, 0xCC, 0x00, 0x04, 0x00, 0x00, // DAC segment
+            0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x01, 0xE0, 0x02, 0x80, 0x01, 0x01, 0x11, 0x00,
+        ];
+        AssertHeaderDimensions(jpegWithStandalone, 640, 480);
+
+        // WebP: unknown first chunk, undersized chunk declarations, a
+        // VP8 interframe and a zero VP8 width fail; stored-minus-one
+        // extremes parse.
+        byte[] webpAnim = MakeWebPVp8xHeader(1920, 1080);
+        webpAnim[12] = (byte)'A';
+        webpAnim[13] = (byte)'N';
+        webpAnim[14] = (byte)'I';
+        webpAnim[15] = (byte)'M';
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(webpAnim, out _, out _));
+
+        byte[] vp8xSmallChunk = MakeWebPVp8xHeader(1920, 1080);
+        vp8xSmallChunk[16] = 9;
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(vp8xSmallChunk, out _, out _));
+
+        byte[] vp8lSmallChunk = MakeWebPVp8lHeader(1920, 1080);
+        vp8lSmallChunk[16] = 4;
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(vp8lSmallChunk, out _, out _));
+
+        byte[] vp8Interframe = MakeWebPVp8Header(1920, 1080);
+        vp8Interframe[20] = 1;
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(vp8Interframe, out _, out _));
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(MakeWebPVp8Header(0, 1080), out _, out _));
+        AssertHeaderDimensions(MakeWebPVp8xHeader(1, 1), 1, 1);
+        AssertHeaderDimensions(MakeWebPVp8lHeader(16384, 16384), 16384, 16384);
+
+        // BMP: zero core width fails; any DIB size from 16 up parses;
+        // int.MinValue height is top-down with a 2^31 magnitude.
+        Assert.IsFalse(ImageFileLoader.TryParseHeaderDimensions(MakeBmpCoreHeader(0, 480), out _, out _));
+        byte[] bmpOs2 = MakeBmpHeader(320, 200);
+        bmpOs2[14] = 16;
+        AssertHeaderDimensions(bmpOs2, 320, 200);
+        AssertHeaderDimensions(MakeBmpHeader(10, int.MinValue), 10, 2147483648L);
+    }
+
+    [TestMethod]
+    public void ValidateDibHeaderCompressionAndBitCountBoundaries()
+    {
+        // 10000x6000x32 implies 240 MB uncompressed: over the byte cap
+        // for BI_RGB / BI_BITFIELDS, but BI_JPEG carries an embedded
+        // image whose size only the total byte count can bound.
+        byte[] jpegDib = MakeDibHeader(10000, 6000, bitCount: 32);
+        jpegDib[16] = 4; // BI_JPEG
+        Assert.AreEqual(ImageLoadError.None, ImageFileLoader.ValidateDibHeader(jpegDib, totalBytes: -1));
+
+        byte[] bitfieldsDib = MakeDibHeader(10000, 6000, bitCount: 32);
+        bitfieldsDib[16] = 3; // BI_BITFIELDS
+        Assert.AreEqual(
+            ImageLoadError.TooLarge,
+            ImageFileLoader.ValidateDibHeader(bitfieldsDib, totalBytes: -1));
+
+        // A zero bit count implies no provable payload size.
+        Assert.AreEqual(
+            ImageLoadError.None,
+            ImageFileLoader.ValidateDibHeader(MakeDibHeader(10000, 6000, bitCount: 0), totalBytes: -1));
+
+        // Exactly at the byte cap is accepted.
+        Assert.AreEqual(
+            ImageLoadError.None,
+            ImageFileLoader.ValidateDibHeader(
+                MakeDibHeader(100, 100, bitCount: 32),
+                totalBytes: ImageFileLoader.MaxImageFileBytes));
+
+        // Direct DIB parsing boundaries.
+        Assert.IsFalse(ImageFileLoader.TryParseDibDimensions(
+            new byte[11], out _, out _, out _, out _));
+        Assert.IsFalse(ImageFileLoader.TryParseDibDimensions(
+            MakeDibCoreHeader(0, 480, bitCount: 24), out _, out _, out _, out _));
+        byte[] dib16 = MakeDibHeader(320, 200, bitCount: 24);
+        dib16[0] = 16;
+        Assert.IsFalse(ImageFileLoader.TryParseDibDimensions(
+            dib16.AsSpan(0, 15), out _, out _, out _, out _));
+        Assert.IsTrue(ImageFileLoader.TryParseDibDimensions(
+            MakeDibHeader(10, int.MinValue, bitCount: 32),
+            out long width, out long height, out int bitCount, out uint compression));
+        Assert.AreEqual(10, width);
+        Assert.AreEqual(2147483648L, height);
+        Assert.AreEqual(32, bitCount);
+        Assert.AreEqual(0u, compression);
+    }
+
+    [TestMethod]
+    public void ReadStreamCappedArgumentAndZeroCapBoundaries()
+    {
+        _ = Assert.ThrowsExactly<ArgumentNullException>(
+            () => ImageFileLoader.ReadStreamCapped(null, maxBytes: 10));
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(
+            () => ImageFileLoader.ReadStreamCapped(new MemoryStream(), maxBytes: -1));
+
+        // A zero cap accepts an empty stream but nothing else.
+        Assert.AreEqual(0, ImageFileLoader.ReadStreamCapped(new MemoryStream(), maxBytes: 0).Length);
+        Assert.IsNull(ImageFileLoader.ReadStreamCapped(new MemoryStream([1]), maxBytes: 0));
+
+        // Non-seekable stream landing exactly on the cap is accepted whole.
+        byte[] data = new byte[100];
+        Array.Fill(data, (byte)3);
+        CollectionAssert.AreEqual(
+            data,
+            ImageFileLoader.ReadStreamCapped(new NonSeekableStream(data), maxBytes: 100));
+    }
+
+    [TestMethod]
+    public void NormalizePathArgumentQuoteBoundaries()
+    {
+        Assert.AreEqual("\"", ImageFileLoader.NormalizePathArgument("\""));
+        Assert.AreEqual("\"a.png", ImageFileLoader.NormalizePathArgument("\"a.png"));
+        Assert.AreEqual("a.png\"", ImageFileLoader.NormalizePathArgument("a.png\""));
+
+        // Only one surrounding pair is stripped.
+        Assert.AreEqual("\"a.png\"", ImageFileLoader.NormalizePathArgument("\"\"a.png\"\""));
+        Assert.AreEqual("a.png", ImageFileLoader.NormalizePathArgument("\"  a.png  \""));
+        Assert.IsNull(ImageFileLoader.NormalizePathArgument("\"   \""));
+        Assert.IsNull(ImageFileLoader.NormalizePathArgument(string.Empty));
+    }
+
+    [TestMethod]
+    public void LoadAndDecodeArgumentValidation()
+    {
+        _ = Assert.ThrowsExactly<ArgumentNullException>(() => ImageFileLoader.DecodeBytes(null));
+        _ = Assert.ThrowsExactly<ArgumentNullException>(() => ImageFileLoader.LoadFile(null));
+        _ = Assert.ThrowsExactly<ArgumentException>(() => ImageFileLoader.LoadFile("   "));
+        _ = Assert.ThrowsExactly<ArgumentNullException>(() => ImageFileLoader.ToEditorBitmap(null));
+        Assert.AreEqual((0.0, false), ImageFileLoader.ExifOrientationTransform(-1));
+    }
+
     private static void AssertHeaderDimensions(byte[] header, long expectedWidth, long expectedHeight)
     {
         Assert.IsTrue(

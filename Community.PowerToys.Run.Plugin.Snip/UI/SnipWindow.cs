@@ -30,8 +30,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed partial class SnipWindow : Window
 {
-    private static readonly Color ChromeColor = Color.FromRgb(80, 220, 100);
-
     private static readonly SolidColorBrush SnapHoverStroke = CreateFrozenBrush(72, 210, 110);
 
     private static readonly SolidColorBrush SnapWindowStroke = CreateFrozenBrush(0, 183, 255);
@@ -101,6 +99,13 @@ public sealed partial class SnipWindow : Window
     private Point _lastHoverDipPoint;
     private MouseEventArgs? _lastHandledMouseMove;
 
+    // Last size-label text/density measured: UpdateSelectionVisuals runs
+    // per mouse move, but the label text only changes when the rounded
+    // pixel size (or ratio) does, so identical text reuses DesiredSize
+    // instead of forcing a Measure/layout pass every move.
+    private string? _lastSelectionSizeLabelText;
+    private double _lastSelectionSizeLabelDpiScale = -1;
+
     // Reusable selection geometries — mutated in place per mouse move instead of
     // reallocating (and re-tessellating the XOR) on every drag frame.
     private RectangleGeometry _dimOuterGeometry = null!;
@@ -110,6 +115,7 @@ public sealed partial class SnipWindow : Window
     private CombinedGeometry _dimCombinedGeometry = null!;
 
     private RectangleGeometry _annoCanvasClipGeometry = null!;
+
     // Cross-dispatcher state: the overlay lives on the snip STA while OCR /
     // translate children live on the host dispatcher, so these are written on
     // one dispatcher and read on the other. volatile gives visibility of the
@@ -265,6 +271,7 @@ public sealed partial class SnipWindow : Window
         };
         _toolbar.UndoClicked += (sender, e) => _annoCanvas.Undo();
         _toolbar.RedoClicked += (sender, e) => _annoCanvas.Redo();
+
         // Not async lambdas: an async void handler would let any fault escape
         // to the Dispatcher. SafeFireAndForget observes and logs instead.
         _toolbar.SaveClicked += (sender, e) =>
@@ -492,12 +499,13 @@ public sealed partial class SnipWindow : Window
     {
         bool showSelection = (_hasSelection || _dragCreating)
             && _selection.Width >= 1 && _selection.Height >= 1;
+        string labelText;
         if (showSelection)
         {
             int widthPx = Math.Max(1, (int)Math.Round(_selection.Width * _dpiScale));
             int heightPx = Math.Max(1, (int)Math.Round(_selection.Height * _dpiScale));
             var mode = EffectiveAspectRatio;
-            _selectionSizeText.Text = mode == AspectRatioMode.Free
+            labelText = mode == AspectRatioMode.Free
                 ? string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
                     $"{widthPx} × {heightPx}")
@@ -507,7 +515,7 @@ public sealed partial class SnipWindow : Window
         }
         else if (_toolbar.AspectRatio != AspectRatioMode.Free)
         {
-            _selectionSizeText.Text = Properties.Resources.aspect_locked_hint.Replace(
+            labelText = Properties.Resources.aspect_locked_hint.Replace(
                 "{0}",
                 SnipToolbar.AspectRatioLabel(_toolbar.AspectRatio),
                 StringComparison.Ordinal);
@@ -518,8 +526,20 @@ public sealed partial class SnipWindow : Window
             return;
         }
 
+        bool textChanged = labelText != _lastSelectionSizeLabelText;
+        if (textChanged)
+        {
+            _selectionSizeText.Text = labelText;
+            _lastSelectionSizeLabelText = labelText;
+        }
+
         _selectionSizeLabel.Visibility = Visibility.Visible;
-        _selectionSizeLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        if (textChanged || _lastSelectionSizeLabelDpiScale != _windowDpiScale)
+        {
+            _selectionSizeLabel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _lastSelectionSizeLabelDpiScale = _windowDpiScale;
+        }
+
         var size = _selectionSizeLabel.DesiredSize;
         double x;
         double y;

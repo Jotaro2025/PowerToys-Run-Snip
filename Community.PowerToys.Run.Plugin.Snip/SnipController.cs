@@ -826,6 +826,7 @@ public static class SnipController
 
         // Unfrozen working copy owned by this STA (magnifier/mosaic read it).
         var bitmap = ImageFileLoader.ToEditorBitmap(frozenImage);
+
         // History entries store the un-beautified original, so a reopened
         // entry beautifies normally on re-confirm (once, with the current
         // settings) exactly like a clipboard/file image — no exemption.
@@ -938,7 +939,7 @@ public static class SnipController
     {
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(abort);
-        bool completed;
+        bool completed = false;
         try
         {
             completed = operation.Wait(timeout);
@@ -1653,7 +1654,7 @@ public static class SnipController
         System.Windows.Media.Imaging.WriteableBitmap bitmap,
         Core.ScreenInfo screen,
         System.Collections.Generic.IReadOnlyList<Core.ScreenInfo> monitors,
-        SnipSettings settings,
+        SnipSettings? settings,
         Action<string, string> notify,
         System.Windows.Rect? initialSelection = null,
         ImageEditOrigin origin = ImageEditOrigin.Capture,
@@ -1858,7 +1859,7 @@ public static class SnipController
     /// explicit opt-in; on every recording while on, so a stale in-memory
     /// legacy <c>true</c> cannot keep recording).
     /// </remarks>
-    private static void RecordHistory(SnipSettings settings, EditResult result, ImageEditOrigin origin)
+    private static void RecordHistory(SnipSettings? settings, EditResult result, ImageEditOrigin origin)
     {
         if (settings == null
             || !ScreenshotHistoryStore.IsRecordableOrigin(origin)

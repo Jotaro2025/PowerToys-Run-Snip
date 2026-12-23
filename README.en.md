@@ -9,7 +9,7 @@ Plugin metadata / version: [`plugin.json`](Community.PowerToys.Run.Plugin.Snip/p
 ## Contents
 
 - [Acknowledgments & Sources](#acknowledgments--sources) · [Features](#features) · [Requirements](#requirements) · [Capture backends](#capture-backends) · [Install](#install) · [Usage](#usage) · [Settings](#settings)
-- [Text extraction (OCR)](#text-extraction-ocr) · [Translation](#translation-image--text--local-api) · [winget (draft)](#winget-draft)
+- [Text extraction (OCR)](#text-extraction-ocr) · [Translation](#translation-image--text--local-api) · [Known limitations](#known-limitations) · [winget (draft)](#winget-draft)
 - [Build, test & local deploy](#build-test--local-deploy) · [Pack & release](#pack--release) · [Develop inside the PowerToys tree](#develop-inside-the-powertoys-tree) · [License](#license)
 
 ## Acknowledgments & Sources
@@ -151,6 +151,10 @@ PowerToys Settings → PowerToys Run → Snip **AdditionalOptions** also work. M
 | Copy to clipboard after capture | On by default |
 | Notify after copy | Off by default; shows a Run notification when copied |
 | Auto-save after region capture | Off by default |
+| Save file-name template | Empty keeps `snapshot_yyyyMMdd_HHmmss_fff`; placeholders see "Region editor" above |
+| JPEG quality | Default 92 |
+| Text annotation background (toggle / color / opacity) | Off by default; color `#000000`, opacity 55% |
+| Export beautification (toggle / padding / corner radius / shadow / background) | Off by default; padding 32px, radius 12px, shadow on, background `#FFFFFF` (empty = transparent) |
 | Keep screenshot history | Off by default (opt-in); new captures only; most recent 50 / 200 MB, DPAPI-encrypted under LocalAppData; disable or clear in the dedicated settings window |
 | Capture delay (ms) | Default 150, time for Run to hide; > 0 shows a countdown overlay |
 | Scroll interval / max tiles | Default 200 ms / 200 tiles |
@@ -235,6 +239,16 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
 
 Security: constant-time token comparison (**`Authorization: Bearer <token>` header only — never put the token in the URL**; `?token=` and path tokens are no longer accepted; persisted encrypted via Windows DPAPI), Host validation (DNS rebinding protection), optional Origin allowlist, and request body/text count/length caps. Full protocol: [`docs/local-translation-api.md`](docs/local-translation-api.md); minimal MV3 extension sample: [`samples/browser-extension`](samples/browser-extension).
 
+## Known limitations
+
+- **WebP saving**: stock Windows has no WebP encoder (Microsoft's WebP extension is decode-only), so saving reports a clear error and keeps the editing session; install a third-party WIC WebP encoder and retry (see above).
+- **PaddleOCR only**: WeChat OCR and Windows OCR were removed; there is no engine choice, and the OCR engine option in old settings no longer has any effect.
+- **Screenshot history**: off by default and records only newly captured confirmed/saved/copied images; DPAPI only separates Windows users, so programs running as your user can decrypt entries; oversized captures (>100 MP or edge >32767 px) are not recorded.
+- **Editing an existing image**: scroll capture / GIF / window snapping are disabled in this mode; oversized images (>100 MP, edge >32767 px, or file >200 MB) are refused, and WebP images need the Windows WIC decoder.
+- **Global hotkeys**: combinations already owned by other apps or PowerToys itself cannot be detected in advance; a registration failure is reported and affects only that action. Do not take over the Run-local settings accelerator `Ctrl+Shift+S`.
+- **Local translation API**: the token is accepted only via the `Authorization: Bearer <token>` header; clients that cannot send custom headers cannot authenticate.
+- **Multi-monitor gaps**: areas of the virtual desktop not covered by any monitor capture as black.
+
 ## winget (draft)
 
 [`winget/`](winget/) holds draft manifests for `Jotaro2025.PowerToysRunSnip` pointing at Release `Snip-Setup-<ver>-{x64,arm64}.exe`. **Submit to [winget-pkgs](https://github.com/microsoft/winget-pkgs) only after assets exist and SHA256 values are filled**; see [`winget/README.md`](winget/README.md).
@@ -243,7 +257,7 @@ Security: constant-time token comparison (**`Authorization: Bearer <token>` head
 
 Requires the .NET 10 SDK and an installed PowerToys (for `Wox.Plugin` etc.). For CI / no full install, use repo `build/PowerToysRefs` as `-p:PowerToysInstallDir=...` (see `.github/workflows/ci.yml`; those are PowerToys 0.97.0 compile-time references — provenance, hashes, and how they relate to the ≥ 0.100 runtime requirement are in [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md)).
 
-All three projects enable NuGet lock files (`RestorePackagesWithLockFile`): the first `dotnet restore` generates `packages.lock.json` next to each project — commit those files to pin transitive versions; afterwards CI can add `-p:RestoreLockedMode=true` to fail on dependency drift.
+All three projects enable NuGet lock files (`RestorePackagesWithLockFile`), and the `packages.lock.json` next to each project is committed to pin transitive versions; after adding or upgrading a dependency, re-run `dotnet restore` and commit the updated lock files. CI does not yet pass `-p:RestoreLockedMode=true`, so dependency drift does not fail the build automatically.
 
 ```powershell
 dotnet build Community.PowerToys.Run.Plugin.Snip

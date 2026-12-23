@@ -40,14 +40,28 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     private readonly List<HistoryEntry> _redoHistory = new();
 
-    private int _undoLimit = 50;
-
     /// <summary>
     /// Rendered mosaic bitmaps keyed per annotation instance. Annotations are
     /// immutable records (edits create new instances), so the instance reference
     /// uniquely identifies region+effect+block size; entries die with the annotation.
     /// </summary>
     private readonly ConditionalWeakTable<MosaicAnnotation, StrongBox<WriteableBitmap>> _mosaicCache = new();
+
+    // FormattedText layouts keyed per annotation instance, like the mosaic
+    // cache: annotations are immutable, so text/number/font/brush are fixed
+    // for the instance and only the render density (and UI culture) can
+    // differ between passes — both are checked before reuse. Without this,
+    // every render pass (each mouse move of any drag) re-ran text shaping
+    // and layout for every text/step annotation on the canvas. Entries die
+    // with the annotation; a live-preview instance simply misses once.
+    private readonly ConditionalWeakTable<TextAnnotation, StrongBox<CachedTextLayout>> _textLayoutCache = new();
+
+    private readonly ConditionalWeakTable<StepAnnotation, StrongBox<CachedTextLayout>> _stepLayoutCache = new();
+
+    /// <summary>Arrowhead geometries keyed per annotation instance (see <see cref="_penGeometryCache"/>).</summary>
+    private readonly ConditionalWeakTable<ArrowAnnotation, StreamGeometry> _arrowHeadCache = new();
+
+    private int _undoLimit = 50;
 
     private Point? _start;
     private bool _dragging;
@@ -580,9 +594,10 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                 DrawArrow(drawingContext, arr);
                 break;
             case LineAnnotation line:
-                // The shared pen is already frozen with round caps; assigning them
-                // here threw "Pen ... is in a read-only state" during render.
-                drawingContext.DrawGeometry(null, GetAnnotationPen(line), CreatePolyline([line.Start, line.End], false));
+                // DrawLine with the shared round-cap pen renders identically
+                // to a two-point polyline geometry, without allocating a
+                // point array + StreamGeometry on every render pass.
+                drawingContext.DrawLine(GetAnnotationPen(line), line.Start, line.End);
                 break;
 
             case HighlightAnnotation hi:
@@ -608,21 +623,17 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                 break;
             case TextAnnotation t:
                 {
+                    // One cached layout serves both the background measure
+                    // and the draw (the brush does not affect metrics); this
+                    // used to build two FormattedTexts per render pass.
+                    var ft = GetTextLayout(t, pixelsPerDip);
                     if (t.BackgroundColor is Color background)
                     {
-                        var ftMeasure = new FormattedText(
-                            t.Text,
-                            CultureInfo.CurrentCulture,
-                            FlowDirection.LeftToRight,
-                            TextTypeface,
-                            t.FontSize,
-                            Brushes.White,
-                            pixelsPerDip);
                         var bgRect = new Rect(
                             t.Origin.X - 4,
                             t.Origin.Y - 2,
-                            ftMeasure.Width + 8,
-                            ftMeasure.Height + 4);
+                            ft.Width + 8,
+                            ft.Height + 4);
                         var bgColor = Color.FromArgb(
                             (byte)Math.Round(Math.Clamp(t.BackgroundOpacity, 0, 1) * 255),
                             background.R,
@@ -631,14 +642,6 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                         drawingContext.DrawRoundedRectangle(GetFrozenBrush(bgColor), null, bgRect, 4, 4);
                     }
 
-                    var ft = new FormattedText(
-                        t.Text,
-                        CultureInfo.CurrentCulture,
-                        FlowDirection.LeftToRight,
-                        TextTypeface,
-                        t.FontSize,
-                        GetAnnotationBrush(t),
-                        pixelsPerDip);
                     drawingContext.DrawText(ft, t.Origin);
                     break;
                 }
@@ -672,12 +675,6 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     private static readonly BoundedLruCache<Color, SolidColorBrush> SharedBrushes =
         new(MaxSharedBrushes);
-
-    /// <summary>Current shared-pen cache occupancy (tests / diagnostics).</summary>
-    internal static int SharedPenCacheCount => SharedPens.Count;
-
-    /// <summary>Current shared-brush cache occupancy (tests / diagnostics).</summary>
-    internal static int SharedBrushCacheCount => SharedBrushes.Count;
 
     /// <summary>
     /// Thread-safe bounded LRU cache. The factory runs under the lock, so
@@ -864,44 +861,112 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     private void DrawArrow(DrawingContext dc, ArrowAnnotation a)
     {
         // Same round-cap pen as every other annotation: reuse the shared
-        // frozen instance instead of allocating per render.
+        // frozen instance instead of allocating per render. DrawLine
+        // renders the shaft identically to a two-point polyline geometry.
         var pen = GetAnnotationPen(a);
-        dc.DrawGeometry(null, pen, CreatePolyline([a.Start, a.End], false));
+        dc.DrawLine(pen, a.Start, a.End);
 
-        var dx = a.End.X - a.Start.X;
-        var dy = a.End.Y - a.Start.Y;
-        var len = Math.Sqrt((dx * dx) + (dy * dy));
-        if (len < 1)
+        if (!_arrowHeadCache.TryGetValue(a, out var head))
         {
-            return;
+            var dx = a.End.X - a.Start.X;
+            var dy = a.End.Y - a.Start.Y;
+            var len = Math.Sqrt((dx * dx) + (dy * dy));
+            if (len < 1)
+            {
+                return;
+            }
+
+            var ux = dx / len;
+            var uy = dy / len;
+            const double headSize = 14.0;
+            var back = new Point(a.End.X - (ux * headSize), a.End.Y - (uy * headSize));
+            var perpX = -uy;
+            var perpY = ux;
+            const double headWidth = 8.0;
+            var p1 = new Point(back.X + (perpX * headWidth), back.Y + (perpY * headWidth));
+            var p2 = new Point(back.X - (perpX * headWidth), back.Y - (perpY * headWidth));
+            head = CreatePolyline([p1, a.End, p2], true);
+            _arrowHeadCache.Add(a, head);
         }
 
-        var ux = dx / len;
-        var uy = dy / len;
-        const double headSize = 14.0;
-        var back = new Point(a.End.X - (ux * headSize), a.End.Y - (uy * headSize));
-        var perpX = -uy;
-        var perpY = ux;
-        const double headWidth = 8.0;
-        var p1 = new Point(back.X + (perpX * headWidth), back.Y + (perpY * headWidth));
-        var p2 = new Point(back.X - (perpX * headWidth), back.Y - (perpY * headWidth));
-        dc.DrawGeometry(GetFrozenBrush(a.Stroke), pen, CreatePolyline([p1, a.End, p2], true));
+        dc.DrawGeometry(GetFrozenBrush(a.Stroke), pen, head);
     }
 
     private void DrawStep(DrawingContext dc, StepAnnotation step, double pixelsPerDip)
     {
         dc.DrawEllipse(GetFrozenBrush(step.Stroke), null, step.Center, step.Radius, step.Radius);
+        var ft = GetStepLayout(step, pixelsPerDip);
+        var origin = new Point(
+            step.Center.X - (ft.Width / 2),
+            step.Center.Y - (ft.Height / 2));
+        dc.DrawText(ft, origin);
+    }
+
+    /// <summary>A cached <see cref="FormattedText"/> plus the inputs that can vary per render pass.</summary>
+    private readonly record struct CachedTextLayout(
+        double PixelsPerDip,
+        CultureInfo Culture,
+        FormattedText Text);
+
+    private FormattedText GetTextLayout(TextAnnotation t, double pixelsPerDip)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        if (_textLayoutCache.TryGetValue(t, out var box)
+            && box.Value.PixelsPerDip.Equals(pixelsPerDip)
+            && box.Value.Culture.Equals(culture))
+        {
+            return box.Value.Text;
+        }
+
+        var ft = new FormattedText(
+            t.Text,
+            culture,
+            FlowDirection.LeftToRight,
+            TextTypeface,
+            t.FontSize,
+            GetAnnotationBrush(t),
+            pixelsPerDip);
+        var layout = new CachedTextLayout(pixelsPerDip, culture, ft);
+        if (box == null)
+        {
+            _textLayoutCache.Add(t, new StrongBox<CachedTextLayout>(layout));
+        }
+        else
+        {
+            box.Value = layout;
+        }
+
+        return ft;
+    }
+
+    private FormattedText GetStepLayout(StepAnnotation step, double pixelsPerDip)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        if (_stepLayoutCache.TryGetValue(step, out var box)
+            && box.Value.PixelsPerDip.Equals(pixelsPerDip)
+            && box.Value.Culture.Equals(culture))
+        {
+            return box.Value.Text;
+        }
+
         var ft = new FormattedText(
             step.Number.ToString(CultureInfo.InvariantCulture),
-            CultureInfo.CurrentCulture,
+            culture,
             FlowDirection.LeftToRight,
             TextTypeface,
             Math.Max(10, step.Radius),
             Brushes.White,
             pixelsPerDip);
-        var origin = new Point(
-            step.Center.X - (ft.Width / 2),
-            step.Center.Y - (ft.Height / 2));
-        dc.DrawText(ft, origin);
+        var layout = new CachedTextLayout(pixelsPerDip, culture, ft);
+        if (box == null)
+        {
+            _stepLayoutCache.Add(step, new StrongBox<CachedTextLayout>(layout));
+        }
+        else
+        {
+            box.Value = layout;
+        }
+
+        return ft;
     }
 }

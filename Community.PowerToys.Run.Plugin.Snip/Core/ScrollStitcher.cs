@@ -578,22 +578,4 @@ public static partial class ScrollStitcher
         var sorted = values.OrderBy(v => v).ToArray();
         return sorted[sorted.Length / 2];
     }
-
-    private static void ValidateTiles(IReadOnlyList<WriteableBitmap> tiles, int width)
-    {
-        for (int i = 1; i < tiles.Count; i++)
-        {
-            var t = tiles[i];
-            if (t.PixelWidth != width)
-                throw new ArgumentException(
-                    $"Tile {i} has width {t.PixelWidth}, expected {width}.",
-                    nameof(tiles));
-            if (t.PixelHeight != tiles[i - 1].PixelHeight)
-                throw new ArgumentException(
-                    $"Tile {i} height {t.PixelHeight} differs from previous tile.",
-                    nameof(tiles));
-            if (t.PixelHeight <= 0)
-                throw new ArgumentException($"Tile {i} has zero height.", nameof(tiles));
-        }
-    }
 }

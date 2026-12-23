@@ -4,6 +4,7 @@
 
 using System;
 using System.IO;
+using System.Linq;
 
 using Community.PowerToys.Run.Plugin.Snip.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -191,5 +192,96 @@ public sealed class FileNameTemplateTests
         Assert.IsTrue(WicWebPEncoder.IsWebP(webp));
         Assert.IsFalse(WicWebPEncoder.IsWebP([0x89, (byte)'P', (byte)'N', (byte)'G', 0, 0, 0, 0, 0, 0, 0, 0]));
         Assert.IsFalse(WicWebPEncoder.IsWebP([]));
+    }
+
+    [TestMethod]
+    public void ExpandClampsNegativeDimensionsAndFormatsSequenceBounds()
+    {
+        // Negative dimensions clamp to zero instead of leaking a '-' into
+        // the name; zero is a legitimate (if degenerate) size.
+        Assert.AreEqual("0x0", FileNameTemplate.Expand("{width}x{height}", Now, -5, 0));
+        Assert.AreEqual("0x0", FileNameTemplate.Expand("{width}x{height}", Now, 0, -1));
+
+        // Sequence 0, values wider than the pad width, and the widest
+        // supported pad (6 zeros) all format without truncation.
+        Assert.AreEqual("img-0", FileNameTemplate.Expand("img-{seq}", Now, 1, 1, sequence: 0));
+        Assert.AreEqual("img-000", FileNameTemplate.Expand("img-{seq:000}", Now, 1, 1, sequence: 0));
+        Assert.AreEqual("img-1234", FileNameTemplate.Expand("img-{seq:00}", Now, 1, 1, sequence: 1234));
+        Assert.AreEqual("img-7", FileNameTemplate.Expand("img-{seq:0}", Now, 1, 1, sequence: 7));
+        Assert.AreEqual("img-000007", FileNameTemplate.Expand("img-{seq:000000}", Now, 1, 1, sequence: 7));
+
+        // Seven zeros exceed the grammar: the placeholder stays literal,
+        // in lockstep with UsesSequence.
+        Assert.AreEqual("img-{seq:0000000}", FileNameTemplate.Expand("img-{seq:0000000}", Now, 1, 1, sequence: 7));
+    }
+
+    [TestMethod]
+    public void ExpandRepeatedAdjacentAndMixedCasePlaceholders()
+    {
+        Assert.AreEqual(
+            "2026122320261223042",
+            FileNameTemplate.Expand("{DATE}{date}{Ms}", Now, 1, 1));
+        Assert.AreEqual("19201080", FileNameTemplate.Expand("{width}{height}", Now, 1920, 1080));
+        Assert.AreEqual(
+            "shot_1_shot_1",
+            FileNameTemplate.Expand("  shot_{seq}_shot_{seq}  ", Now, 1, 1));
+    }
+
+    [TestMethod]
+    public void ExpandMidnightAndMillisecondPadding()
+    {
+        var midnight = new DateTime(2026, 1, 2, 0, 0, 0, 5);
+        Assert.AreEqual(
+            "20260102_000000_005",
+            FileNameTemplate.Expand("{datetime}_{ms}", midnight, 1, 1));
+        var lastMs = new DateTime(2026, 12, 31, 23, 59, 59, 999);
+        Assert.AreEqual(
+            "20261231_235959_999",
+            FileNameTemplate.Expand("{datetime}_{ms}", lastMs, 1, 1));
+    }
+
+    [TestMethod]
+    public void UsesSequenceDegenerateTemplates()
+    {
+        Assert.IsFalse(FileNameTemplate.UsesSequence(string.Empty));
+        Assert.IsFalse(FileNameTemplate.UsesSequence("   "));
+        Assert.IsTrue(FileNameTemplate.UsesSequence("{seq:0}"));
+        Assert.IsTrue(FileNameTemplate.UsesSequence("x{seq}y{seq:000}z"));
+        Assert.IsFalse(FileNameTemplate.UsesSequence("{seq:}"));
+        Assert.IsFalse(FileNameTemplate.UsesSequence("{seq:00 }"));
+    }
+
+    [TestMethod]
+    public void SanitizeBaseNameBoundaries()
+    {
+        Assert.AreEqual(string.Empty, FileNameTemplate.SanitizeBaseName(null));
+        Assert.AreEqual(string.Empty, FileNameTemplate.SanitizeBaseName("   "));
+        Assert.AreEqual(string.Empty, FileNameTemplate.SanitizeBaseName("..."));
+
+        // Interior control characters become underscores.
+        Assert.AreEqual("a_b_c", FileNameTemplate.SanitizeBaseName("a\tb\nc"));
+
+        // Only one trailing known extension is stripped.
+        Assert.AreEqual("name.png", FileNameTemplate.SanitizeBaseName("name.png.png"));
+        Assert.AreEqual("name.txt", FileNameTemplate.SanitizeBaseName("name.txt"));
+
+        // Reserved names: exact head match only, case-insensitive, and a
+        // trailing dot does not dodge the check.
+        Assert.AreEqual("_CON", FileNameTemplate.SanitizeBaseName("CON."));
+        Assert.AreEqual("_con.txt", FileNameTemplate.SanitizeBaseName("con.txt"));
+        Assert.AreEqual("_LPT9", FileNameTemplate.SanitizeBaseName("LPT9"));
+        Assert.AreEqual("COM0", FileNameTemplate.SanitizeBaseName("COM0"));
+        Assert.AreEqual("COM10", FileNameTemplate.SanitizeBaseName("COM10"));
+        Assert.AreEqual("auxiliary", FileNameTemplate.SanitizeBaseName("auxiliary"));
+        Assert.AreEqual("console", FileNameTemplate.SanitizeBaseName("console"));
+
+        // Exactly at the cap is untouched; a dot landing on the cap
+        // boundary is trimmed after truncation.
+        string exact = new string('a', FileNameTemplate.MaxBaseNameLength);
+        Assert.AreEqual(exact, FileNameTemplate.SanitizeBaseName(exact));
+        string dotted = FileNameTemplate.SanitizeBaseName(
+            new string('a', FileNameTemplate.MaxBaseNameLength - 1) + ".bbb");
+        Assert.AreEqual(FileNameTemplate.MaxBaseNameLength - 1, dotted.Length);
+        Assert.IsTrue(dotted.All(c => c == 'a'));
     }
 }

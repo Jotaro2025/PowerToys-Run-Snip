@@ -17,37 +17,6 @@ using Wox.Plugin.Logger;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
-/// <summary>One screenshot-history entry (metadata only; image bytes stay encrypted on disk).</summary>
-public sealed record ScreenshotHistoryEntry
-{
-    public required string Id { get; init; }
-
-    /// <summary>When the capture was confirmed/saved/copied (UTC).</summary>
-    public required DateTimeOffset CreatedUtc { get; init; }
-
-    public required int PixelWidth { get; init; }
-
-    public required int PixelHeight { get; init; }
-
-    /// <summary>Plaintext PNG size of the original image, in bytes.</summary>
-    public required long ByteSize { get; init; }
-
-    /// <summary>Plaintext PNG size of the thumbnail, in bytes.</summary>
-    public required long ThumbnailByteSize { get; init; }
-
-    /// <summary>
-    /// Where the image came from. New entries are always
-    /// <see cref="ImageEditOrigin.Capture"/> (only fresh captures are
-    /// recorded); entries written by older versions may carry the other
-    /// values and are still listed/reopenable.
-    /// </summary>
-    public required ImageEditOrigin Origin { get; init; }
-
-    /// <summary>Total bytes this entry counts against the history size cap.</summary>
-    [JsonIgnore]
-    public long TotalByteSize => ByteSize + ThumbnailByteSize;
-}
-
 /// <summary>
 /// Local screenshot history: the most recent captures made by this plugin,
 /// kept so a capture can be reopened, re-edited, copied, saved or pinned

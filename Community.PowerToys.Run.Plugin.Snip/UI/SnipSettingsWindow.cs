@@ -33,6 +33,7 @@ public sealed partial class SnipSettingsWindow : Window
     private readonly SnipSettings _target;
     private readonly SnipSettings _draft;
 
+    private readonly Dictionary<HotkeyAction, TextBox> _hotkeyBoxes = new();
     private TextBox _saveDir = null!;
     private TextBox _fileNameTemplate = null!;
     private TextBlock _fileNamePreview = null!;
@@ -52,7 +53,6 @@ public sealed partial class SnipSettingsWindow : Window
     private TextBox _delayMs = null!;
     private TextBox _scrollIntervalMs = null!;
     private TextBox _scrollMaxTiles = null!;
-    private readonly Dictionary<HotkeyAction, TextBox> _hotkeyBoxes = new();
     private TextBlock _hotkeyStatus = null!;
     private ComboBox _provider = null!;
     private TextBox _targetLang = null!;
@@ -443,8 +443,6 @@ public sealed partial class SnipSettingsWindow : Window
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
     }
-
-    private Border Card(params UIElement[] children) => _theme.CreateGroupCard(children);
 
     private Border SettingsCard(params UIElement[] children) => _theme.CreateSettingsCard(children);
 

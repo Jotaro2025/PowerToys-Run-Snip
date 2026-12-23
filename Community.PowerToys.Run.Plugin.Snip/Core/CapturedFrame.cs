@@ -147,11 +147,6 @@ public sealed class CapturedFrame : IDisposable
         return new LumaStats(min, max, count > 0 ? (double)sum / count : 0);
     }
 
-    /// <summary>
-    /// True when this frame still owns a GDI DIB (production capture path).
-    /// </summary>
-    internal bool OwnsNativeDib => Volatile.Read(ref _dib) != IntPtr.Zero;
-
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /// <summary>

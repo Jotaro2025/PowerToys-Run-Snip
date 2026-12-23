@@ -35,7 +35,6 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
     private Task? _disposeTask;
     private TaskCompletionSource? _drainedTcs;
     private volatile bool _disposed;
-    private volatile bool _retired;
     private int _activeCalls;
     private long _lastUsedUtcTicks = DateTime.UtcNow.Ticks;
 
@@ -53,12 +52,6 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
 
     /// <summary>True when one or more translations or prewarms are currently in flight.</summary>
     public bool IsBusy => Volatile.Read(ref _activeCalls) > 0;
-
-    /// <summary>
-    /// True when disposal timed out with calls still in flight: the instance
-    /// accepts no new work and its sessions are released once they drain.
-    /// </summary>
-    internal bool IsRetired => _retired;
 
     /// <summary>UTC time the last <see cref="TranslateAsync"/> call finished (or construction time).</summary>
     public DateTime LastUsedUtc => new(Interlocked.Read(ref _lastUsedUtcTicks), DateTimeKind.Utc);
@@ -165,10 +158,7 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         // Lease before creating the linked token: once leased, Dispose either
         // waits for this call or retires and defers teardown until it drains,
         // so _disposeCts/_service cannot be torn down underneath it.
-        if (!TryAcquireLease(onlyIfIdle: false))
-        {
-            throw new ObjectDisposedException(nameof(FirefoxNmtTranslator));
-        }
+        ObjectDisposedException.ThrowIf(!TryAcquireLease(onlyIfIdle: false), this);
 
         try
         {
@@ -633,7 +623,7 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
     private async Task DisposeCoreAsync(Task drained)
     {
         // Started under _disposeLock; yield so no teardown runs synchronously there.
-        await Task.Yield().ConfigureAwait(false);
+        await Task.Yield();
 
         // Bounded grace period for in-flight calls to observe cancellation.
         Task completed = await Task.WhenAny(drained, Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
@@ -641,11 +631,10 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
         {
             // Do NOT force-dispose: a native InferenceSession.Run may still be
             // executing and tearing the session down under it can crash the
-            // host process. Mark retired and finish teardown in the
-            // background once the reference count reaches zero.
-            _retired = true;
+            // host process. Finish teardown in the background once the
+            // reference count reaches zero.
             Log.Warn(
-                "Snip FirefoxNmt dispose timed out with calls still in flight; marking retired, sessions will be released when they drain.",
+                "Snip FirefoxNmt dispose timed out with calls still in flight; sessions will be released when they drain.",
                 typeof(FirefoxNmtTranslator));
             SafeFireAndForget.Run(() => DisposeWhenDrainedAsync(drained), "FirefoxNmtTranslator.DisposeWhenDrainedAsync", typeof(FirefoxNmtTranslator));
             return;

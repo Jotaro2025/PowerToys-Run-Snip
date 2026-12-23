@@ -31,11 +31,30 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 public sealed class ScreenshotHistoryWindow : Window
 {
     private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
-    private SnipSettings _settings;
-    private Action<string, string> _notify;
     private readonly StackPanel _list = new StackPanel();
     private readonly TextBlock _status = new TextBlock();
+
+    // Decoded thumbnails by entry id. Entries are immutable once recorded,
+    // so a thumbnail never changes under its id; refreshes (Loaded +
+    // Activated + re-activation can fire several in a row) reuse the decode
+    // instead of re-reading, decrypting, and decoding every thumbnail each
+    // time. Pruned to the listed ids on every refresh that rebuilds rows,
+    // so decrypted thumbnails are retained no longer than the rows that
+    // displayed them. Guarded by _thumbnailCacheGate (refresh work runs on
+    // the thread pool); decoding itself happens outside the lock.
+    private readonly Dictionary<string, BitmapSource?> _thumbnailCache = new(StringComparer.Ordinal);
+    private readonly object _thumbnailCacheGate = new();
+
+    private SnipSettings _settings;
+    private Action<string, string> _notify;
     private int _refreshGeneration;
+
+    // Signature of the rows currently displayed (entry ids in order +
+    // status inputs). Written on the UI thread when rows are applied, read
+    // on the thread pool to skip a rebuild when nothing changed; a stale
+    // read only costs a redundant refresh, never a missed one, because the
+    // generation guard still decides which refresh reaches the UI.
+    private string? _lastRefreshSignature;
 
     public ScreenshotHistoryWindow(SnipSettings settings, Action<string, string> notify)
     {
@@ -155,26 +174,48 @@ public sealed class ScreenshotHistoryWindow : Window
     private async Task RefreshAsync()
     {
         int generation = ++_refreshGeneration;
-        var rows = await Task.Run(() =>
+        var refresh = await Task.Run(() =>
         {
             var store = ScreenshotHistoryStore.Default;
+            var entries = store.List();
 
             // Settle the legacy history-default migration so the status
             // line reflects the resolved opt-in state, not a stale
-            // in-memory legacy default.
+            // in-memory legacy default. The already-listed entries answer
+            // the has-entries probe: store.Count would re-run the whole
+            // List() maintenance pass (index parse, file probes, orphan
+            // sweep) just to count them again.
             SnipSettingsPersister.MigrateLegacyHistoryDefault(
                 _settings,
-                () => store.Count > 0);
-            return store.List()
-                .Select(entry => (Entry: entry, Thumbnail: DecodeThumbnail(store.GetThumbnailPng(entry.Id))))
-                .ToList();
+                () => entries.Count > 0);
+
+            // Loaded, Activated, and re-activation each trigger a refresh;
+            // when the listed entries and the status inputs are unchanged,
+            // the displayed rows are already correct — skip re-decoding
+            // thumbnails and rebuilding every row.
+            string signature = BuildRefreshSignature(entries, _settings.HistoryEnabled, _settings.UiLanguage);
+            if (signature == _lastRefreshSignature)
+            {
+                return ((string Signature, List<(ScreenshotHistoryEntry Entry, BitmapSource? Thumbnail)> Rows)?)null;
+            }
+
+            var rows = new List<(ScreenshotHistoryEntry Entry, BitmapSource? Thumbnail)>(entries.Count);
+            foreach (var entry in entries)
+            {
+                rows.Add((entry, GetOrDecodeThumbnail(store, entry.Id)));
+            }
+
+            PruneThumbnailCache(entries);
+            return (signature, rows);
         }).ConfigureAwait(true);
 
-        if (generation != _refreshGeneration || !IsLoaded)
+        if (refresh == null || generation != _refreshGeneration || !IsLoaded)
         {
             return;
         }
 
+        var (appliedSignature, rows) = refresh.Value;
+        _lastRefreshSignature = appliedSignature;
         _list.Children.Clear();
         if (rows.Count == 0)
         {
@@ -403,6 +444,58 @@ public sealed class ScreenshotHistoryWindow : Window
             var (bitmap, _) = ImageFileLoader.DecodeBytes(png);
             return ((BitmapSource?)bitmap, bitmap == null ? null : png);
         });
+
+    /// <summary>
+    /// Identity of everything a refresh renders: entry ids in display order
+    /// (entry metadata and thumbnails are immutable per id), the opt-in
+    /// state behind the status line, and the language/culture behind the
+    /// row labels (UI language is a resource-culture override, not
+    /// <see cref="CultureInfo.CurrentCulture"/>).
+    /// </summary>
+    private static string BuildRefreshSignature(
+        IReadOnlyList<ScreenshotHistoryEntry> entries,
+        bool historyEnabled,
+        string uiLanguage)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{historyEnabled}|{uiLanguage}|{CultureInfo.CurrentCulture.Name}|{string.Join('|', entries.Select(e => e.Id))}");
+
+    private BitmapSource? GetOrDecodeThumbnail(ScreenshotHistoryStore store, string id)
+    {
+        lock (_thumbnailCacheGate)
+        {
+            if (_thumbnailCache.TryGetValue(id, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        var thumbnail = DecodeThumbnail(store.GetThumbnailPng(id));
+        lock (_thumbnailCacheGate)
+        {
+            _thumbnailCache[id] = thumbnail;
+        }
+
+        return thumbnail;
+    }
+
+    private void PruneThumbnailCache(IReadOnlyList<ScreenshotHistoryEntry> entries)
+    {
+        lock (_thumbnailCacheGate)
+        {
+            if (_thumbnailCache.Count <= entries.Count)
+            {
+                return;
+            }
+
+            var listed = new HashSet<string>(entries.Select(e => e.Id), StringComparer.Ordinal);
+            var stale = _thumbnailCache.Keys.Where(id => !listed.Contains(id)).ToList();
+            foreach (string id in stale)
+            {
+                _thumbnailCache.Remove(id);
+            }
+        }
+    }
 
     private static BitmapSource? DecodeThumbnail(byte[]? thumbnailPng)
     {

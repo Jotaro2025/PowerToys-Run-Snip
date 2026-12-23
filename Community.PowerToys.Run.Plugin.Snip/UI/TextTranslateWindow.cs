@@ -45,8 +45,8 @@ public sealed class TextTranslateWindow : Window
     // Snapshot handed in at construction; refreshed via UpdateSettings when
     // SnipController reuses this window, so it never reads the live
     // Main._settings while UpdateSettings rewrites it field-by-field.
-    private SnipSettings _settings;
     private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
+    private SnipSettings _settings;
     private ComboBox _sourceLang = null!;
     private ComboBox _targetLang = null!;
     private Button _swapBtn = null!;

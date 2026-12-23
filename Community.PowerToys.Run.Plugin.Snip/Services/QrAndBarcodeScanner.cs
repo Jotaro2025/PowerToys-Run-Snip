@@ -228,20 +228,6 @@ internal static partial class QrAndBarcodeScanner
         }
     }
 
-    /// <summary>Zeroes a binary-image rect (plus a small margin) so the next bbox scan skips it.</summary>
-    private static void ClearRect(Span<byte> binary, int width, RectInt box)
-    {
-        int margin = 2;
-        int y0 = Math.Max(0, box.Y - margin);
-        int y1 = Math.Min(binary.Length / Math.Max(1, width), box.Y + box.Height + margin);
-        int x0 = Math.Max(0, box.X - margin);
-        int x1 = Math.Min(width, box.X + box.Width + margin);
-        for (int y = y0; y < y1; y++)
-        {
-            binary.Slice((y * width) + x0, Math.Max(0, x1 - x0)).Clear();
-        }
-    }
-
     /// <summary>
     /// Checks whether <paramref name="text"/> is a valid <c>http://</c> or <c>https://</c> URL.
     /// </summary>

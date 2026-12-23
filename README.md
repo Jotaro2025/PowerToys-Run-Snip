@@ -9,7 +9,7 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 ## 目录
 
 - [致谢与来源](#致谢与来源) · [功能](#功能) · [系统要求](#系统要求) · [截图后端](#截图后端) · [安装](#安装) · [用法](#用法) · [设置](#设置)
-- [文字提取（OCR）](#文字提取ocr) · [翻译（图片翻译 / 文本翻译 / 本地 API）](#翻译图片翻译--文本翻译--本地-api) · [winget（草稿）](#winget草稿)
+- [文字提取（OCR）](#文字提取ocr) · [翻译（图片翻译 / 文本翻译 / 本地 API）](#翻译图片翻译--文本翻译--本地-api) · [已知限制](#已知限制) · [winget（草稿）](#winget草稿)
 - [构建、测试与本地部署](#构建测试与本地部署) · [发布打包](#发布打包) · [在 PowerToys 源码树内开发](#在-powertoys-源码树内开发) · [许可](#许可)
 
 ## 致谢与来源
@@ -151,6 +151,10 @@ PowerToys 设置 → PowerToys Run → Snip 的 **AdditionalOptions** 同样可�
 | 截屏后复制到剪贴板 | 默认开 |
 | 复制后通知 | 默认关；开启后截屏复制成功时弹 Run 通知 |
 | 区域截屏后自动保存 | 默认关 |
+| 保存文件名模板 | 留空保持 `snapshot_yyyyMMdd_HHmmss_fff`；占位符见上文「区域截屏编辑器」 |
+| JPEG 质量 | 默认 92 |
+| 文字标注背景（开关 / 颜色 / 不透明度） | 默认关；颜色默认 `#000000`，不透明度默认 55% |
+| 导出美化（开关 / 留白 / 圆角 / 阴影 / 背景色） | 默认关；留白默认 32px、圆角 12px、阴影默认开、背景默认 `#FFFFFF`（留空透明） |
 | 保留截图历史 | 默认关（手动开启）；仅新截取；最近 50 张 / 200 MB，DPAPI 加密存 LocalAppData，可在专用设置窗口关闭或清空 |
 | 截屏延迟（毫秒） | 默认 150，给 Run 隐藏窗口的时间；> 0 时显示倒计时浮层 |
 | 滚动截屏间隔 / 最大分片数 | 默认 200 ms / 200 片 |
@@ -235,6 +239,16 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
 
 安全机制：常量时间比对 Token（**只接受 `Authorization: Bearer <token>` 请求头，不要把 Token 放进 URL**——`?token=` 与路径 Token 不再被接受；Token 经 Windows DPAPI 加密保存）、Host 校验（防 DNS rebinding）、可选 Origin 白名单、请求体与文本数量/长度上限。完整协议见 [`docs/local-translation-api.md`](docs/local-translation-api.md)，最小浏览器扩展示例见 [`samples/browser-extension`](samples/browser-extension)。
 
+## 已知限制
+
+- **WebP 保存**：原生 Windows 无 WebP 编码器（微软 WebP 扩展仅解码），保存会明确报错并保留编辑会话；需自行安装第三方 WIC WebP 编码器后重试（见上文）。
+- **OCR 只有 PaddleOCR**：微信 OCR 与 Windows OCR 已移除，无引擎可选；旧设置中的 OCR 引擎项不再生效。
+- **截图历史**：默认关闭、仅记录新截取的确认/保存/复制图片；DPAPI 仅隔离其他 Windows 用户，以你的用户身份运行的程序仍可解密；超大截图（>100 MP 或单边 >32767 px）不记入历史。
+- **打开已有图片编辑**：滚动截屏 / GIF / 窗口吸附在此模式下禁用；超大图（>100 MP、单边 >32767 px 或文件 >200 MB）会拒绝打开，WebP 图片需系统 WIC 解码器。
+- **全局快捷键**：已被其他应用或 PowerToys 自身占用的组合无法提前检测，注册失败时通知且只影响该动作；不要占用 Run 内设置加速键 `Ctrl+Shift+S`。
+- **本地翻译 API**：Token 只接受 `Authorization: Bearer <token>` 请求头，不支持自定义请求头的客户端无法通过认证。
+- **多显示器空白区**：虚拟桌面中无显示器覆盖的区域截出来为黑色。
+
 ## winget（草稿）
 
 仓库内 [`winget/`](winget/) 提供 `Jotaro2025.PowerToysRunSnip` 清单草稿，指向 GitHub Release 的 `Snip-Setup-<ver>-{x64,arm64}.exe`。**上传安装包并填入真实 SHA256 后**再向 [winget-pkgs](https://github.com/microsoft/winget-pkgs) 提交；详见 [`winget/README.md`](winget/README.md)。
@@ -243,7 +257,7 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
 
 需要 .NET 10 SDK 和已安装的 PowerToys（引用其 `Wox.Plugin` 等）。CI / 无完整安装时可用仓库内 `build/PowerToysRefs` 作为 `-p:PowerToysInstallDir=...`（见 `.github/workflows/ci.yml`；该目录是 PowerToys 0.97.0 的编译期引用，来源/哈希及与运行时 ≥ 0.100 的关系见 [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md)）。
 
-三个工程均启用了 NuGet 锁文件（`RestorePackagesWithLockFile`）：首次 `dotnet restore` 会在各工程目录生成 `packages.lock.json`，请将其提交以固定传递依赖版本；提交后 CI 可再启用 `-p:RestoreLockedMode=true` 在依赖漂移时直接失败。
+三个工程均启用了 NuGet 锁文件（`RestorePackagesWithLockFile`），各工程目录下的 `packages.lock.json` 已提交入仓以固定传递依赖版本；增删/升级依赖后重新 `dotnet restore` 并一并提交更新后的锁文件。CI 目前未启用 `-p:RestoreLockedMode=true`，依赖漂移不会自动使构建失败。
 
 ```powershell
 dotnet build Community.PowerToys.Run.Plugin.Snip

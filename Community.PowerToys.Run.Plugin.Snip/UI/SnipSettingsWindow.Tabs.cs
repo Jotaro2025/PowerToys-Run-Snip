@@ -559,6 +559,7 @@ public sealed partial class SnipSettingsWindow
     private UIElement BuildHistoryRow()
     {
         var clear = SecondaryButton(Properties.Resources.settings_history_clear);
+
         // Clear/Count take the store's cross-process lock (bounded wait);
         // keep them off the UI thread so a slow peer cannot freeze settings.
         clear.Click += (_, _) =>
@@ -575,14 +576,14 @@ public sealed partial class SnipSettingsWindow
 
             SafeFireAndForget.Run(
             async () =>
-            {
-                bool cleared = await System.Threading.Tasks.Task.Run(
-                    () => ScreenshotHistoryStore.Default.Clear()).ConfigureAwait(true);
+                {
+                    bool cleared = await System.Threading.Tasks.Task.Run(
+                        () => ScreenshotHistoryStore.Default.Clear()).ConfigureAwait(true);
 
-                // Clear reports failure on cross-process lock timeout /
-                // index write error (nothing was deleted); the status
-                // must say so instead of claiming the history is gone.
-                UpdateHistoryStatus(cleared: cleared, clearFailed: !cleared);
+                    // Clear reports failure on cross-process lock timeout /
+                    // index write error (nothing was deleted); the status
+                    // must say so instead of claiming the history is gone.
+                    UpdateHistoryStatus(cleared: cleared, clearFailed: !cleared);
             },
             "SnipSettingsWindow.ClearHistory",
             typeof(SnipSettingsWindow));
@@ -766,7 +767,8 @@ public sealed partial class SnipSettingsWindow
         var unload = SecondaryButton(StripEnginePrefix(Properties.Resources.opt_tr_fnmt_unload_label, "Firefox NMT"));
         unload.Margin = new Thickness(0, 0, 0, 12);
         unload.HorizontalAlignment = HorizontalAlignment.Left;
-        unload.Click += (_, _) => SafeFireAndForget.Run(async () =>
+        unload.Click += (_, _) => SafeFireAndForget.Run(
+            async () =>
         {
             unload.IsEnabled = false;
             try
@@ -793,7 +795,9 @@ public sealed partial class SnipSettingsWindow
             {
                 unload.IsEnabled = true;
             }
-        }, "SnipSettingsWindow.UnloadFirefoxNmt", typeof(SnipSettingsWindow));
+            },
+            "SnipSettingsWindow.UnloadFirefoxNmt",
+            typeof(SnipSettingsWindow));
 
         return unload;
     }

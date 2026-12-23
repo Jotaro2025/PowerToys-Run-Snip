@@ -16,30 +16,6 @@ using Wox.Plugin.Logger;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
-/// <summary>
-/// Immutable snapshot of the settings the local API actually reads. The
-/// live <see cref="SnipSettings"/> is mutated field-by-field by
-/// UpdateSettings / the settings window on other threads, so holding it
-/// directly let an in-flight translation read a torn mix of old and new
-/// values. Apply() clones the settings first and derives every decision
-/// (snapshot, enabled, token, port, origins) from that single clone, then
-/// atomically swaps the snapshot in.
-/// </summary>
-internal sealed record LocalApiSettingsSnapshot(
-    TranslatorProvider Provider,
-    string FirefoxNmtModelDir,
-    string FirefoxNmtSourceLanguage,
-    bool FirefoxNmtOfflineMode,
-    string TargetLanguage)
-{
-    public static LocalApiSettingsSnapshot From(SnipSettings settings) => new(
-        settings.TranslatorProvider,
-        settings.FirefoxNmtModelDir ?? string.Empty,
-        settings.FirefoxNmtSourceLanguage ?? string.Empty,
-        settings.FirefoxNmtOfflineMode,
-        settings.TargetLanguage ?? string.Empty);
-}
-
 /// <summary>Lifecycle facade for the loopback translation API used by browser extensions.</summary>
 public static class LocalTranslationApi
 {
@@ -148,6 +124,7 @@ public static class LocalTranslationApi
 
         StopLocked();
         FirefoxNmtTranslatorCache.ConfigureIdleUnload(clone.FirefoxNmtIdleUnloadMinutes);
+
         // Production limits sized for a single local user / browser
         // extension: 300 requests/min (each up to 200 texts / 20k chars)
         // is far above page-translation bursts, while 8 concurrent
@@ -244,20 +221,23 @@ public static class LocalTranslationApi
             return;
         }
 
-        SafeFireAndForget.Run(() => Task.Run(() =>
-        {
-            try
+        SafeFireAndForget.Run(
+            () => Task.Run(() =>
             {
-                SnipSettingsPersister.Persist(
-                [
-                    SnipSettingsPersister.OptionPatch.Text("LocalApiToken", SecretProtector.Protect(token)),
-                ]);
-            }
-            catch (Exception ex)
-            {
-                Log.Warn($"Snip local API token persist failed: {ex.Message}", typeof(LocalTranslationApi));
-            }
-        }), "LocalTranslationApi.PersistToken", typeof(LocalTranslationApi));
+                try
+                {
+                    SnipSettingsPersister.Persist(
+                    [
+                        SnipSettingsPersister.OptionPatch.Text("LocalApiToken", SecretProtector.Protect(token)),
+                    ]);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"Snip local API token persist failed: {ex.Message}", typeof(LocalTranslationApi));
+                }
+            }),
+            "LocalTranslationApi.PersistToken",
+            typeof(LocalTranslationApi));
     }
 
     private static Task<IReadOnlyList<string>> TranslateWithLocalEngineAsync(

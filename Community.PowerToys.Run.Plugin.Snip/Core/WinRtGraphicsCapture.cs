@@ -178,37 +178,6 @@ internal static class WinRtGraphicsCapture
         return captured;
     }
 
-    /// <summary>
-    /// Capture a window-local physical-pixel rectangle from a top-level window.
-    /// </summary>
-    public static bool TryCaptureWindowRect(
-        IntPtr hwnd,
-        int localX,
-        int localY,
-        int width,
-        int height,
-        out CapturedFrame? frame)
-    {
-        frame = null;
-        if (hwnd == IntPtr.Zero || !IsSupported || width <= 0 || height <= 0)
-        {
-            return false;
-        }
-
-        HdrDisplayState state = HdrDisplayInfo.GetForWindow(hwnd);
-        return WinRtCaptureNative.TryCapture(
-            hwnd,
-            isWindow: true,
-            captureCursor: false,
-            cropX: localX,
-            cropY: localY,
-            cropWidth: width,
-            cropHeight: height,
-            state.WhiteScale,
-            state.NeedsToneMapping,
-            out frame);
-    }
-
     /// <summary>True when the monitor uses the scene-referred HDR composition path.</summary>
     internal static bool NeedsHdrToneMapping(IntPtr hMonitor)
         => GetStateForMonitor(hMonitor).NeedsToneMapping;

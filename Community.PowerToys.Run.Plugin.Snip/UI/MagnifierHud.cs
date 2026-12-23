@@ -46,6 +46,15 @@ internal sealed class MagnifierHud
     private byte _sampledG;
     private byte _sampledB;
 
+    // Last texts shown and the density they were measured at: mouse-move
+    // can fire repeatedly over the same pixel (high-polling mice), and
+    // re-setting identical Text / re-measuring the HUD each time forces a
+    // layout pass for no visual change. DesiredSize stays valid while the
+    // texts are unchanged, so positioning can reuse it.
+    private string? _lastCoordText;
+    private string? _lastColorText;
+    private double _lastMeasuredDpiScale = -1;
+
     /// <summary>True after at least one pixel was sampled (C/Shift+C precondition).</summary>
     public bool HasSampledPixel { get; private set; }
 
@@ -219,21 +228,39 @@ internal sealed class MagnifierHud
             _swatchBrush.Color = Color.FromRgb(_sampledR, _sampledG, _sampledB);
         }
 
+        string coordText;
         if (dragging)
         {
             int selW = Math.Max(1, (int)Math.Round(dragSelection.Width * dpiScale));
             int selH = Math.Max(1, (int)Math.Round(dragSelection.Height * dpiScale));
-            _coordText.Text = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{selW} × {selH}  ({px}, {py})");
+            coordText = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{selW} × {selH}  ({px}, {py})");
         }
         else
         {
-            _coordText.Text = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"({px}, {py})");
+            coordText = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"({px}, {py})");
         }
 
-        _colorText.Text = $"{PixelMagnifier.FormatHex(_sampledR, _sampledG, _sampledB)}  {PixelMagnifier.FormatRgb(_sampledR, _sampledG, _sampledB)}";
+        // One formatted string instead of FormatHex + FormatRgb + concat.
+        string colorText = string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"#{_sampledR:X2}{_sampledG:X2}{_sampledB:X2}  RGB({_sampledR}, {_sampledG}, {_sampledB})");
+
+        bool textChanged = coordText != _lastCoordText || colorText != _lastColorText;
+        if (textChanged)
+        {
+            _coordText.Text = coordText;
+            _colorText.Text = colorText;
+            _lastCoordText = coordText;
+            _lastColorText = colorText;
+        }
 
         _hud.Visibility = Visibility.Visible;
-        _hud.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        if (textChanged || _lastMeasuredDpiScale != dpiScale)
+        {
+            _hud.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _lastMeasuredDpiScale = dpiScale;
+        }
+
         var hudPos = PixelMagnifier.ComputeHudPosition(dipPoint, _hud.DesiredSize, monitorArea);
         Canvas.SetLeft(_hud, hudPos.X);
         Canvas.SetTop(_hud, hudPos.Y);
@@ -250,6 +277,10 @@ internal sealed class MagnifierHud
             ClipboardService.CopyText(value);
             _hintText.Foreground = new SolidColorBrush(Color.FromRgb(72, 210, 110));
             _hintText.Text = $"{Properties.Resources.ocr_copied}: {value}";
+
+            // The hint is part of the measured HUD; force a re-measure on
+            // the next update even if coord/color texts are unchanged.
+            _lastCoordText = null;
         }
         catch (Exception ex)
         {

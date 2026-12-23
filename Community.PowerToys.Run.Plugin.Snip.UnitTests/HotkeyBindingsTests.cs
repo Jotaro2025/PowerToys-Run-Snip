@@ -2,6 +2,7 @@
 // The Microsoft Corporation licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for more information.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -165,5 +166,178 @@ public sealed class HotkeyBindingsTests
         Assert.IsFalse(HotkeyBindings.AreEqual(null, Bindings()));
         Assert.IsFalse(HotkeyBindings.AreEqual(Bindings(), null));
         Assert.IsTrue(HotkeyBindings.AreEqual(null, null));
+    }
+
+    [TestMethod]
+    public void ValidateNullThrows()
+    {
+        _ = Assert.ThrowsExactly<ArgumentNullException>(() => HotkeyBindings.Validate(null));
+    }
+
+    [TestMethod]
+    public void ValidateSparseWhitespaceAndNullValuesAreDisabled()
+    {
+        // Missing entries, whitespace-only and null values all mean
+        // "disabled" and never produce errors or duplicates.
+        var sparse = new Dictionary<HotkeyAction, string>
+        {
+            [HotkeyAction.Region] = "   ",
+            [HotkeyAction.History] = null,
+            [HotkeyAction.ClipboardEdit] = "  ",
+        };
+        Assert.AreEqual(0, HotkeyBindings.Validate(sparse).Count);
+        Assert.AreEqual(0, HotkeyBindings.Validate(new Dictionary<HotkeyAction, string>()).Count);
+    }
+
+    [TestMethod]
+    public void ValidateTripleDuplicateReportsEachLaterActionAgainstFirst()
+    {
+        var errors = HotkeyBindings.Validate(Bindings(
+            (HotkeyAction.Region, "Ctrl+Shift+S"),
+            (HotkeyAction.History, "Ctrl+Shift+S"),
+            (HotkeyAction.ClipboardEdit, "control+shift+s")));
+        Assert.AreEqual(2, errors.Count);
+        CollectionAssert.AreEqual(
+            new[] { HotkeyAction.History, HotkeyAction.ClipboardEdit },
+            errors.Select(e => e.Action).ToArray());
+        Assert.IsTrue(errors.All(e =>
+            e.Kind == HotkeyBindingErrorKind.Duplicate
+            && e.OtherAction == HotkeyAction.Region
+            && e.Hotkey == "Ctrl+Shift+S"));
+    }
+
+    [TestMethod]
+    public void ValidateInvalidDoesNotClaimCombinationAndUnknownKeysIgnored()
+    {
+        // The invalid Region binding must not claim anything: History is
+        // the first valid claimant, ClipboardEdit duplicates it.
+        var bindings = Bindings(
+            (HotkeyAction.Region, "Ctrl+NoSuchKey"),
+            (HotkeyAction.History, "Ctrl+Alt+H"),
+            (HotkeyAction.ClipboardEdit, "Ctrl+Alt+H"));
+        bindings[(HotkeyAction)999] = "not a hotkey at all";
+        var errors = HotkeyBindings.Validate(bindings);
+        Assert.AreEqual(2, errors.Count);
+        Assert.AreEqual(HotkeyAction.Region, errors[0].Action);
+        Assert.AreEqual(HotkeyBindingErrorKind.InvalidFormat, errors[0].Kind);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(errors[0].Detail));
+        Assert.AreEqual(HotkeyAction.ClipboardEdit, errors[1].Action);
+        Assert.AreEqual(HotkeyBindingErrorKind.Duplicate, errors[1].Kind);
+        Assert.AreEqual(HotkeyAction.History, errors[1].OtherAction);
+    }
+
+    [TestMethod]
+    public void AreEqualWhitespaceNullInvalidAndUnknownKeys()
+    {
+        var sparse = new Dictionary<HotkeyAction, string>
+        {
+            [HotkeyAction.Region] = "   ",
+            [HotkeyAction.History] = null,
+        };
+        Assert.IsTrue(HotkeyBindings.AreEqual(sparse, Bindings()));
+
+        // Unknown action keys are outside the registered set and ignored.
+        var withUnknown = Bindings();
+        withUnknown[(HotkeyAction)999] = "Ctrl+Shift+S";
+        Assert.IsTrue(HotkeyBindings.AreEqual(withUnknown, Bindings()));
+
+        // Invalid bindings compare by trimmed literal text (Normalize
+        // cannot canonicalize them), so padding is not a change but a
+        // different invalid string is.
+        Assert.IsTrue(HotkeyBindings.AreEqual(
+            Bindings((HotkeyAction.Region, "garbage")),
+            Bindings((HotkeyAction.Region, "  garbage  "))));
+        Assert.IsFalse(HotkeyBindings.AreEqual(
+            Bindings((HotkeyAction.Region, "garbage")),
+            Bindings((HotkeyAction.Region, "other"))));
+    }
+
+    [TestMethod]
+    public void GetSetUnknownActionFallsBackToRegionAndNullsAreEmpty()
+    {
+        var settings = new SnipSettings();
+        HotkeyBindings.Set(settings, (HotkeyAction)999, "Ctrl+Shift+S");
+        Assert.AreEqual("Ctrl+Shift+S", settings.GlobalHotkey);
+        Assert.AreEqual("Ctrl+Shift+S", HotkeyBindings.Get(settings, (HotkeyAction)999));
+
+        HotkeyBindings.Set(settings, HotkeyAction.Region, null);
+        Assert.AreEqual(string.Empty, settings.GlobalHotkey);
+
+        settings.HistoryHotkey = null;
+        Assert.AreEqual(string.Empty, HotkeyBindings.Get(settings, HotkeyAction.History));
+
+        _ = Assert.ThrowsExactly<ArgumentNullException>(
+            () => HotkeyBindings.Get(null, HotkeyAction.Region));
+        _ = Assert.ThrowsExactly<ArgumentNullException>(
+            () => HotkeyBindings.Set(null, HotkeyAction.Region, "Ctrl+S"));
+        _ = Assert.ThrowsExactly<ArgumentNullException>(
+            () => HotkeyBindings.FromSettings(null));
+    }
+
+    [TestMethod]
+    public void OptionKeysAndLabelsCoverEveryAction()
+    {
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "GlobalHotkey",
+                "FullScreenHotkey",
+                "WindowHotkey",
+                "HistoryHotkey",
+                "ClipboardHotkey",
+                "RepeatSelectionHotkey",
+            },
+            HotkeyBindings.All.Select(HotkeyBindings.OptionKey).ToArray());
+        Assert.AreEqual("GlobalHotkey", HotkeyBindings.OptionKey((HotkeyAction)999));
+
+        var labels = HotkeyBindings.All.Select(HotkeyBindings.Label).ToList();
+        Assert.IsTrue(labels.All(l => !string.IsNullOrWhiteSpace(l)));
+        Assert.AreEqual(labels.Count, labels.Distinct().Count());
+        Assert.AreEqual(
+            HotkeyBindings.Label(HotkeyAction.Region),
+            HotkeyBindings.Label((HotkeyAction)999));
+
+        var snapshot = HotkeyBindings.FromSettings(new SnipSettings());
+        Assert.AreEqual(HotkeyBindings.All.Count, snapshot.Count);
+        Assert.IsTrue(HotkeyBindings.All.All(snapshot.ContainsKey));
+    }
+
+    [TestMethod]
+    public void DescribeFormatsDuplicateAndInvalidErrors()
+    {
+        string duplicate = HotkeyBindings.Describe(new HotkeyBindingError(
+            HotkeyAction.History,
+            HotkeyBindingErrorKind.Duplicate,
+            OtherAction: HotkeyAction.Region,
+            Hotkey: "Ctrl+Shift+S"));
+        StringAssert.Contains(duplicate, HotkeyBindings.Label(HotkeyAction.History));
+        StringAssert.Contains(duplicate, HotkeyBindings.Label(HotkeyAction.Region));
+        StringAssert.Contains(duplicate, "Ctrl+Shift+S");
+        Assert.IsFalse(duplicate.Contains("{0}"));
+
+        // A duplicate without OtherAction describes the action against
+        // itself rather than leaving a placeholder behind.
+        string selfDuplicate = HotkeyBindings.Describe(new HotkeyBindingError(
+            HotkeyAction.History,
+            HotkeyBindingErrorKind.Duplicate,
+            Hotkey: "Ctrl+Alt+H"));
+        StringAssert.Contains(selfDuplicate, "Ctrl+Alt+H");
+        Assert.IsFalse(selfDuplicate.Contains("{1}"));
+
+        string invalid = HotkeyBindings.Describe(new HotkeyBindingError(
+            HotkeyAction.Region,
+            HotkeyBindingErrorKind.InvalidFormat,
+            Detail: "boom"));
+        StringAssert.Contains(invalid, HotkeyBindings.Label(HotkeyAction.Region));
+        StringAssert.Contains(invalid, "boom");
+
+        string invalidNoDetail = HotkeyBindings.Describe(new HotkeyBindingError(
+            HotkeyAction.Region,
+            HotkeyBindingErrorKind.InvalidFormat,
+            Detail: "  "));
+        StringAssert.Contains(invalidNoDetail, HotkeyBindings.Label(HotkeyAction.Region));
+        Assert.IsFalse(invalidNoDetail.Contains("{1}"));
+
+        _ = Assert.ThrowsExactly<ArgumentNullException>(() => HotkeyBindings.Describe(null));
     }
 }

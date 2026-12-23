@@ -757,6 +757,149 @@ public class ScreenshotHistoryStoreTests
         return path;
     }
 
+    [TestMethod]
+    public void SelectEvictionsExactAndDegenerateCaps()
+    {
+        // Empty input and a single over-cap entry evict nothing: the
+        // last remaining entry is never evicted by this policy.
+        Assert.HasCount(
+            0,
+            ScreenshotHistoryStore.SelectEvictions(
+                new List<ScreenshotHistoryEntry>(), maxEntries: 50, maxTotalBytes: 100).ToList());
+        Assert.HasCount(
+            0,
+            ScreenshotHistoryStore.SelectEvictions(
+                new List<ScreenshotHistoryEntry> { MakeEntry("huge", 10_000) },
+                maxEntries: 50,
+                maxTotalBytes: 100).ToList());
+
+        var entries = new List<ScreenshotHistoryEntry>
+        {
+            MakeEntry("a", byteSize: 50),
+            MakeEntry("b", byteSize: 50),
+            MakeEntry("c", byteSize: 50),
+        };
+
+        // Exactly at both caps: nothing to evict.
+        Assert.HasCount(
+            0,
+            ScreenshotHistoryStore.SelectEvictions(entries, maxEntries: 3, maxTotalBytes: 150).ToList());
+
+        // A count cap of zero (or negative) still keeps the newest entry.
+        CollectionAssert.AreEqual(
+            new[] { "a", "b" },
+            ScreenshotHistoryStore.SelectEvictions(entries, maxEntries: 0, maxTotalBytes: long.MaxValue).ToArray());
+        CollectionAssert.AreEqual(
+            new[] { "a", "b" },
+            ScreenshotHistoryStore.SelectEvictions(entries, maxEntries: -5, maxTotalBytes: long.MaxValue).ToArray());
+
+        // A zero byte cap evicts everything except the newest.
+        CollectionAssert.AreEqual(
+            new[] { "a", "b" },
+            ScreenshotHistoryStore.SelectEvictions(entries, maxEntries: 50, maxTotalBytes: 0).ToArray());
+
+        // A protected id that matches nothing changes nothing.
+        CollectionAssert.AreEqual(
+            new[] { "a" },
+            ScreenshotHistoryStore.SelectEvictions(
+                entries, maxEntries: 50, maxTotalBytes: 100, protectedId: "missing").ToArray());
+    }
+
+    [TestMethod]
+    public void SelectEvictionsNegativeEffectiveSizesCountAsZero()
+    {
+        var entries = new List<ScreenshotHistoryEntry>
+        {
+            MakeEntry("a", byteSize: 1),
+            MakeEntry("b", byteSize: 1),
+            MakeEntry("c", byteSize: 1),
+        };
+
+        // All-negative effective sizes sum to zero: within any cap.
+        Assert.HasCount(
+            0,
+            ScreenshotHistoryStore.SelectEvictions(
+                entries, maxEntries: 50, maxTotalBytes: 0, protectedId: null, _ => -100).ToList());
+
+        // A negative size neither offsets the others nor refunds bytes
+        // when its entry is evicted.
+        var sizes = new Dictionary<string, long> { ["a"] = -50, ["b"] = 60, ["c"] = 60 };
+        CollectionAssert.AreEqual(
+            new[] { "a", "b" },
+            ScreenshotHistoryStore.SelectEvictions(
+                entries, maxEntries: 50, maxTotalBytes: 100, protectedId: null, e => sizes[e.Id]).ToArray());
+    }
+
+    [TestMethod]
+    public void SelectEvictionsCountsThumbnailBytesAndValidatesArguments()
+    {
+        var entries = new List<ScreenshotHistoryEntry>
+        {
+            MakeEntry("a", byteSize: 60) with { ThumbnailByteSize = 60 },
+            MakeEntry("b", byteSize: 60) with { ThumbnailByteSize = 60 },
+        };
+        Assert.AreEqual(120, entries[0].TotalByteSize);
+
+        // 240 total against a 200 cap: the thumbnail bytes count too.
+        CollectionAssert.AreEqual(
+            new[] { "a" },
+            ScreenshotHistoryStore.SelectEvictions(entries, maxEntries: 50, maxTotalBytes: 200).ToArray());
+
+        _ = Assert.ThrowsExactly<ArgumentNullException>(
+            () => ScreenshotHistoryStore.SelectEvictions(null, maxEntries: 1, maxTotalBytes: 1));
+        _ = Assert.ThrowsExactly<ArgumentNullException>(
+            () => ScreenshotHistoryStore.SelectEvictions(
+                entries, maxEntries: 1, maxTotalBytes: 1, protectedId: null, effectiveByteSize: null));
+    }
+
+    [TestMethod]
+    public void IsValidIdBoundaries()
+    {
+        Assert.IsTrue(ScreenshotHistoryStore.IsValidId(new string('0', 32)));
+        Assert.IsTrue(ScreenshotHistoryStore.IsValidId("0123456789abcdef0123456789abcdef"));
+
+        // Generated ids are lowercase "N" GUIDs: uppercase hex, wrong
+        // lengths and non-hex characters are all rejected.
+        Assert.IsFalse(ScreenshotHistoryStore.IsValidId("0123456789ABCDEF0123456789ABCDEF"));
+        Assert.IsFalse(ScreenshotHistoryStore.IsValidId(new string('a', 31)));
+        Assert.IsFalse(ScreenshotHistoryStore.IsValidId(new string('a', 33)));
+        Assert.IsFalse(ScreenshotHistoryStore.IsValidId(new string('g', 32)));
+        Assert.IsFalse(ScreenshotHistoryStore.IsValidId(string.Empty));
+        Assert.IsFalse(ScreenshotHistoryStore.IsValidId(" " + new string('a', 31)));
+    }
+
+    [TestMethod]
+    public void PixelLimitAndOriginBoundaries()
+    {
+        Assert.IsTrue(ScreenshotHistoryStore.IsWithinPixelLimits(ImageFileLoader.MaxImageEdge, 1));
+        Assert.IsTrue(ScreenshotHistoryStore.IsWithinPixelLimits(10000, 10000));
+        Assert.IsFalse(ScreenshotHistoryStore.IsWithinPixelLimits(10001, 10000));
+        Assert.IsFalse(ScreenshotHistoryStore.IsWithinPixelLimits(0, 10));
+        Assert.IsFalse(ScreenshotHistoryStore.IsWithinPixelLimits(10, -1));
+        Assert.IsFalse(ScreenshotHistoryStore.IsRecordableOrigin((ImageEditOrigin)999));
+    }
+
+    [TestMethod]
+    public void ConstructorRejectsInvalidArguments()
+    {
+        _ = Assert.ThrowsExactly<ArgumentNullException>(() => new ScreenshotHistoryStore(null));
+        _ = Assert.ThrowsExactly<ArgumentException>(() => new ScreenshotHistoryStore("   "));
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(
+            () => new ScreenshotHistoryStore(_directory, TimeSpan.FromSeconds(1), maxTotalBytes: 0));
+        _ = Assert.ThrowsExactly<ArgumentOutOfRangeException>(
+            () => new ScreenshotHistoryStore(_directory, TimeSpan.FromSeconds(1), maxTotalBytes: -1));
+    }
+
+    [TestMethod]
+    public void IndexContainsLegacyFingerprintBoundaries()
+    {
+        Assert.IsTrue(ScreenshotHistoryStore.IndexContainsLegacyFingerprint("{\"SHA256\":\"abc\"}"));
+        Assert.IsTrue(ScreenshotHistoryStore.IndexContainsLegacyFingerprint("xsha256y"));
+        Assert.IsFalse(ScreenshotHistoryStore.IndexContainsLegacyFingerprint(string.Empty));
+        Assert.IsFalse(ScreenshotHistoryStore.IndexContainsLegacyFingerprint("{\"Sha25\":\"abc\"}"));
+        Assert.IsFalse(ScreenshotHistoryStore.IndexContainsLegacyFingerprint("{\"Sha_256\":\"abc\"}"));
+    }
+
     private static ScreenshotHistoryEntry MakeEntry(string id, long byteSize) => new ScreenshotHistoryEntry
     {
         Id = id,
