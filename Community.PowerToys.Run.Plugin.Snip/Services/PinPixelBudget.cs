@@ -70,20 +70,17 @@ internal sealed class PinPixelBudget
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pixels);
         lock (_lock)
         {
-            if (_pixelsById.TryGetValue(id, out long previous))
+            if (_pixelsById.ContainsKey(id))
             {
-                _totalPixels -= previous;
                 _order.Remove(id);
             }
 
             _pixelsById[id] = pixels;
             _order.Add(id);
 
-            // Saturating: a near-long.MaxValue pixel count must read as
-            // over budget (evict everything else), not wrap negative.
-            _totalPixels = pixels > long.MaxValue - _totalPixels
-                ? long.MaxValue
-                : _totalPixels + pixels;
+            // Recompute saturating sum instead of subtracting from a saturated
+            // total (which would drift below long.MaxValue or underflow).
+            RecomputeTotalPixelsLocked();
 
             var evicted = new List<long>();
             while (_totalPixels > _maxTotalPixels && _order.Count > 1)
@@ -95,8 +92,8 @@ internal sealed class PinPixelBudget
                 }
 
                 _order.RemoveAt(0);
-                _totalPixels -= _pixelsById[oldest];
                 _pixelsById.Remove(oldest);
+                RecomputeTotalPixelsLocked();
                 evicted.Add(oldest);
             }
 
@@ -109,12 +106,22 @@ internal sealed class PinPixelBudget
     {
         lock (_lock)
         {
-            if (_pixelsById.TryGetValue(id, out long pixels))
+            if (_pixelsById.Remove(id))
             {
-                _pixelsById.Remove(id);
                 _order.Remove(id);
-                _totalPixels -= pixels;
+                RecomputeTotalPixelsLocked();
             }
         }
+    }
+
+    private void RecomputeTotalPixelsLocked()
+    {
+        long total = 0;
+        foreach (long value in _pixelsById.Values)
+        {
+            total = value > long.MaxValue - total ? long.MaxValue : total + value;
+        }
+
+        _totalPixels = total;
     }
 }

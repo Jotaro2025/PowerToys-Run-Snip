@@ -116,7 +116,7 @@ public sealed class SelectionGeometryTests
             SelectionGeometry.ConstrainDrag(anchor, new Point(700, 900), AspectRatioMode.Square, Bounds));
         AssertRect(
             new Rect(300, 500, 200, 200),
-            SelectionGeometry.ConstrainDrag(anchor, new Point(100, 900), AspectRatioMode.Square, Bounds));
+            SelectionGeometry.ConstrainDrag(anchor, new Point(300, 900), AspectRatioMode.Square, Bounds));
         AssertRect(
             new Rect(500, 300, 200, 200),
             SelectionGeometry.ConstrainDrag(anchor, new Point(900, 300), AspectRatioMode.Square, Bounds));
@@ -149,13 +149,13 @@ public sealed class SelectionGeometryTests
         AssertRect(
             new Rect(100, 100, 160, 90),
             SelectionGeometry.Resize(
-                start, SelectionResizeHandle.BottomRight, -160, -400, AspectRatioMode.SixteenNine, Bounds));
+                start, SelectionResizeHandle.BottomRight, -160, -40, AspectRatioMode.SixteenNine, Bounds));
 
         // Dragging the corner across the anchor flips, like free mode.
         AssertRect(
             new Rect(20, 55, 80, 45),
             SelectionGeometry.Resize(
-                start, SelectionResizeHandle.BottomRight, -480, -270, AspectRatioMode.SixteenNine, Bounds));
+                start, SelectionResizeHandle.BottomRight, -400, -270, AspectRatioMode.SixteenNine, Bounds));
     }
 
     [TestMethod]

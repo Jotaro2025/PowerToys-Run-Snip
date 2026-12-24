@@ -202,7 +202,7 @@ public class TranslationMemoryTests
         {
             new
             {
-                Key = key.Length + "|" + key + "|简体中文|hello",
+                Key = key.Length + "|" + key + "|" + "简体中文".Length + "|简体中文|hello",
                 Value = "你好",
                 LastUsedUtcTicks = now,
             },
@@ -227,7 +227,7 @@ public class TranslationMemoryTests
         {
             new
             {
-                Key = key.Length + "|" + key + "|简体中文|old",
+                Key = key.Length + "|" + key + "|" + "简体中文".Length + "|简体中文|old",
                 Value = "旧",
                 LastUsedUtcTicks = stale,
             },
@@ -244,7 +244,7 @@ public class TranslationMemoryTests
     {
         string key = TranslationMemory.BuildProviderKey(_settings);
         long now = DateTime.UtcNow.Ticks;
-        string composite = key.Length + "|" + key + "|简体中文|hello";
+        string composite = key.Length + "|" + key + "|" + "简体中文".Length + "|简体中文|hello";
         string legacyKey = "sha256:" + Convert.ToHexStringLower(
             SHA256.HashData(Encoding.UTF8.GetBytes(composite)));
         var legacy = new[]
@@ -281,7 +281,7 @@ public class TranslationMemoryTests
         {
             new
             {
-                Key = key.Length + "|" + key + "|简体中文|hello",
+                Key = key.Length + "|" + key + "|" + "简体中文".Length + "|简体中文|hello",
                 Value = "你好",
                 LastUsedUtcTicks = now,
             },

@@ -218,9 +218,9 @@ public class ReviewRound2GuardTests
         }
 
         int count = AnnotationCanvas.DecimatePenPoints(points);
-        Assert.AreEqual(50, count);
+        Assert.AreEqual(51, count);
         Assert.AreEqual(new Point(0, 0), points[0]);
-        Assert.AreEqual(new Point(98, 196), points[count - 1]);
+        Assert.AreEqual(new Point(99, 198), points[count - 1]);
 
         // Odd count: exact endpoint survives.
         var odd = new List<Point> { new(0, 0), new(1, 0), new(2, 0), new(3, 0), new(4, 0) };

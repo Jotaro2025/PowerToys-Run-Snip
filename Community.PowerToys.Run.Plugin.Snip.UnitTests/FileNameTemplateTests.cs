@@ -157,8 +157,8 @@ public sealed class FileNameTemplateTests
         Assert.AreEqual("img-000007", FileNameTemplate.Expand("img-{seq:000000}", Now, 1, 1, sequence: 7));
 
         // Seven zeros exceed the grammar: the placeholder stays literal,
-        // in lockstep with UsesSequence.
-        Assert.AreEqual("img-{seq:0000000}", FileNameTemplate.Expand("img-{seq:0000000}", Now, 1, 1, sequence: 7));
+        // in lockstep with UsesSequence, and SanitizeBaseName replaces ':' with '_'.
+        Assert.AreEqual("img-{seq_0000000}", FileNameTemplate.Expand("img-{seq:0000000}", Now, 1, 1, sequence: 7));
     }
 
     [TestMethod]

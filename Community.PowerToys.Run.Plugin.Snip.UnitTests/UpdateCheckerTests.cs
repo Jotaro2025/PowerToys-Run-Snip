@@ -14,9 +14,11 @@ public class UpdateCheckerTests
     public void TryParseVersionStripsVAndPrerelease()
     {
         Assert.IsTrue(UpdateChecker.TryParseVersion("v1.4.0", out var a));
-        Assert.AreEqual(new System.Version(1, 4, 0), a);
+        Assert.AreEqual(new System.Version(1, 4, 0, 0), a);
         Assert.IsTrue(UpdateChecker.TryParseVersion("1.4.1-beta", out var b));
-        Assert.AreEqual(new System.Version(1, 4, 1), b);
+        Assert.AreEqual(new System.Version(1, 4, 1, 0), b);
+        Assert.IsTrue(UpdateChecker.TryParseVersion("v1.8", out var c));
+        Assert.AreEqual(new System.Version(1, 8, 0, 0), c);
         Assert.IsFalse(UpdateChecker.TryParseVersion("", out _));
     }
 

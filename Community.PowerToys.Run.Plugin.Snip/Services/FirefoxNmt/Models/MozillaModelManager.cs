@@ -250,10 +250,10 @@ public sealed class MozillaModelManager : IDisposable
                     File.Move(tmp, cachePath, overwrite: true);
                     break;
                 }
-                catch (IOException) when (attempt < 4)
+                catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 8)
                 {
                     // Another fetcher is replacing the cache right now;
-                    // both payloads are equivalent, so just retry briefly.
+                    // on Windows overwrite-move can surface as UnauthorizedAccessException.
                     await Task.Delay(50, ct).ConfigureAwait(false);
                 }
             }

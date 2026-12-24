@@ -408,6 +408,14 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
 
             try
             {
+                client.Client.Shutdown(SocketShutdown.Send);
+            }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+            {
+            }
+
+            try
+            {
                 client.Dispose();
             }
             catch (ObjectDisposedException)
@@ -454,6 +462,7 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         // POSTs are limited below; concurrency bounds the rest).
         if (!IsAuthorized(headers) && !TryAcquireUnauthenticatedRateLimit())
         {
+            await DrainSmallBodyBeforeCloseAsync(headers, bodyPrefix, stream, cancellationToken).ConfigureAwait(false);
             await WriteJsonAsync(stream, 429, "Too Many Requests", "{\"error\":\"rate limit exceeded\"}", allowOrigin, cancellationToken, keepAlive: false, retryAfterSeconds: 60).ConfigureAwait(false);
             return (false, []);
         }
@@ -462,12 +471,14 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         {
             // Explicit allowlist configured: foreign origins are refused
             // outright, not merely denied CORS headers.
+            await DrainSmallBodyBeforeCloseAsync(headers, bodyPrefix, stream, cancellationToken).ConfigureAwait(false);
             await WriteJsonAsync(stream, 403, "Forbidden", "{\"error\":\"origin not allowed\"}", null, cancellationToken, keepAlive: false).ConfigureAwait(false);
             return (false, []);
         }
 
         if (!IsAllowedHost(headers))
         {
+            await DrainSmallBodyBeforeCloseAsync(headers, bodyPrefix, stream, cancellationToken).ConfigureAwait(false);
             await WriteJsonAsync(stream, 400, "Bad Request", "{\"error\":\"invalid host\"}", allowOrigin, cancellationToken, keepAlive: false).ConfigureAwait(false);
             return (false, []);
         }
@@ -496,6 +507,7 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         bool deeplxTokenPath = IsDeeplxTokenPath(path);
         if (!IsAuthorized(headers))
         {
+            await DrainSmallBodyBeforeCloseAsync(headers, bodyPrefix, stream, cancellationToken).ConfigureAwait(false);
             await WriteJsonAsync(stream, 401, "Unauthorized", "{\"error\":\"missing or invalid bearer token\"}", allowOrigin, cancellationToken, keepAlive: false).ConfigureAwait(false);
             return (false, []);
         }
@@ -532,6 +544,7 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
 
         if (!string.Equals(method, "POST", StringComparison.Ordinal) || !IsSupportedPostPath(path, deeplxTokenPath))
         {
+            await DrainSmallBodyBeforeCloseAsync(headers, bodyPrefix, stream, cancellationToken).ConfigureAwait(false);
             await WriteJsonAsync(stream, 404, "Not Found", "{\"error\":\"not found\"}", allowOrigin, cancellationToken, keepAlive: false).ConfigureAwait(false);
             return (false, []);
         }
@@ -792,6 +805,31 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             || (headers.TryGetValue("content-length", out var length)
                 && int.TryParse(length, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsed)
                 && parsed > 0);
+
+    private static async Task DrainSmallBodyBeforeCloseAsync(
+        IReadOnlyDictionary<string, string> headers,
+        byte[] bodyPrefix,
+        NetworkStream stream,
+        CancellationToken cancellationToken)
+    {
+        if (!headers.TryGetValue("content-length", out var lenText)
+            || !int.TryParse(lenText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int contentLength)
+            || contentLength <= 0
+            || contentLength > 65536)
+        {
+            return;
+        }
+
+        using var drainCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        drainCts.CancelAfter(500);
+        try
+        {
+            await new RequestBodyReader(bodyPrefix, stream).ReadExactAsync(contentLength, drainCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or IOException)
+        {
+        }
+    }
 
     /// <summary>
     /// Header-only authentication. Tokens in the query string

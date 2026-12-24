@@ -440,7 +440,7 @@ public static class ImageFileLoader
             return SimdImageCodec.DecodeToEditorBitmap(bytes);
         }
         catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException
-            or InvalidDataException or OverflowException or IndexOutOfRangeException)
+            or InvalidDataException or FormatException or OverflowException or IndexOutOfRangeException)
         {
             // InvalidDataException is the codec's corrupt-data signal; without
             // it here the WIC fallback below would never run.
@@ -478,7 +478,7 @@ public static class ImageFileLoader
             return oriented.CanFreeze ? Freeze(oriented) : Freeze(ToEditorBitmap(oriented));
         }
         catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArgumentException
-            or InvalidDataException or OverflowException or IndexOutOfRangeException)
+            or InvalidDataException or FormatException or OverflowException or IndexOutOfRangeException)
         {
             // Includes "no WIC codec for this container" and corrupt files.
             Log.Warn($"Snip image decode (WIC) failed: {ex.Message}", typeof(ImageFileLoader));
