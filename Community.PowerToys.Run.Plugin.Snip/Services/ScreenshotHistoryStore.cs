@@ -580,7 +580,7 @@ public sealed class ScreenshotHistoryStore
                     string quarantine = Path.Combine(_directory, QuarantineDirectoryName);
                     if (Directory.Exists(quarantine))
                     {
-                        Directory.Delete(quarantine, recursive: true);
+                        SafeDirectoryDelete.DeleteRecursive(quarantine);
                     }
                 }
             }
@@ -709,6 +709,22 @@ public sealed class ScreenshotHistoryStore
             string path = thumbnail ? ThumbnailPath(id) : ImagePath(id);
             if (!File.Exists(path))
             {
+                return null;
+            }
+
+            // Size cap before reading whole: a tampered/foreign file in
+            // the history directory must not OOM the host on List /
+            // recovery / thumbnail load. Legitimate ciphertext is at
+            // most the store byte cap (image) or a small thumbnail PNG,
+            // plus DPAPI overhead.
+            long maxCipherBytes = thumbnail
+                ? 32L * 1024 * 1024
+                : _maxTotalBytes + (1024 * 1024);
+            if (new FileInfo(path).Length > maxCipherBytes)
+            {
+                Log.Warn(
+                    $"Snip history entry {id} exceeds the size cap; treating as unreadable.",
+                    typeof(ScreenshotHistoryStore));
                 return null;
             }
 
@@ -857,7 +873,15 @@ public sealed class ScreenshotHistoryStore
         {
             if (!File.Exists(path))
             {
-                return new IndexState([], Interlocked.Read(ref _generationFloor));
+                // Missing index with data files present is not an empty
+                // history: it is an interrupted recovery (index already
+                // quarantined, rebuilt index not yet saved) or a deleted
+                // index. Rebuild from the files instead of reporting
+                // empty and letting the caller's orphan sweep delete
+                // every image. A store with no data files is just new.
+                return HasHistoryDataFiles()
+                    ? RecoverCorruptIndex(persistCleanedIndex, "index file missing")
+                    : new IndexState([], Interlocked.Read(ref _generationFloor));
             }
 
             if (new FileInfo(path).Length > MaxIndexBytes)
@@ -940,7 +964,10 @@ public sealed class ScreenshotHistoryStore
             string quarantineIndex = Path.Combine(
                 _directory,
                 $"index.corrupt-{stamp}-{Guid.NewGuid().ToString("N")[..8]}.json");
-            File.Move(path, quarantineIndex);
+            if (File.Exists(path))
+            {
+                File.Move(path, quarantineIndex);
+            }
 
             var entries = new List<ScreenshotHistoryEntry>();
             foreach (string imageFile in Directory.EnumerateFiles(_directory, "*.img"))
@@ -972,8 +999,18 @@ public sealed class ScreenshotHistoryStore
                 }
             }
 
-            entries = entries
-                .OrderByDescending(e => e.CreatedUtc)
+            var ordered = entries.OrderByDescending(e => e.CreatedUtc).ToList();
+
+            // Entries past the cap are quarantined, not left unindexed
+            // for the caller's orphan sweep to delete: recovery must
+            // never be the thing that destroys history data.
+            foreach (var excess in ordered.Skip(MaxEntries))
+            {
+                QuarantineDataFile(ImagePath(excess.Id));
+                QuarantineDataFile(ThumbnailPath(excess.Id));
+            }
+
+            entries = ordered
                 .Take(MaxEntries)
                 .OrderBy(e => e.CreatedUtc)
                 .ToList();
@@ -1040,8 +1077,12 @@ public sealed class ScreenshotHistoryStore
     {
         try
         {
+            // Only real image/thumbnail ciphertext counts: a lone .tmp
+            // crash leftover is not a history worth recovering.
             return Directory.Exists(_directory)
-                && Directory.EnumerateFiles(_directory).Any(IsHistoryDataFile);
+                && Directory.EnumerateFiles(_directory).Any(file =>
+                    file.EndsWith(".img", StringComparison.Ordinal)
+                    || file.EndsWith(".thumb", StringComparison.Ordinal));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

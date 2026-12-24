@@ -50,9 +50,20 @@ internal static class SnipExportComposer
         ArgumentNullException.ThrowIfNull(annotations);
 
         // Selection is in logical (DIP) coords; the source bitmap is physical pixels.
-        double dpi = dpiScale;
-        int x = Math.Max(0, (int)Math.Round((selection.X - sourceOriginDip.X) * dpi));
-        int y = Math.Max(0, (int)Math.Round((selection.Y - sourceOriginDip.Y) * dpi));
+        double dpi = double.IsFinite(dpiScale) && dpiScale > 0 ? dpiScale : 1.0;
+
+        // Clamp the crop origin into the source as well as its size: a
+        // selection starting past the source edge (image-edit origin
+        // shift, rounding) otherwise produced a 1px crop rectangle
+        // outside the bitmap and CroppedBitmap threw.
+        int x = Math.Clamp(
+            (int)Math.Round((selection.X - sourceOriginDip.X) * dpi),
+            0,
+            Math.Max(0, source.PixelWidth - 1));
+        int y = Math.Clamp(
+            (int)Math.Round((selection.Y - sourceOriginDip.Y) * dpi),
+            0,
+            Math.Max(0, source.PixelHeight - 1));
         int w = (int)Math.Round(selection.Width * dpi);
         int h = (int)Math.Round(selection.Height * dpi);
         w = Math.Max(1, Math.Min(w, source.PixelWidth - x));

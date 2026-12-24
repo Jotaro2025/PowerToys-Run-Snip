@@ -201,7 +201,7 @@ OCR 结果窗同时在后台并行扫描 **QR 二维码（含多码递归识别�
 
 插件内置 **Firefox NMT**（Mozilla Bergamot / Marian ONNX）作为默认离线翻译引擎，无需云端 API Key，支持并行 ONNX 推理与以英文为枢纽的多语互译。
 
-- **模型按需下载**：首次使用某语言对时自动从 Mozilla Remote Settings 下载并做 SHA-256 校验，本地转换为 ONNX，默认缓存在 `%LOCALAPPDATA%\firefoxnmt\models\`（可在设置中修改目录、预先下载/删除语言包，或开启纯离线模式）
+- **模型按需下载**：首次使用某语言对时自动从 Mozilla Remote Settings 下载并做 SHA-256 校验（注册表经固定 Mozilla HTTPS 主机获取、附件哈希/大小与转换产物逐级校验，但注册表响应本身未做签名验证，信任根说明见 `MozillaModelManager` 注释；下载可取消），本地转换为 ONNX，默认缓存在 `%LOCALAPPDATA%\firefoxnmt\models\`（可在设置中修改目录、预先下载/删除语言包，或开启纯离线模式）
 - **闲置卸载**：ONNX 会话按「闲置卸载分钟数」自动卸载（默认 10 分钟，0 表示不卸载），也可在设置中随时手动卸载释放内存
 - **预加载翻译模型**（默认开启）：打开图片翻译窗口时，若对应语言包已安装在本地，立即在后台与 OCR 并行预热 ONNX 会话
 - **翻译记忆**（默认开启）：完全一致的原文→译文按引擎、模型与目标语言缓存在 `%LOCALAPPDATA%\PowerToys\RunPlugins\Community.PowerToys.Run.Plugin.Snip\translation-memory.json`（LRU，最多 5000 条），同一界面再次截屏或重复文本直接命中；设置窗口可关闭或一键清空。落盘不含可读文本：键为带每机随机盐的 HMAC-SHA-256（盐本身经 DPAPI 加密存放在同目录 `.salt` 文件，猜测的原文无法离线验证），译文经 DPAPI 加密；旧版明文/无盐哈希缓存会在加载时自动迁移，加密失败时宁可删除旧明文文件也不明文落盘
@@ -241,7 +241,7 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
   -d '{"texts":["Hello world"],"target":"简体中文"}'
 ```
 
-安全机制：常量时间比对 Token（**只接受 `Authorization: Bearer <token>` 请求头，不要把 Token 放进 URL**——`?token=` 与路径 Token 不再被接受；Token 经 Windows DPAPI 加密保存）、Host 校验（防 DNS rebinding）、可选 Origin 白名单、请求体与文本数量/长度上限。完整协议见 [`docs/local-translation-api.md`](docs/local-translation-api.md)，最小浏览器扩展示例见 [`samples/browser-extension`](samples/browser-extension)。
+安全机制：常量时间比对 Token（**只接受 `Authorization: Bearer <token>` 请求头，不要把 Token 放进 URL**——`?token=` 与路径 Token 不再被接受；Token 经 Windows DPAPI 加密保存）、Host 校验（防 DNS rebinding）、可选 Origin 白名单、请求体与文本数量/长度上限；未鉴权面（探活/预检/失败鉴权）与已鉴权翻译分开限流。Token 在设置页默认遮罩显示，DPAPI 无法解密已存 Token 时不会静默生成新 Token 覆盖，需手动重新生成。完整协议见 [`docs/local-translation-api.md`](docs/local-translation-api.md)，最小浏览器扩展示例见 [`samples/browser-extension`](samples/browser-extension)。
 
 ## 已知限制
 

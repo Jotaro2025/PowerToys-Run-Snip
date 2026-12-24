@@ -783,6 +783,12 @@
   <data name="settings_fnmt_packs_download_ok" xml:space="preserve">
     <value>Language pack {0} is ready.</value>
   </data>
+  <data name="settings_fnmt_packs_cancel_download" xml:space="preserve">
+    <value>Cancel download</value>
+  </data>
+  <data name="settings_fnmt_packs_download_cancelled" xml:space="preserve">
+    <value>Download of {0} cancelled.</value>
+  </data>
   <data name="settings_fnmt_packs_delete" xml:space="preserve">
     <value>Delete</value>
   </data>
@@ -1042,7 +1048,7 @@
     <value>Free</value>
   </data>
   <data name="tip_aspect_ratio" xml:space="preserve">
-    <value>Aspect ratio: {0} (click or press R to cycle Free / 16:9 / 4:3 / 1:1 / custom; right-click to enter a custom width:height; hold Shift while dragging for 1:1)</value>
+    <value>Aspect ratio: {0} (click or press R to cycle Free / 16:9 / 4:3 / 1:1 / custom; right-click or Shift+Enter to enter a custom width:height; hold Shift while dragging for 1:1)</value>
   </data>
   <data name="aspect_locked_hint" xml:space="preserve">
     <value>{0} locked — drag to select, R to change</value>
@@ -1194,19 +1200,19 @@
   <data name="help_body" xml:space="preserve">
     <value>Enter — Done        Esc / Right-click — Cancel
 Ctrl+C — Copy       Ctrl+S — Save
-Ctrl+Z — Undo       Ctrl+Y — Redo
+Ctrl+Z — Undo       Ctrl+Y / Ctrl+Shift+Z — Redo
 Delete — Delete selected annotation
-1–9, 0 — Select / Rectangle / Ellipse / Arrow / Line / Pen / Text / Highlight / Step / Mosaic
+1–9, 0 — Select / Rectangle / Ellipse / Arrow / Line / Pen / Text / Highlight / Step / Mosaic (0 again: cycle mosaic effect)
 Shift+1–7 — Palette color    Shift+8 — Custom color
 [ / ] — Stroke width          Ctrl+= / Ctrl+- — Text size
 O — Extract text (OCR)   Q — Scan QR / barcode
 T — Image translate      P — Pin image
 G — Scroll capture       Shift+G — Scroll capture upward
 Shift+R — Record GIF     Shift+T — Text background
-R — Cycle aspect-ratio lock (Shift while dragging: 1:1)
+R — Cycle aspect-ratio lock (Shift while dragging: 1:1; right-click chip: custom ratio)
 Arrow keys — Nudge selection 1px (Ctrl: 10px, Shift: resize)
 C / Shift+C — Copy magnifier color (hex / RGB)
-Text editing: Enter commits, Shift+Enter adds a line, Esc cancels the edit
+Text editing: Enter / Ctrl+Enter commits, Shift+Enter adds a line, Esc cancels the edit
 Tab / Arrow keys — Move between toolbar buttons; Enter / Space activates
 ? or F1 — This help</value>
   </data>
@@ -1241,7 +1247,7 @@ Tab / Arrow keys — Move between toolbar buttons; Enter / Space activates
     <value>GIF max frames</value>
   </data>
   <data name="opt_gif_max_frames_desc" xml:space="preserve">
-    <value>Recording stops at this many frames (10-600). Default 300.</value>
+    <value>Recording stops at this many frames (10-600), or earlier when the retained-frame memory budget fills (large selections). Default 300.</value>
   </data>
   <data name="settings_search_placeholder" xml:space="preserve">
     <value>Search settings</value>

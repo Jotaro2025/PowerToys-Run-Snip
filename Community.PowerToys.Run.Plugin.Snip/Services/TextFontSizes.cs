@@ -34,6 +34,11 @@ internal static class TextFontSizes
     /// (negative) from <paramref name="current"/>. A current size between
     /// presets (e.g. from a resize-handle drag) steps to the nearest
     /// preset in that direction; the ends clamp instead of wrapping.
+    /// A size already beyond the preset range (handle drags can reach
+    /// <see cref="Min"/>–<see cref="Max"/>) stepping further outward
+    /// stays put — it must never move the other way, which the old
+    /// "nearest preset" math did (A+ at 70 shrank to 64, A- at 10 grew
+    /// to 12).
     /// </summary>
     internal static double Step(double current, int steps)
     {
@@ -43,8 +48,18 @@ internal static class TextFontSizes
             return size;
         }
 
+        // Bound the step count so extreme inputs cannot overflow the
+        // index arithmetic below; more steps than presets all land on
+        // the same end preset anyway.
+        steps = Math.Clamp(steps, -Presets.Length, Presets.Length);
+
         if (steps > 0)
         {
+            if (size >= Presets[Presets.Length - 1])
+            {
+                return size;
+            }
+
             // First preset strictly above the current size, then count on.
             int index = Presets.Length - 1;
             for (int i = 0; i < Presets.Length; i++)
@@ -57,6 +72,11 @@ internal static class TextFontSizes
             }
 
             return Presets[Math.Min(Presets.Length - 1, index + steps - 1)];
+        }
+
+        if (size <= Presets[0])
+        {
+            return size;
         }
 
         // Last preset strictly below the current size, then count on.

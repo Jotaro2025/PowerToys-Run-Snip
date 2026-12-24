@@ -72,6 +72,13 @@ internal static class SnipSettingsPersister
         Timeout.Infinite,
         Timeout.Infinite);
 
+    // Consecutive failed flushes per path, so a permanently unwritable
+    // settings.json retries a bounded number of times instead of either
+    // never (patches silently stranded until the next schedule) or
+    // forever (log spam). A fresh SchedulePersist resets the count.
+    private static readonly Dictionary<string, int> FlushRetries = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxFlushRetries = 12;
+
     private static int _legacyOcrCleanupStarted;
 
     /// <summary>Coalesces frequent UI patches; the latest value for each key wins.</summary>
@@ -94,6 +101,7 @@ internal static class SnipSettingsPersister
                 values[patch.Key] = patch;
             }
 
+            FlushRetries.Remove(path);
             SaveTimer.Change(250, Timeout.Infinite);
         }
     }
@@ -117,6 +125,13 @@ internal static class SnipSettingsPersister
                 if (!WritePatches(batch.Value.Values, batch.Key, allowRecovery: false))
                 {
                     RestorePending(batch.Key, batch.Value);
+                }
+                else
+                {
+                    lock (QueueSync)
+                    {
+                        FlushRetries.Remove(batch.Key);
+                    }
                 }
             }
         }
@@ -484,8 +499,8 @@ internal static class SnipSettingsPersister
         // Persist the migrated value too, so a legacy 0/1/2 in settings.json
         // is overwritten with SimdPaddle (3) on the next save.
         MigrateLegacyOcrEngine(settings);
-        return
-        [
+        var patches = new List<OptionPatch>
+        {
             OptionPatch.Text("SaveDirectory", settings.SaveDirectory ?? string.Empty),
             OptionPatch.Bool("CopyAfterCapture", settings.CopyAfterCapture),
             OptionPatch.Bool("NotifyOnCopy", settings.NotifyOnCopy),
@@ -494,7 +509,7 @@ internal static class SnipSettingsPersister
             OptionPatch.Bool("AutoSaveAfterCapture", settings.AutoSaveAfterCapture),
             OptionPatch.Text("FileNameTemplate", settings.FileNameTemplate ?? string.Empty),
             OptionPatch.Number("JpegQuality", Math.Clamp(settings.JpegQuality, 1, 100)),
-            OptionPatch.ComboBox("DefaultSaveFormat", (int)settings.DefaultSaveFormat),
+            OptionPatch.ComboBox("DefaultSaveFormat", Enum.IsDefined(settings.DefaultSaveFormat) ? (int)settings.DefaultSaveFormat : (int)ImageFileFormat.Png),
             OptionPatch.Bool("OpenFolderAfterSave", settings.OpenFolderAfterSave),
             OptionPatch.Number("GifFrameIntervalMs", Math.Clamp(settings.GifFrameIntervalMs, 20, 1000)),
             OptionPatch.Number("GifMaxDimension", Math.Clamp(settings.GifMaxDimension, 240, 2560)),
@@ -505,9 +520,9 @@ internal static class SnipSettingsPersister
             // marker stops the legacy-default migration from re-deciding
             // HistoryEnabled on the next load (see MigrateLegacyHistoryDefault).
             OptionPatch.Number(HistoryOptInVersionKey, CurrentHistoryOptInVersion),
-            OptionPatch.Number("CaptureDelayMs", settings.CaptureDelayMs),
-            OptionPatch.Number("ScrollIntervalMs", settings.ScrollIntervalMs),
-            OptionPatch.Number("ScrollMaxTiles", settings.ScrollMaxTiles),
+            OptionPatch.Number("CaptureDelayMs", Math.Clamp(settings.CaptureDelayMs, 0, 2000)),
+            OptionPatch.Number("ScrollIntervalMs", Math.Clamp(settings.ScrollIntervalMs, 50, 1000)),
+            OptionPatch.Number("ScrollMaxTiles", Math.Clamp(settings.ScrollMaxTiles, 10, 500)),
             OptionPatch.Text("GlobalHotkey", settings.GlobalHotkey ?? string.Empty),
             OptionPatch.Text("FullScreenHotkey", settings.FullScreenHotkey ?? string.Empty),
             OptionPatch.Text("WindowHotkey", settings.WindowHotkey ?? string.Empty),
@@ -519,26 +534,27 @@ internal static class SnipSettingsPersister
             // hidden option, and a settings-window draft must not overwrite a
             // selection captured after the window opened.
             OptionPatch.ComboBox("OcrEngine", (int)settings.OcrEngine),
-            OptionPatch.ComboBox("OcrBackend", (int)settings.OcrBackend),
+            OptionPatch.ComboBox("OcrBackend", Enum.IsDefined(settings.OcrBackend) ? (int)settings.OcrBackend : (int)OcrBackendKind.Auto),
             OptionPatch.Bool("PrewarmOcrOnCapture", settings.PrewarmOcrOnCapture),
-            OptionPatch.ComboBox("TranslatorProvider", (int)settings.TranslatorProvider),
+            OptionPatch.ComboBox("TranslatorProvider", Enum.IsDefined(settings.TranslatorProvider) ? (int)settings.TranslatorProvider : (int)TranslatorProvider.FirefoxNmt),
             OptionPatch.Text("TargetLanguage", settings.TargetLanguage ?? string.Empty),
             OptionPatch.Bool("TranslationCacheEnabled", settings.TranslationCacheEnabled),
             OptionPatch.Bool("PrewarmTranslatorOnTranslate", settings.PrewarmTranslatorOnTranslate),
             OptionPatch.Bool("LocalApiEnabled", settings.LocalApiEnabled),
-            OptionPatch.Number("LocalApiPort", settings.LocalApiPort),
-            OptionPatch.Text("LocalApiToken", SecretProtector.Protect(settings.LocalApiToken ?? string.Empty)),
+            OptionPatch.Number("LocalApiPort", Math.Clamp(settings.LocalApiPort, 1024, 65535)),
             OptionPatch.Text("LocalApiAllowedOrigins", settings.LocalApiAllowedOrigins ?? string.Empty),
             OptionPatch.Text("UiLanguage", UiLanguageHelper.ToPersistedValue(settings.UiLanguage)),
             OptionPatch.Text("FirefoxNmtModelDir", settings.FirefoxNmtModelDir ?? string.Empty),
             OptionPatch.Text("FirefoxNmtSourceLanguage", string.IsNullOrWhiteSpace(settings.FirefoxNmtSourceLanguage) ? "auto" : settings.FirefoxNmtSourceLanguage),
             OptionPatch.Bool("FirefoxNmtOfflineMode", settings.FirefoxNmtOfflineMode),
-            OptionPatch.Number("FirefoxNmtIdleUnloadMinutes", settings.FirefoxNmtIdleUnloadMinutes),
-            OptionPatch.Text("LastStrokeColorHex", string.IsNullOrWhiteSpace(settings.LastStrokeColorHex) ? "#EE204D" : settings.LastStrokeColorHex),
-            OptionPatch.Number("LastStrokeWidth", settings.LastStrokeWidth > 0 ? settings.LastStrokeWidth : 3.0),
+            OptionPatch.Number("FirefoxNmtIdleUnloadMinutes", Math.Clamp(settings.FirefoxNmtIdleUnloadMinutes, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes)),
 
-            // RecentColors is deliberately absent for the same reason as
-            // LastSelection: the editor owns that hidden option.
+            // LastStrokeColorHex / LastStrokeWidth and RecentColors are
+            // deliberately absent for the same reason as LastSelection:
+            // the editor owns those hidden options (it schedules its own
+            // patches on every pick), and a settings-window draft from
+            // when the window opened must not roll back a stroke picked
+            // since. They are not shown in the settings window either.
             OptionPatch.Bool("TextBackgroundEnabled", settings.TextBackgroundEnabled),
             OptionPatch.Text("TextBackgroundColorHex", string.IsNullOrWhiteSpace(settings.TextBackgroundColorHex) ? "#000000" : settings.TextBackgroundColorHex),
             OptionPatch.Number("TextBackgroundOpacityPercent", Math.Clamp(settings.TextBackgroundOpacityPercent, 0, 100)),
@@ -547,7 +563,22 @@ internal static class SnipSettingsPersister
             OptionPatch.Number("BeautifyCornerRadius", Math.Clamp(settings.BeautifyCornerRadius, 0, 64)),
             OptionPatch.Bool("BeautifyShadow", settings.BeautifyShadow),
             OptionPatch.Text("BeautifyBackgroundColorHex", settings.BeautifyBackgroundColorHex ?? string.Empty),
-        ];
+        };
+
+        // The token patch is omitted — leaving the stored value untouched —
+        // when the stored ciphertext could not be decrypted on this machine
+        // (an empty in-memory token must not overwrite it) or when DPAPI
+        // encryption itself fails (never fall back to plaintext, and never
+        // abort the whole settings save over one secret).
+        bool tokenUndecryptable = settings.LocalApiTokenUndecryptable
+            && string.IsNullOrEmpty(settings.LocalApiToken);
+        if (!tokenUndecryptable
+            && SecretProtector.TryProtect(settings.LocalApiToken ?? string.Empty, out string storedToken))
+        {
+            patches.Add(OptionPatch.Text("LocalApiToken", storedToken));
+        }
+
+        return patches;
     }
 
     /// <summary>Used by tests with a temp file.</summary>
@@ -593,12 +624,31 @@ internal static class SnipSettingsPersister
             if (!Pending.TryGetValue(path, out var newer))
             {
                 Pending[path] = values;
-                return;
+            }
+            else
+            {
+                foreach (var patch in values)
+                {
+                    newer.TryAdd(patch.Key, patch.Value);
+                }
             }
 
-            foreach (var patch in values)
+            // Re-arm the flush timer: without this, patches restored
+            // after a failed write (host mid-save, transient lock) sat
+            // pending until some unrelated future schedule, and were
+            // lost on exit if none came. Only for the real settings
+            // file — temp-file saves in tests must not leave a timer
+            // writing after the test ends. Bounded retries keep a
+            // permanently corrupt/unwritable file from looping forever;
+            // an explicit save still recovers it and merges the queue.
+            if (string.Equals(path, PowerToysRunSettingsPath, StringComparison.OrdinalIgnoreCase))
             {
-                newer.TryAdd(patch.Key, patch.Value);
+                int retries = FlushRetries.TryGetValue(path, out int count) ? count + 1 : 1;
+                FlushRetries[path] = retries;
+                if (retries <= MaxFlushRetries)
+                {
+                    SaveTimer.Change(5000, Timeout.Infinite);
+                }
             }
         }
     }
@@ -700,6 +750,7 @@ internal static class SnipSettingsPersister
         string original)
     {
         string backup = BackupPath(settingsFilePath);
+        bool replacedOnce = false;
         for (int rebase = 0; rebase < 5; rebase++)
         {
             var pluginObj = FindPlugin(root);
@@ -745,6 +796,7 @@ internal static class SnipSettingsPersister
                 }
 
                 File.Replace(tmp, settingsFilePath, backup);
+                replacedOnce = true;
 
                 // The backup is the destination as of the replace instant.
                 // Equal to our base: nobody raced us. Different: the host
@@ -759,7 +811,15 @@ internal static class SnipSettingsPersister
 
                 if (replaced == null || TryParseRoot(replaced) is not { } hostRoot)
                 {
-                    return false;
+                    // The host's raced version is unreadable, but our
+                    // patched file is already in place: reporting failure
+                    // would leave the caller believing nothing was saved
+                    // (and not publishing the applied snapshot) while the
+                    // file on disk says otherwise.
+                    Log.Warn(
+                        "Snip settings persist: host version raced the replace and is unreadable; patched file kept.",
+                        typeof(SnipSettingsPersister));
+                    return true;
                 }
 
                 root = hostRoot;
@@ -769,6 +829,19 @@ internal static class SnipSettingsPersister
             {
                 TryDelete(tmp);
             }
+        }
+
+        // Rebase budget exhausted. If at least one replace landed, the
+        // patches are in the file (based on a recent host version) and
+        // the save counts; only a save that never replaced anything —
+        // the host kept writing through every pre-check — is a failure
+        // the caller should retry/report.
+        if (replacedOnce)
+        {
+            Log.Warn(
+                "Snip settings persist: host kept racing the replace; last patched file kept.",
+                typeof(SnipSettingsPersister));
+            return true;
         }
 
         return false;
@@ -907,7 +980,19 @@ internal static class SnipSettingsPersister
     {
         try
         {
-            return JsonNode.Parse(text.Trim('\0')) as JsonObject;
+            // Tolerate hand-edited settings.json with comments / trailing
+            // commas: those are readable files, not corruption, and must
+            // not be quarantined (losing every other plugin's settings
+            // to the backup/defaults recovery) over a comment. The
+            // rewrite drops the comments but keeps all values.
+            return JsonNode.Parse(
+                text.Trim('\0'),
+                nodeOptions: null,
+                documentOptions: new JsonDocumentOptions
+                {
+                    AllowTrailingCommas = true,
+                    CommentHandling = JsonCommentHandling.Skip,
+                }) as JsonObject;
         }
         catch (JsonException)
         {
@@ -965,6 +1050,34 @@ internal static class SnipSettingsPersister
             target = new JsonObject { ["Key"] = patch.Key };
             options.Add(target);
         }
+
+        // Drop case-variant duplicates and stale fields of other kinds:
+        // a hand-edited {"key":...,"value":false} patched as Bool must
+        // not keep the lowercase "value" next to the new "Value" (our
+        // own readers check lowercase first and would keep reading the
+        // stale one), and a kind change must not leave the old kind's
+        // field behind for a reader that picks by field presence.
+        string keepField = patch.Kind switch
+        {
+            OptionValueKind.Text => "TextValue",
+            OptionValueKind.Bool => "Value",
+            OptionValueKind.Number => "NumberValue",
+            _ => "ComboBoxValue",
+        };
+        foreach (string field in new[] { "key", "textValue", "value", "numberValue", "comboBoxValue" })
+        {
+            target.Remove(field);
+        }
+
+        foreach (string field in new[] { "TextValue", "Value", "NumberValue", "ComboBoxValue" })
+        {
+            if (field != keepField)
+            {
+                target.Remove(field);
+            }
+        }
+
+        target["Key"] = patch.Key;
 
         switch (patch.Kind)
         {
@@ -1044,7 +1157,7 @@ internal static class SnipSettingsPersister
                 return;
             }
 
-            Directory.Delete(path, recursive: true);
+            SafeDirectoryDelete.DeleteRecursive(path);
             Log.Info($"Snip legacy OCR assets removed: {path}", typeof(SnipSettingsPersister));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

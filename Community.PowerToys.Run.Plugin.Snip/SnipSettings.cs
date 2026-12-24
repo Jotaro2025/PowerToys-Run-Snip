@@ -168,8 +168,20 @@ public sealed class SnipSettings
     public string LocalApiToken { get; set; } = string.Empty;
 
     /// <summary>
+    /// True when a DPAPI-protected token exists in settings.json but could
+    /// not be decrypted on this machine / user (restored settings), so
+    /// <see cref="LocalApiToken"/> is empty even though a token is stored.
+    /// While set, nothing may auto-generate a replacement or persist the
+    /// empty token over the stored ciphertext; only an explicit user
+    /// regenerate / re-entry (which sets a non-empty token) clears it.
+    /// Derived at load time; never persisted as its own option.
+    /// </summary>
+    public bool LocalApiTokenUndecryptable { get; set; }
+
+    /// <summary>
     /// Comma/semicolon-separated browser origins allowed by CORS (e.g.
-    /// <c>chrome-extension://&lt;id&gt;</c>). Empty = any origin; the bearer
+    /// <c>chrome-extension://&lt;id&gt;</c>). Empty = only loopback origins
+    /// are echoed (never <c>*</c>); the bearer
     /// token is still required.
     /// </summary>
     public string LocalApiAllowedOrigins { get; set; } = string.Empty;
@@ -330,6 +342,7 @@ public sealed class SnipSettings
             LocalApiEnabled = LocalApiEnabled,
             LocalApiPort = LocalApiPort,
             LocalApiToken = LocalApiToken,
+            LocalApiTokenUndecryptable = LocalApiTokenUndecryptable,
             LocalApiAllowedOrigins = LocalApiAllowedOrigins,
             UiLanguage = UiLanguage,
             FirefoxNmtModelDir = FirefoxNmtModelDir,
@@ -396,6 +409,7 @@ public sealed class SnipSettings
         LocalApiEnabled = other.LocalApiEnabled;
         LocalApiPort = other.LocalApiPort;
         LocalApiToken = other.LocalApiToken;
+        LocalApiTokenUndecryptable = other.LocalApiTokenUndecryptable;
         LocalApiAllowedOrigins = other.LocalApiAllowedOrigins;
         UiLanguage = other.UiLanguage;
         FirefoxNmtModelDir = other.FirefoxNmtModelDir;

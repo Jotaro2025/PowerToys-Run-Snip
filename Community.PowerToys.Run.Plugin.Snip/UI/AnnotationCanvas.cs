@@ -124,6 +124,17 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     private TextBox? _inlineTextBox;
     private int _inlineTextIndex = -1;
 
+    // Style captured for the inline edit in flight. Editing existing
+    // text starts from that annotation's own stroke/background (not
+    // whatever the toolbar currently shows), so opening the editor and
+    // committing unchanged is a true no-op instead of a silent recolor;
+    // toolbar color/background changes during the edit update these
+    // (and the editor's visuals) and are captured on commit.
+    private Color _inlineStroke;
+    private bool _inlineBackgroundEnabled;
+    private Color _inlineBackgroundColor = Colors.Black;
+    private double _inlineBackgroundOpacity = 0.55;
+
     /// <summary>Reusable BGRA overlay for mosaic tiles (avoids per-tile SolidColorBrush).</summary>
     private WriteableBitmap? _mosaicOverlay;
 
@@ -152,12 +163,31 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         get => _currentStroke;
         set
         {
+            if (_inlineTextBox != null)
+            {
+                // Recoloring while the inline editor is open restyles the
+                // text being edited (captured on commit), never the
+                // annotation underneath it — restyling that one here and
+                // again on commit split one recolor into two undo steps
+                // and left the editor showing the old color. This runs
+                // even when value equals the current stroke: editing a
+                // red text while blue is current and clicking the blue
+                // chip is an explicit recolor, not a no-op.
+                _currentStroke = value;
+                _inlineStroke = value;
+                var brush = GetFrozenBrush(value);
+                _inlineTextBox.Foreground = brush;
+                _inlineTextBox.CaretBrush = brush;
+                return;
+            }
+
             if (_currentStroke == value)
             {
                 return;
             }
 
             _currentStroke = value;
+
             if (!_dragging
                 && ActiveTool == ToolIds.Select
                 && SelectedIndex is int idx
@@ -187,6 +217,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
             _currentStrokeWidth = value;
             if (!_dragging
+                && _inlineTextBox == null
                 && ActiveTool == ToolIds.Select
                 && SelectedIndex is int idx
                 && idx >= 0 && idx < Items.Count
@@ -200,8 +231,27 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public string ActiveTool { get; set; } = ToolIds.Rect;
 
-    /// <summary>Whether new/edited text annotations capture a rounded background.</summary>
-    public bool TextBackgroundEnabled { get; set; }
+    private bool _textBackgroundEnabled;
+
+    /// <summary>
+    /// Whether new text annotations capture a rounded background.
+    /// Toggling it while the inline editor is open restyles the text
+    /// being edited live (editor background and the value captured on
+    /// commit move together).
+    /// </summary>
+    public bool TextBackgroundEnabled
+    {
+        get => _textBackgroundEnabled;
+        set
+        {
+            _textBackgroundEnabled = value;
+            if (_inlineTextBox != null)
+            {
+                _inlineBackgroundEnabled = value;
+                _inlineTextBox.Background = InlineTextBackgroundBrush();
+            }
+        }
+    }
 
     /// <summary>Background color captured by new/edited text annotations.</summary>
     public Color TextBackgroundColor { get; set; } = Colors.Black;
@@ -347,7 +397,12 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public bool Undo()
     {
-        if (_dragging || _undoHistory.Count == 0)
+        // Refused while inline text editing is open (toolbar button is
+        // mouse-reachable then): undoing underneath the editor can
+        // remove/replace the annotation being edited, leaving the
+        // editor's index pointing at a different annotation that the
+        // commit would then overwrite. Commit or cancel first.
+        if (_dragging || _inlineTextBox != null || _undoHistory.Count == 0)
         {
             return false;
         }
@@ -363,7 +418,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
 
     public bool Redo()
     {
-        if (_dragging || _redoHistory.Count == 0)
+        if (_dragging || _inlineTextBox != null || _redoHistory.Count == 0)
         {
             return false;
         }
@@ -380,8 +435,11 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     public void DeleteSelected()
     {
         // Same drag guard as Undo/Redo: deleting mid-drag (Delete key
-        // while the mouse is down) would shift the edit index.
-        if (_dragging || SelectedIndex is not int idx || idx < 0 || idx >= Items.Count)
+        // while the mouse is down) would shift the edit index. The
+        // inline-edit guard keeps the annotation being edited (and its
+        // index) stable until commit/cancel.
+        if (_dragging || _inlineTextBox != null
+            || SelectedIndex is not int idx || idx < 0 || idx >= Items.Count)
         {
             return;
         }

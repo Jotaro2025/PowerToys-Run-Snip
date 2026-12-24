@@ -11,6 +11,7 @@ using System.Windows;
 using System.Windows.Media;
 
 using Community.PowerToys.Run.Plugin.Snip.Core.Annotations;
+using Community.PowerToys.Run.Plugin.Snip.Services;
 
 namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
@@ -424,7 +425,7 @@ public static class AnnotationEditor
     /// unmodified annotation under uniform <paramref name="scale"/> +
     /// <paramref name="offset"/> (point' = scale·point + offset) matches
     /// where <see cref="ApplyHandle"/> will commit it — same clamped
-    /// scale (0.3–3, font floor 8) and same origin anchoring — without
+    /// scale (0.3–3, font clamped to the preset range) and same origin anchoring — without
     /// minting a new annotation (and a new FormattedText layout) per
     /// mouse move. <paramref name="previewBounds"/> is
     /// <paramref name="startBounds"/> under the same transform, for
@@ -453,7 +454,7 @@ public static class AnnotationEditor
             return false;
         }
 
-        // Effective scale after the font floor: what the committed font
+        // Effective scale after the font clamp: what the committed font
         // size actually grows by, which is what the preview must show.
         scale = newFontSize / t.FontSize;
         var newOrigin = new Point(next.X + 4, next.Y + 2);
@@ -471,7 +472,7 @@ public static class AnnotationEditor
     /// <summary>
     /// The shared text-resize math: the normalized target bounds and the
     /// font size they imply (isotropic scale from the tighter axis,
-    /// clamped to 0.3–3, font floored at 8). False for Body/endpoint
+    /// clamped to 0.3–3, font clamped to the preset range). False for Body/endpoint
     /// handles, which do not resize text.
     /// </summary>
     private static bool TryComputeTextHandle(
@@ -505,7 +506,13 @@ public static class AnnotationEditor
         double scaleW = next.Width / origW;
         double scaleH = next.Height / origH;
         double scale = Math.Max(0.3, Math.Min(3.0, Math.Min(scaleW, scaleH)));
-        newFontSize = Math.Max(8, t.FontSize * scale);
+
+        // Clamp into the same range the font-size presets use: repeated
+        // handle drags each scale up to 3x, so without a ceiling the
+        // size grew unbounded (64 -> 192 -> 576), after which the
+        // toolbar display (clamped to 96) and A+/A- stepping disagreed
+        // with the annotation actually rendered/exported.
+        newFontSize = TextFontSizes.Clamp(t.FontSize * scale);
         return true;
     }
 

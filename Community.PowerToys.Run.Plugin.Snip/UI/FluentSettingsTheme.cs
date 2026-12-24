@@ -64,6 +64,12 @@ internal sealed class FluentSettingsTheme
             ToggleOffBorder = SystemColors.WindowTextBrush;
             ToggleOffKnob = SystemColors.WindowTextBrush;
             BadgeBg = SystemColors.ControlBrush;
+
+            // Hover/pressed backgrounds are Control/Highlight brushes in
+            // HC; their text must be the paired system colors, not
+            // WindowText (which can be invisible on Highlight).
+            HoverText = SystemColors.ControlTextBrush;
+            PressedText = SystemColors.HighlightTextBrush;
             SuccessText = SystemColors.WindowTextBrush;
             ErrorText = SystemColors.WindowTextBrush;
             WarningText = SystemColors.WindowTextBrush;
@@ -94,6 +100,8 @@ internal sealed class FluentSettingsTheme
             ToggleOffBorder = Freeze("#8C8C96");
             ToggleOffKnob = Freeze("#C8C8D0");
             BadgeBg = Freeze("#34343B");
+            HoverText = TextPrimary;
+            PressedText = TextPrimary;
             SuccessText = Freeze("#6CCB5F");
             ErrorText = Freeze("#FF99A4");
             WarningText = Freeze("#FCE100");
@@ -122,6 +130,8 @@ internal sealed class FluentSettingsTheme
             ToggleOffBorder = Freeze("#868690");
             ToggleOffKnob = Freeze("#5E5E68");
             BadgeBg = Freeze("#E6E6EB");
+            HoverText = TextPrimary;
+            PressedText = TextPrimary;
             SuccessText = Freeze("#0F7B0F");
             ErrorText = Freeze("#C42B1C");
             WarningText = Freeze("#9D5D00");
@@ -176,6 +186,12 @@ internal sealed class FluentSettingsTheme
     public SolidColorBrush ToggleOffKnob { get; }
 
     public SolidColorBrush BadgeBg { get; }
+
+    /// <summary>Text on hover backgrounds (paired system color in high contrast).</summary>
+    public SolidColorBrush HoverText { get; }
+
+    /// <summary>Text on pressed backgrounds (paired system color in high contrast).</summary>
+    public SolidColorBrush PressedText { get; }
 
     public SolidColorBrush SuccessText { get; }
 
@@ -272,7 +288,7 @@ internal sealed class FluentSettingsTheme
             CaretBrush = TextPrimary,
             BorderBrush = ControlBorder,
             BorderThickness = new Thickness(1),
-            Template = _textBoxTemplate ??= CreateTextBoxTemplate(),
+            Template = _textBoxTemplate ??= CreateTextBoxTemplate(Accent),
         };
         return box;
     }
@@ -307,7 +323,7 @@ internal sealed class FluentSettingsTheme
             BorderBrush = Accent,
             BorderThickness = new Thickness(1),
             Cursor = System.Windows.Input.Cursors.Hand,
-            Template = _primaryButtonTemplate ??= CreateButtonTemplate(AccentHover, AccentPressed),
+            Template = _primaryButtonTemplate ??= CreateButtonTemplate(AccentHover, AccentPressed, AccentText, AccentText),
         };
 
     public Button CreateSecondaryButton(string text)
@@ -322,7 +338,7 @@ internal sealed class FluentSettingsTheme
             BorderBrush = ControlBorder,
             BorderThickness = new Thickness(1),
             Cursor = System.Windows.Input.Cursors.Hand,
-            Template = _secondaryButtonTemplate ??= CreateButtonTemplate(ControlHoverBg, NavItemActive),
+            Template = _secondaryButtonTemplate ??= CreateButtonTemplate(ControlHoverBg, NavItemActive, HoverText, PressedText),
         };
 
     public Border CreateSettingsCard(params UIElement[] children)
@@ -465,6 +481,7 @@ internal sealed class FluentSettingsTheme
         itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 6, 10, 6)));
         var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
         hoverTrigger.Setters.Add(new Setter(Control.BackgroundProperty, NavItemHover));
+        hoverTrigger.Setters.Add(new Setter(Control.ForegroundProperty, HoverText));
         itemStyle.Triggers.Add(hoverTrigger);
         combo.ItemContainerStyle = itemStyle;
     }
@@ -511,9 +528,10 @@ internal sealed class FluentSettingsTheme
         return (ControlTemplate)XamlReader.Parse(xaml);
     }
 
-    private static ControlTemplate CreateTextBoxTemplate()
+    private static ControlTemplate CreateTextBoxTemplate(SolidColorBrush focusBorder)
     {
-        const string xaml =
+        string focus = focusBorder.Color.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string xaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
             + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='TextBox'>"
             + "<Border x:Name='chrome' CornerRadius='5' Background='{TemplateBinding Background}'"
@@ -523,7 +541,7 @@ internal sealed class FluentSettingsTheme
             + "</Border>"
             + "<ControlTemplate.Triggers>"
             + "<Trigger Property='IsKeyboardFocused' Value='True'>"
-            + "<Setter TargetName='chrome' Property='BorderBrush' Value='#0067C0'/>"
+            + $"<Setter TargetName='chrome' Property='BorderBrush' Value='{focus}'/>"
             + "</Trigger>"
             + "<Trigger Property='IsEnabled' Value='False'>"
             + "<Setter TargetName='chrome' Property='Opacity' Value='0.55'/>"
@@ -534,10 +552,16 @@ internal sealed class FluentSettingsTheme
         return (ControlTemplate)XamlReader.Parse(xaml);
     }
 
-    private static ControlTemplate CreateButtonTemplate(SolidColorBrush hoverBg, SolidColorBrush pressedBg)
+    private static ControlTemplate CreateButtonTemplate(
+        SolidColorBrush hoverBg,
+        SolidColorBrush pressedBg,
+        SolidColorBrush hoverText,
+        SolidColorBrush pressedText)
     {
         string hover = hoverBg.Color.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string pressed = pressedBg.Color.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string hoverFg = hoverText.Color.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string pressedFg = pressedText.Color.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string xaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
             + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>"
@@ -547,8 +571,8 @@ internal sealed class FluentSettingsTheme
             + "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>"
             + "</Border>"
             + "<ControlTemplate.Triggers>"
-            + $"<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='chrome' Property='Background' Value='{hover}'/></Trigger>"
-            + $"<Trigger Property='IsPressed' Value='True'><Setter TargetName='chrome' Property='Background' Value='{pressed}'/></Trigger>"
+            + $"<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='chrome' Property='Background' Value='{hover}'/><Setter Property='Foreground' Value='{hoverFg}'/></Trigger>"
+            + $"<Trigger Property='IsPressed' Value='True'><Setter TargetName='chrome' Property='Background' Value='{pressed}'/><Setter Property='Foreground' Value='{pressedFg}'/></Trigger>"
             + "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='chrome' Property='Opacity' Value='0.45'/></Trigger>"
             + "</ControlTemplate.Triggers>"
             + "</ControlTemplate>";

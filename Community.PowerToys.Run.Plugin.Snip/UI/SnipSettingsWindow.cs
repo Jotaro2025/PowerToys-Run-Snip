@@ -81,6 +81,7 @@ public sealed partial class SnipSettingsWindow : Window
     private TextBox _gifMaxDimension = null!;
     private TextBox _gifMaxFrames = null!;
     private TextBox _searchBox = null!;
+    private string _settingsSearchNeedle = string.Empty;
     private TextBox _localApiOrigins = null!;
     private TextBlock _localApiStatus = null!;
     private System.Windows.Shapes.Ellipse _localApiDot = null!;
@@ -99,6 +100,7 @@ public sealed partial class SnipSettingsWindow : Window
     private ComboBox _fnmtDownloadPair = null!;
     private Button _fnmtDownloadBtn = null!;
     private Button _fnmtRefreshPacksBtn = null!;
+    private System.Threading.CancellationTokenSource? _modelDownloadCts;
     private TextBlock _fnmtPackStatus = null!;
     private ComboBox _uiLanguage = null!;
     private ComboBox _ocrBackend = null!;
@@ -110,6 +112,7 @@ public sealed partial class SnipSettingsWindow : Window
     private Border[] _navButtons = [];
     private Border[] _navIndicators = [];
     private TextBlock[] _navLabels = [];
+    private TextBlock[] _navIcons = [];
     private TextBlock _pageTitleBlock = null!;
     private ContentControl _pageHost = null!;
     private string[] _pageTitles = [];
@@ -163,9 +166,29 @@ public sealed partial class SnipSettingsWindow : Window
         };
         _apiStatusTimer.Start();
 
+        Deactivated += (_, _) =>
+        {
+            // A revealed token must not stay on screen behind other
+            // windows / in a later screenshot of the desktop.
+            if (_tokenVisible && _localApiToken != null)
+            {
+                SetTokenVisible(false);
+            }
+        };
         Closed += (_, _) =>
         {
             _apiStatusTimer?.Stop();
+            _modelDownloadCts?.Cancel();
+            if (_localApiToken != null)
+            {
+                _localApiToken.Text = string.Empty;
+            }
+
+            if (_localApiTokenMasked != null)
+            {
+                _localApiTokenMasked.Password = string.Empty;
+            }
+
             if (DialogResult != true)
             {
                 // Revert any live-applied draft (API settings preview) to
@@ -189,6 +212,10 @@ public sealed partial class SnipSettingsWindow : Window
         // status must be (re)loaded into them.
         _draftLoadedIntoUi = false;
         _translatePageDataLoaded = false;
+
+        // Fresh controls include an empty search box; a needle from the
+        // previous build must not keep filtering the new pages.
+        _settingsSearchNeedle = string.Empty;
         _theme = FluentSettingsTheme.Detect();
         _theme.ApplyWindowChrome(this);
 
@@ -374,6 +401,7 @@ public sealed partial class SnipSettingsWindow : Window
         _navButtons = new Border[_pageTitles.Length];
         _navIndicators = new Border[_pageTitles.Length];
         _navLabels = new TextBlock[_pageTitles.Length];
+        _navIcons = new TextBlock[_pageTitles.Length];
 
         for (int i = 0; i < _pageTitles.Length; i++)
         {
@@ -452,33 +480,53 @@ public sealed partial class SnipSettingsWindow : Window
                         break;
                 }
             };
+
+            // Hover/focus backgrounds pair with HoverText in high
+            // contrast (ControlBrush + ControlText); the active row
+            // pairs NavItemActive with AccentText. Icon and label both
+            // follow, or the glyph stays WindowText on Highlight.
+            void SetNavForeground(Brush brush)
+            {
+                label.Foreground = brush;
+                icon.Foreground = brush;
+            }
+
             item.GotKeyboardFocus += (_, _) =>
             {
                 if (_selectedPageIndex != index)
                 {
                     item.Background = _theme.NavItemHover;
+                    SetNavForeground(_theme.HoverText);
                 }
             };
             item.LostKeyboardFocus += (_, _) =>
             {
                 item.Background = _selectedPageIndex == index ? _theme.NavItemActive : Brushes.Transparent;
+                SetNavForeground(_selectedPageIndex == index && _theme.IsHighContrast
+                    ? _theme.AccentText
+                    : _theme.TextPrimary);
             };
             item.MouseEnter += (_, _) =>
             {
                 if (_selectedPageIndex != index)
                 {
                     item.Background = _theme.NavItemHover;
+                    SetNavForeground(_theme.HoverText);
                 }
             };
             item.MouseLeave += (_, _) =>
             {
                 item.Background = _selectedPageIndex == index ? _theme.NavItemActive : Brushes.Transparent;
+                SetNavForeground(_selectedPageIndex == index && _theme.IsHighContrast
+                    ? _theme.AccentText
+                    : _theme.TextPrimary);
             };
             item.MouseLeftButtonUp += (_, _) => SelectPage(index);
 
             _navButtons[i] = item;
             _navIndicators[i] = indicator;
             _navLabels[i] = label;
+            _navIcons[i] = icon;
             rail.Children.Add(item);
         }
 
@@ -513,8 +561,14 @@ public sealed partial class SnipSettingsWindow : Window
             if (_theme.IsHighContrast && i < _navLabels.Length)
             {
                 // Selected row sits on the Highlight brush in high
-                // contrast; its label must use HighlightText, not WindowText.
-                _navLabels[i].Foreground = active ? _theme.AccentText : _theme.TextPrimary;
+                // contrast; label and icon must use HighlightText, not
+                // WindowText.
+                var brush = active ? _theme.AccentText : _theme.TextPrimary;
+                _navLabels[i].Foreground = brush;
+                if (i < _navIcons.Length)
+                {
+                    _navIcons[i].Foreground = brush;
+                }
             }
         }
 
@@ -717,14 +771,26 @@ public sealed partial class SnipSettingsWindow : Window
         return null;
     }
 
-    /// <summary>Token text whichever of the masked/plain editors is showing.</summary>
+    /// <summary>
+    /// Token text whichever of the masked/plain editors is showing. Only
+    /// the showing editor ever holds the value: the collapsed plain
+    /// TextBox must not keep the token readable through UI Automation
+    /// while masked, and vice versa. Setting a non-empty value is an
+    /// explicit user replacement, so it clears the undecryptable-stored-
+    /// token guard.
+    /// </summary>
     private string TokenText
     {
         get => _tokenVisible ? (_localApiToken.Text ?? string.Empty) : (_localApiTokenMasked.Password ?? string.Empty);
         set
         {
-            _localApiToken.Text = value ?? string.Empty;
-            _localApiTokenMasked.Password = value ?? string.Empty;
+            string text = value ?? string.Empty;
+            _localApiToken.Text = _tokenVisible ? text : string.Empty;
+            _localApiTokenMasked.Password = _tokenVisible ? string.Empty : text;
+            if (!string.IsNullOrEmpty(text))
+            {
+                _draft.LocalApiTokenUndecryptable = false;
+            }
         }
     }
 
@@ -732,8 +798,8 @@ public sealed partial class SnipSettingsWindow : Window
     {
         string current = TokenText;
         _tokenVisible = visible;
-        _localApiToken.Text = current;
-        _localApiTokenMasked.Password = current;
+        _localApiToken.Text = visible ? current : string.Empty;
+        _localApiTokenMasked.Password = visible ? string.Empty : current;
         _localApiToken.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         _localApiTokenMasked.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
         if (_localApiTokenToggle != null)
@@ -753,6 +819,7 @@ public sealed partial class SnipSettingsWindow : Window
     private void ApplySettingsSearch(string? query)
     {
         string needle = (query ?? string.Empty).Trim();
+        _settingsSearchNeedle = needle;
         int firstPageWithMatch = -1;
         int currentPageMatches = 0;
         for (int page = 0; page < _pages.Length; page++)
@@ -776,6 +843,10 @@ public sealed partial class SnipSettingsWindow : Window
                 _footerStatus.Text = string.Empty;
             }
 
+            // Clearing the search un-hides every row, including the
+            // Firefox NMT panel: re-apply the provider gate so it does
+            // not stay visible while the provider is Off.
+            UpdateTranslateVisibility();
             return;
         }
 

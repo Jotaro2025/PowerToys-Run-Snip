@@ -129,8 +129,11 @@ public class SnipSettingsPersisterTests
 
 
     [TestMethod]
-    public void BuildPatchesIncludesAnnotationBrushSettings()
+    public void BuildPatchesExcludesEditorOwnedAnnotationBrushSettings()
     {
+        // The editor owns LastStroke* (it schedules its own patches on
+        // every pick, like RecentColors/LastSelection): a settings-window
+        // draft must not roll back a stroke picked after it opened.
         var settings = new SnipSettings
         {
             LastStrokeColorHex = "#007AFF",
@@ -138,8 +141,8 @@ public class SnipSettingsPersisterTests
         };
 
         var patches = SnipSettingsPersister.BuildPatchesFromSettings(settings);
-        Assert.IsTrue(patches.Any(p => p.Key == "LastStrokeColorHex" && p.TextValue == "#007AFF"));
-        Assert.IsTrue(patches.Any(p => p.Key == "LastStrokeWidth" && p.NumberValue == 5.0));
+        Assert.IsFalse(patches.Any(p => p.Key == "LastStrokeColorHex"));
+        Assert.IsFalse(patches.Any(p => p.Key == "LastStrokeWidth"));
     }
 
     [TestMethod]

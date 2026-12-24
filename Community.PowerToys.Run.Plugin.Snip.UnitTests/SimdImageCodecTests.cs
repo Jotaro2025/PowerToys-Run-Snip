@@ -33,7 +33,9 @@ public sealed class SimdImageCodecTests
         var (decoded, decodedWidth, decodedHeight) = SimdImageCodec.DecodeToBgra(webp);
         Assert.AreEqual(8, decodedWidth);
         Assert.AreEqual(4, decodedHeight);
-        Assert.AreEqual(128, decoded[3], "alpha survives the lossy round trip");
+        // Lossy codec: alpha must survive approximately, not bit-exactly
+        // (exact value varies with encoder version / SIMD path).
+        Assert.IsTrue(decoded[3] is >= 112 and <= 144, $"alpha survives the lossy round trip, got {decoded[3]}");
         Assert.IsTrue(decoded[2] > 200, "red channel survives the lossy round trip");
     }
 

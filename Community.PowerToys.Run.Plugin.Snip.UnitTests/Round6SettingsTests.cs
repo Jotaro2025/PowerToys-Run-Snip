@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -29,10 +30,24 @@ namespace Community.PowerToys.Run.Plugin.Snip.UnitTests;
 public sealed class Round6SettingsTests
 {
     private Main _main;
+    private CultureInfo _originalCulture;
+    private CultureInfo _originalUiCulture;
 
     [TestInitialize]
     public void Setup()
     {
+        // Same isolation as MainTests: without the hotkey opt-out, Init /
+        // UpdateSettings dispatch onto SnipController's real STA (spawning
+        // a WPF Application + GlobalHotkeyService in the test host, then
+        // shutting it down on Dispose) even for empty bindings. Pin the
+        // culture too: Init applies the settings UI language process-wide
+        // via Properties.Resources.Culture, which must not leak into
+        // whichever test class runs next on this thread.
+        Main.DisableHotkeyRegistrationForTests = true;
+        _originalCulture = CultureInfo.CurrentCulture;
+        _originalUiCulture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentCulture = new CultureInfo("en-us", false);
+        CultureInfo.CurrentUICulture = new CultureInfo("en-us", false);
         Main.HistorySettingsPathOverrideForTests = Path.Combine(
             Path.GetTempPath(),
             "snip-round6-tests-" + Guid.NewGuid().ToString("N") + ".json");
@@ -44,6 +59,9 @@ public sealed class Round6SettingsTests
         _main?.Dispose();
         _main = null;
         Main.HistorySettingsPathOverrideForTests = null;
+        Main.DisableHotkeyRegistrationForTests = false;
+        CultureInfo.CurrentCulture = _originalCulture;
+        CultureInfo.CurrentUICulture = _originalUiCulture;
     }
 
     private Main CreateMain()

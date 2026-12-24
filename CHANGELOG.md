@@ -8,6 +8,10 @@ The single source of the version is `Version` in `plugin.json`; pushing a `v<Ver
 
 ## [Unreleased]
 
+### 安全 / Security
+
+- 安全残余收口：本地 API 未鉴权面（探活/预检/失败鉴权/畸形请求）独立限流（429 + `Retry-After`）；递归删除（语言包/历史隔离区/旧 OCR 缓存）不再跟随 junction/符号链接，语言码与注册表附件路径严格校验防穿越；剪贴板排除格式放置失败时拒绝写入载荷（不再静默进入 Win+V/云同步）；DPAPI 无法解密已存本地 API Token 时不再静默生成新 Token 或以空值覆盖密文，设置页 Token 默认遮罩、失焦自动重新遮罩、隐藏时明文控件不保留 Token；模型下载可取消（设置页取消按钮/关窗、翻译取消与卸载时停下载）；翻译记忆跨进程合并（他进程清空/换盐不再被本进程复活，他进程新条目可见）；模型注册表信任根在代码与 README 明示（固定 HTTPS 主机 + 逐级哈希校验，注册表响应未做签名验证，未采用内置哈希清单以免阻断 Mozilla 模型更新） — Security-residual sweep: separate rate limit for the local API's unauthenticated surface (429 + `Retry-After`); recursive deletes (language packs / history quarantine / legacy OCR cache) no longer follow junctions/symlinks, with strict language-code and registry attachment-path validation; clipboard payloads are refused when exclusion formats cannot be placed (no silent Win+V/cloud-sync leak); an undecryptable stored local-API token is never silently replaced or overwritten with empty, and the settings token is masked by default, re-masks on focus loss, and is not retained in the hidden plain editor; model downloads are cancellable (settings cancel/close, translation cancel, unload); translation memory merges cross-process changes (another process's clear/salt rotation is not resurrected, its new entries appear); the model-registry trust root is stated in code and README (fixed HTTPS hosts + per-step hash verification, registry response not signature-verified, no built-in hash manifest so Mozilla model updates are not blocked).
+
 ## [1.8.0] - 2026-12-23
 
 ### 新增 / Added

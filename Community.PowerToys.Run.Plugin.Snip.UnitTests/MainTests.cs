@@ -56,7 +56,16 @@ public class MainTests
         CultureInfo.CurrentUICulture = originalUiCulture;
         if (Main.HistorySettingsPathOverrideForTests is string path && File.Exists(path))
         {
-            File.Delete(path);
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A background settings flush may still hold the file on a
+                // loaded runner; a leftover temp file must not fail cleanup
+                // (and with it the test that just passed).
+            }
         }
 
         Main.HistorySettingsPathOverrideForTests = null;

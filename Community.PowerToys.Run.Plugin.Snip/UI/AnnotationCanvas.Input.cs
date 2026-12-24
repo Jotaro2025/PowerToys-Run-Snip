@@ -559,30 +559,47 @@ public sealed partial class AnnotationCanvas
         }
 
         // Editing existing text starts at that annotation's size (and syncs
-        // the toolbar display); new text uses the current toolbar size.
-        double fontSize = existingIndex >= 0 && existingIndex < Items.Count
-            && Items[existingIndex] is TextAnnotation existing
-            ? TextFontSizes.Clamp(existing.FontSize)
+        // the toolbar display) and with its own stroke/background; new
+        // text uses the current toolbar style. Capturing the existing
+        // style means an unchanged commit is a no-op rather than a
+        // silent recolor to whatever the toolbar happened to show.
+        TextAnnotation? existingAnnotation = existingIndex >= 0 && existingIndex < Items.Count
+            ? Items[existingIndex] as TextAnnotation
+            : null;
+        double fontSize = existingAnnotation != null
+            ? TextFontSizes.Clamp(existingAnnotation.FontSize)
             : CurrentFontSize;
         SetCurrentFontSize(fontSize, restyleSelection: false);
-        var strokeBrush = GetFrozenBrush(CurrentStroke);
+        _inlineStroke = existingAnnotation?.Stroke ?? CurrentStroke;
+        _inlineBackgroundEnabled = existingAnnotation != null
+            ? existingAnnotation.BackgroundColor != null
+            : TextBackgroundEnabled;
+        _inlineBackgroundColor = existingAnnotation?.BackgroundColor ?? TextBackgroundColor;
+        _inlineBackgroundOpacity = existingAnnotation?.BackgroundColor != null
+            ? existingAnnotation.BackgroundOpacity
+            : TextBackgroundOpacity;
+        var strokeBrush = GetFrozenBrush(_inlineStroke);
 
         _inlineTextBox = new TextBox
         {
             Text = initialText ?? string.Empty,
             MinWidth = 60,
-            MaxWidth = Math.Max(60, ActualWidth - origin.X - 8),
+            MaxWidth = Math.Max(60, ActualWidth - origin.X - 4),
+
+            // Same typeface the annotation renders with, so editor
+            // metrics match the exported text instead of inheriting
+            // whatever font the overlay window happens to carry.
+            FontFamily = new FontFamily("Segoe UI"),
             FontSize = fontSize,
-            Background = TextBackgroundEnabled
-                ? GetFrozenBrush(Color.FromArgb(
-                    (byte)Math.Round(Math.Clamp(TextBackgroundOpacity, 0, 1) * 255),
-                    TextBackgroundColor.R,
-                    TextBackgroundColor.G,
-                    TextBackgroundColor.B))
-                : Brushes.Transparent,
+            Background = InlineTextBackgroundBrush(),
             BorderBrush = GetFrozenBrush(Color.FromArgb(120, 255, 255, 255)),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(4, 2, 4, 2),
+
+            // Border (1) + padding (3,1) = the renderer's 4/2 DIP text
+            // padding, and the box is placed at Origin-(4,2) below, so
+            // glyphs sit exactly where the committed annotation draws
+            // them instead of jumping 5/3 DIP on commit.
+            Padding = new Thickness(3, 1, 3, 1),
             Foreground = strokeBrush,
             CaretBrush = strokeBrush,
 
@@ -592,6 +609,10 @@ public sealed partial class AnnotationCanvas
             // lines — FormattedText does not wrap, so wrapping here would
             // make the export differ from what was typed.
             AcceptsReturn = true,
+
+            // Bound pasted text: an unbounded paste (100k chars) would
+            // freeze FormattedText layout on every render/export.
+            MaxLength = 4000,
             TextWrapping = TextWrapping.NoWrap,
             FocusVisualStyle = null,
             Style = CreateInlineTextBoxStyle(),
@@ -622,8 +643,8 @@ public sealed partial class AnnotationCanvas
         double parentY = Canvas.GetTop(this);
         _inlineTextBox.Tag = origin;
         parent.Children.Add(_inlineTextBox);
-        Canvas.SetLeft(_inlineTextBox, origin.X + (double.IsNaN(parentX) ? 0 : parentX));
-        Canvas.SetTop(_inlineTextBox, origin.Y + (double.IsNaN(parentY) ? 0 : parentY));
+        Canvas.SetLeft(_inlineTextBox, origin.X - 4 + (double.IsNaN(parentX) ? 0 : parentX));
+        Canvas.SetTop(_inlineTextBox, origin.Y - 2 + (double.IsNaN(parentY) ? 0 : parentY));
         Panel.SetZIndex(_inlineTextBox, 50);
 
         // Defer Focus() so the TextBox is attached to the visual tree first.
@@ -639,7 +660,8 @@ public sealed partial class AnnotationCanvas
         // bubble handler is the same logic for any path that reaches the
         // text box directly, plus Ctrl+= / Ctrl+- font sizing, which the
         // window gate deliberately leaves to the editor while typing.
-        if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+        if (e.Key == Key.Enter
+            && (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Alt | ModifierKeys.Windows)) == 0)
         {
             CommitInlineText(restoreFocus: true);
             e.Handled = true;
@@ -677,7 +699,7 @@ public sealed partial class AnnotationCanvas
 
         var tb = _inlineTextBox;
         _inlineTextBox = null;
-        var text = (tb.Text ?? string.Empty).TrimEnd();
+        var text = NormalizeInlineText(tb.Text);
         var origin = (Point)(tb.Tag ?? default(Point));
         var parent = Parent as Panel;
         if (parent != null)
@@ -685,9 +707,14 @@ public sealed partial class AnnotationCanvas
             parent.Children.Remove(tb);
         }
 
-        if (_inlineTextIndex >= 0 && _inlineTextIndex < Items.Count)
+        if (_inlineTextIndex >= 0 && _inlineTextIndex < Items.Count
+            && Items[_inlineTextIndex] is TextAnnotation)
         {
             // Editing existing text (undoable remove/modify, incl. recolor).
+            // The type check matters: if the index ever stops pointing at
+            // the edited text, fall through and add the typed text as a
+            // new annotation instead of deleting/overwriting whatever
+            // annotation now sits at that index.
             int editIndex = _inlineTextIndex;
             _inlineTextIndex = -1;
             if (string.IsNullOrWhiteSpace(text))
@@ -700,9 +727,15 @@ public sealed partial class AnnotationCanvas
                 {
                     Text = text,
                     FontSize = TextFontSizes.Clamp(tb.FontSize),
-                    Stroke = CurrentStroke,
-                    BackgroundColor = TextBackgroundEnabled ? TextBackgroundColor : null,
-                    BackgroundOpacity = TextBackgroundOpacity,
+                    Stroke = _inlineStroke,
+                    BackgroundColor = _inlineBackgroundEnabled ? _inlineBackgroundColor : null,
+
+                    // Preserve the stored opacity when no background is
+                    // captured, or an unchanged commit would still
+                    // differ (0.55 vs the stored 0) and record history.
+                    BackgroundOpacity = _inlineBackgroundEnabled
+                        ? _inlineBackgroundOpacity
+                        : existing.BackgroundOpacity,
                 });
             }
 
@@ -712,18 +745,19 @@ public sealed partial class AnnotationCanvas
         }
 
         // Creating new text
+        _inlineTextIndex = -1;
         if (!string.IsNullOrWhiteSpace(text))
         {
             Add(new TextAnnotation
             {
                 Kind = AnnotationKind.Text,
-                Stroke = CurrentStroke,
+                Stroke = _inlineStroke,
                 StrokeWidth = 0,
                 Text = text,
                 Origin = origin,
-                FontSize = tb.FontSize,
-                BackgroundColor = TextBackgroundEnabled ? TextBackgroundColor : null,
-                BackgroundOpacity = TextBackgroundOpacity,
+                FontSize = TextFontSizes.Clamp(tb.FontSize),
+                BackgroundColor = _inlineBackgroundEnabled ? _inlineBackgroundColor : null,
+                BackgroundOpacity = _inlineBackgroundEnabled ? _inlineBackgroundOpacity : 0,
             });
         }
 
@@ -760,6 +794,30 @@ public sealed partial class AnnotationCanvas
             Focus();
         }
     }
+
+    /// <summary>
+    /// Normalizes editor text for storage: the TextBox reports line
+    /// breaks as CRLF, so without this every multi-line edit commit
+    /// differed from the stored LF text and recorded a spurious undo
+    /// step even when nothing changed. Trailing whitespace (including
+    /// a final Shift+Enter) is trimmed; leading/internal spacing and
+    /// blank lines are the user's and stay.
+    /// </summary>
+    internal static string NormalizeInlineText(string? text)
+        => (text ?? string.Empty)
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace('\r', '\n')
+            .TrimEnd();
+
+    /// <summary>Editor background matching the captured inline style.</summary>
+    private Brush InlineTextBackgroundBrush()
+        => _inlineBackgroundEnabled
+            ? GetFrozenBrush(Color.FromArgb(
+                (byte)Math.Round(Math.Clamp(_inlineBackgroundOpacity, 0, 1) * 255),
+                _inlineBackgroundColor.R,
+                _inlineBackgroundColor.G,
+                _inlineBackgroundColor.B))
+            : Brushes.Transparent;
 
     /// <summary>
     /// Builds a thread-local <see cref="Style"/> for the inline <see cref="TextBox"/>

@@ -377,6 +377,22 @@ public static partial class ScrollStitcher
             return;
         }
 
+        // This copy is unsafe pointer arithmetic into the bitmap's back
+        // buffer: a stale/mismatched plan (wrong tile, wrong destination,
+        // out-of-range offset) must fail as an exception here instead of
+        // writing outside the allocation.
+        if (dest.Format != PixelFormats.Bgra32
+            || tile.Width != dest.PixelWidth
+            || offset.TopSkip < 0
+            || offset.DestY < 0
+            || (long)offset.TopSkip + offset.RowsContributed > tile.Height
+            || (long)offset.DestY + offset.RowsContributed > dest.PixelHeight)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(offset),
+                "Stitch offset does not fit the tile/destination pair.");
+        }
+
         var src = tile.DangerousGetArray();
         int srcStride = tile.Stride;
         int rowBytes = tile.Width * 4;
@@ -489,10 +505,14 @@ public static partial class ScrollStitcher
                 ? precomputedAlignments[i - 1]
                 : AlignVerticalTilesPixelsWithFooter(prev, cur, scrollHintPx);
 
-            int topSkip = alignment.TopSkip;
+            // Cached alignments are trusted layout input to unsafe copies:
+            // clamp them into the tile so a stale/corrupt alignment can
+            // never produce a negative or over-long contribution (which
+            // would read/write outside the tile and destination buffers).
+            int topSkip = Math.Clamp(alignment.TopSkip, 0, curHeight);
             string mode = alignment.Mode;
             TileRelation relation = alignment.Relation;
-            int stickyFooterRows = alignment.StickyBottomRows;
+            int stickyFooterRows = Math.Clamp(alignment.StickyBottomRows, 0, curHeight);
 
             if (relation == TileRelation.FullDuplicate)
             {
@@ -583,6 +603,16 @@ public static partial class ScrollStitcher
                 var tile = tiles[i];
                 var off = offsets[i];
                 if (off.RowsContributed <= 0) continue;
+                if (tile.Width != width
+                    || off.TopSkip < 0
+                    || off.DestY < 0
+                    || (long)off.TopSkip + off.RowsContributed > tile.Height
+                    || (long)off.DestY + off.RowsContributed > totalHeight)
+                {
+                    throw new ArgumentOutOfRangeException(
+                        nameof(offsets),
+                        "Stitch offset does not fit the tile/destination pair.");
+                }
                 var src = tile.DangerousGetArray();
                 int srcStride = tile.Stride;
                 int srcY = off.TopSkip;

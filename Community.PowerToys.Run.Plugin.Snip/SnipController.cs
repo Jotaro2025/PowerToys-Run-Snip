@@ -1810,18 +1810,28 @@ public static class SnipController
             {
                 try
                 {
-                    using var buffer = new System.IO.MemoryStream();
-                    PngEncoder.EncodeToStream(result.Result, buffer, settings.DefaultSaveFormat, settings.JpegQuality);
-                    saveBytes = buffer.ToArray();
+                    // Thread-pool encode: this runs on the capture STA
+                    // after ShowDialog, and a large TIFF/GIF/WebP encode
+                    // must not freeze it.
+                    saveBytes = await PngEncoder.EncodeAsync(
+                        result.Result,
+                        settings.DefaultSaveFormat,
+                        settings.JpegQuality).ConfigureAwait(true);
                     saveExtension = PngEncoder.ExtensionFor(settings.DefaultSaveFormat);
                 }
                 catch (Exception ex)
                 {
-                    // Codec unavailable/failure: report instead of losing
-                    // the capture silently (clipboard copy already ran).
-                    Log.Exception($"Snip auto-save encode failed: {ex.Message}", ex, typeof(SnipController));
-                    notify(Properties.Resources.msg_failed, ex.Message);
-                    return;
+                    // Codec unavailable/failure: fall back to the PNG
+                    // bytes already encoded instead of losing the
+                    // auto-save entirely. The saved path in the
+                    // notification carries the .png extension, so the
+                    // substitution is visible, not silent.
+                    Log.Exception(
+                        $"Snip auto-save encode failed, saving PNG instead: {ex.Message}",
+                        ex,
+                        typeof(SnipController));
+                    saveBytes = result.PngBytes;
+                    saveExtension = ".png";
                 }
             }
 

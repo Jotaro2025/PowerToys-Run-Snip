@@ -22,6 +22,15 @@ public static class LocalTranslationApi
     private static readonly object Sync = new();
 
     private static LocalTranslationApiServer? _server;
+
+    // Token minted by Apply when settings carry none yet. Cached so
+    // repeated applies reuse it (instead of rotating the credential on
+    // every apply) without mutating the caller's settings instance —
+    // Main publishes settings as immutable snapshots, and writing the
+    // token back into one broke that invariant. PersistToken stores it
+    // in settings.json; once a later snapshot carries it explicitly,
+    // the cache is dropped. Guarded by Sync.
+    private static string? _generatedToken;
     private static LocalApiSettingsSnapshot? _snapshot;
     private static string? _serverSignature;
     private static Task _shutdownTask = Task.CompletedTask;
@@ -82,13 +91,11 @@ public static class LocalTranslationApi
             return;
         }
 
-        // Clone first, then read only the clone: the live settings
-        // object is mutated field-by-field on other threads
-        // (UpdateSettings, settings-window CopyFrom), so reading the
-        // snapshot fields, enabled flag, token, port and origins
-        // directly from it could combine values from two different
-        // settings generations (e.g. new port with the old token).
-        // Every decision below derives from this one clone.
+        // Clone first, then read only the clone: callers pass either a
+        // published immutable snapshot or the settings window's mutable
+        // draft, and every decision below must derive from one
+        // consistent generation either way. Nothing here writes back
+        // into the caller's instance.
         var clone = settings.Clone();
 
         // Snapshot even when disabling: requests already in flight keep
@@ -101,11 +108,32 @@ public static class LocalTranslationApi
         }
 
         string token = clone.LocalApiToken;
-        if (string.IsNullOrWhiteSpace(token))
+        if (string.IsNullOrWhiteSpace(token) && clone.LocalApiTokenUndecryptable)
+        {
+            // Stored token cannot be decrypted on this machine/user. Do
+            // not silently mint and persist a replacement over it (that
+            // would break every configured client and destroy the stored
+            // value if the settings later return to the original machine);
+            // stay stopped until the user explicitly regenerates.
+            Log.Warn(
+                "Snip local API not started: stored token could not be decrypted; regenerate it in settings.",
+                typeof(LocalTranslationApi));
+            StopLocked();
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            _generatedToken = null;
+        }
+        else if (_generatedToken != null)
+        {
+            token = _generatedToken;
+        }
+        else
         {
             token = GenerateToken();
-            clone.LocalApiToken = token;
-            settings.LocalApiToken = token;
+            _generatedToken = token;
             PersistToken(token);
         }
 

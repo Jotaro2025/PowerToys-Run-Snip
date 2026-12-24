@@ -189,13 +189,21 @@ public sealed class PinImageWindow : Window
             evicted = PixelBudget.Register(_pinId, pixels);
         }
 
+        CloseEvictedPins(evicted);
+    }
+
+    private static void CloseEvictedPins(IReadOnlyList<long> evicted)
+    {
         foreach (long evictedId in evicted)
         {
             PinImageWindow? victim;
             lock (LivePinsLock)
             {
+                // The victim stays in LivePins until its Closed handler
+                // unregisters it: removing it here first meant a failed
+                // Close left a live window that the budget no longer
+                // accounted for and no later eviction could ever reach.
                 LivePins.TryGetValue(evictedId, out victim);
-                LivePins.Remove(evictedId);
             }
 
             if (victim == null)
@@ -208,13 +216,48 @@ public sealed class PinImageWindow : Window
                 typeof(PinImageWindow));
             try
             {
-                victim.Dispatcher.BeginInvoke(new Action(victim.Close));
+                victim.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        victim.Close();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"Snip pin eviction close failed: {ex.Message}", typeof(PinImageWindow));
+                        ReRegisterPin(victim);
+                    }
+                }));
             }
             catch (Exception ex)
             {
                 Log.Warn($"Snip pin eviction close failed: {ex.Message}", typeof(PinImageWindow));
+                ReRegisterPin(victim);
             }
         }
+    }
+
+    /// <summary>
+    /// An evicted pin whose Close failed is still live and still holds
+    /// its bitmap: put it back on the budget (as newest, so the next
+    /// eviction takes a different pin first) instead of leaving it
+    /// unaccounted. Any pins that evicts are closed in turn.
+    /// </summary>
+    private static void ReRegisterPin(PinImageWindow pin)
+    {
+        IReadOnlyList<long> evicted;
+        lock (LivePinsLock)
+        {
+            if (!LivePins.ContainsKey(pin._pinId))
+            {
+                return; // Closed meanwhile; nothing to account for.
+            }
+
+            long pixels = (long)pin._bitmap.PixelWidth * pin._bitmap.PixelHeight;
+            evicted = PixelBudget.Register(pin._pinId, pixels);
+        }
+
+        CloseEvictedPins(evicted);
     }
 
     private void UnregisterPin()

@@ -71,7 +71,7 @@ public class LocalTranslationApiServerTests
         string contentType = "application/json")
     {
         using var client = new TcpClient();
-        await client.ConnectAsync(IPAddress.Loopback, server.Port);
+        await client.ConnectAsync(IPAddress.Loopback, server.Port).WaitAsync(TimeSpan.FromSeconds(15));
         using var stream = client.GetStream();
 
         var request = new StringBuilder()
@@ -279,7 +279,7 @@ public class LocalTranslationApiServerTests
             entered.TrySetResult();
             await release.Task;
             return texts;
-        }, translationTimeout: TimeSpan.FromMilliseconds(1000));
+        }, translationTimeout: TimeSpan.FromMilliseconds(1500));
         var pending = SendAsync(server, "POST", "/v1/translate", TranslateJson("slow"));
         try
         {
@@ -303,9 +303,9 @@ public class LocalTranslationApiServerTests
     {
         await using var server = Start(async (texts, _, token) =>
         {
-            await Task.Delay(1500, token);
+            await Task.Delay(3000, token);
             return texts;
-        }, requestTimeout: TimeSpan.FromMilliseconds(500), translationTimeout: TimeSpan.FromSeconds(15));
+        }, requestTimeout: TimeSpan.FromMilliseconds(1000), translationTimeout: TimeSpan.FromSeconds(15));
 
         Assert.AreEqual(200, (await SendAsync(server, "POST", "/v1/translate", TranslateJson("slow"))).Status);
     }
@@ -400,7 +400,7 @@ public class LocalTranslationApiServerTests
             $"0\r\n\r\n";
 
         using var tcp = new System.Net.Sockets.TcpClient();
-        await tcp.ConnectAsync(System.Net.IPAddress.Loopback, server.Port);
+        await tcp.ConnectAsync(System.Net.IPAddress.Loopback, server.Port).WaitAsync(TimeSpan.FromSeconds(15));
         await using var stream = tcp.GetStream();
         byte[] requestBytes = System.Text.Encoding.UTF8.GetBytes(rawRequest);
         await stream.WriteAsync(requestBytes);
@@ -546,7 +546,7 @@ public class LocalTranslationApiServerTests
         server.Start();
 
         using var client = new TcpClient();
-        await client.ConnectAsync(IPAddress.Loopback, server.Port);
+        await client.ConnectAsync(IPAddress.Loopback, server.Port).WaitAsync(TimeSpan.FromSeconds(15));
         using var stream = client.GetStream();
 
         string body1 = """{"texts":["hello"],"target":"zh-Hans"}""";

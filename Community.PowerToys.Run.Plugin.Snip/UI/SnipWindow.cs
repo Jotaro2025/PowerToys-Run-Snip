@@ -248,7 +248,11 @@ public sealed partial class SnipWindow : Window
         }
 
         _toolbar.ToolChanged += OnToolbarToolChanged;
-        _toolbar.MosaicEffectChanged += (sender, effect) => _annoCanvas.CurrentMosaicEffect = effect;
+        _toolbar.MosaicEffectChanged += (sender, effect) =>
+        {
+            _annoCanvas.CommitInlineText();
+            _annoCanvas.CurrentMosaicEffect = effect;
+        };
         _toolbar.ColorChanged += (sender, c) =>
         {
             _annoCanvas.CurrentStroke = c;
@@ -281,7 +285,13 @@ public sealed partial class SnipWindow : Window
         _toolbar.RedoClicked += (sender, e) => _annoCanvas.Redo();
         _toolbar.FontSizeStepClicked += (sender, steps) => _annoCanvas.AdjustFontSize(steps);
         _annoCanvas.FontSizeChanged += (sender, size) => _toolbar.SetFontSize(size);
-        _toolbar.HelpClicked += (sender, e) => ToggleShortcutHelp();
+        _toolbar.HelpClicked += (sender, e) =>
+        {
+            // Help is keyboard-modal and takes focus; commit the text
+            // first so Enter/Esc there cannot act on a hidden editor.
+            _annoCanvas.CommitInlineText();
+            ToggleShortcutHelp();
+        };
 
         // Not async lambdas: an async void handler would let any fault escape
         // to the Dispatcher. SafeFireAndForget observes and logs instead.
@@ -333,9 +343,21 @@ public sealed partial class SnipWindow : Window
             _annoCanvas.CommitInlineText();
             SafeFireAndForget.Run(() => DoConfirmAsync(), "SnipWindow.DoConfirmAsync", typeof(SnipWindow));
         };
-        _toolbar.ScrollCaptureClicked += OnScrollCaptureToggled;
-        _toolbar.ScrollUpCaptureClicked += OnScrollUpCaptureToggled;
-        _toolbar.RecordGifClicked += OnRecordGifToggled;
+        _toolbar.ScrollCaptureClicked += (sender, e) =>
+        {
+            _annoCanvas.CommitInlineText();
+            OnScrollCaptureToggled(sender, e);
+        };
+        _toolbar.ScrollUpCaptureClicked += (sender, e) =>
+        {
+            _annoCanvas.CommitInlineText();
+            OnScrollUpCaptureToggled(sender, e);
+        };
+        _toolbar.RecordGifClicked += (sender, e) =>
+        {
+            _annoCanvas.CommitInlineText();
+            OnRecordGifToggled(sender, e);
+        };
         _toolbar.AspectRatioChanged += OnAspectRatioChanged;
 
         _root = new Canvas { ClipToBounds = true, Background = Brushes.Transparent };
@@ -519,6 +541,11 @@ public sealed partial class SnipWindow : Window
 
     private void OnAspectRatioChanged(object? sender, AspectRatioMode mode)
     {
+        // The selection is about to shrink around its center; commit
+        // any inline text first so the editor does not float over a
+        // selection that no longer contains it.
+        _annoCanvas.CommitInlineText();
+
         // Picking a ratio with a selection already up shrinks it to that
         // ratio around its center; a result below the minimum selection size
         // keeps the old rect (the lock still applies to the next drag/resize).

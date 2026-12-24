@@ -19,6 +19,13 @@ namespace Community.PowerToys.Run.Plugin.Snip;
 
 public partial class Main
 {
+    // Serializes snapshot publication: UpdateSettings (host thread) and
+    // the settings window's onSaved (UI thread) each clone the current
+    // snapshot, build the next generation, and publish it wholesale.
+    // Without the lock, two overlapping builds could publish in the
+    // wrong order and silently roll back the other's changes.
+    private readonly object _settingsPublishLock = new();
+
     // Option keys are persisted in PowerToys settings; keep them stable.
     private const string OptionSaveDirectory = "SaveDirectory";
     private const string OptionCopyAfterCapture = "CopyAfterCapture";
@@ -438,6 +445,10 @@ public partial class Main
                 DisplayDescription = Properties.Resources.opt_local_api_port_desc,
                 PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
                 NumberValue = settings.LocalApiPort,
+                NumberBoxMin = 1024,
+                NumberBoxMax = 65535,
+                NumberBoxSmallChange = 1,
+                NumberBoxLargeChange = 100,
             },
             new PluginAdditionalOption()
             {
@@ -498,7 +509,24 @@ public partial class Main
         throw new NotImplementedException();
     }
 
+    /// <summary>
+    /// Clamps a Numberbox option into range. NaN (an emptied Numberbox on
+    /// the PowerToys settings page) keeps the current value instead of
+    /// publishing (int)NaN == int.MinValue into the snapshot, where it
+    /// would surface in the settings window and AdditionalOptions.
+    /// </summary>
+    internal static int ClampOption(double value, int min, int max, int fallback)
+        => double.IsNaN(value) ? fallback : (int)Math.Clamp(value, min, max);
+
     public void UpdateSettings(PowerLauncherPluginSettings settings)
+    {
+        lock (_settingsPublishLock)
+        {
+            UpdateSettingsLocked(settings);
+        }
+    }
+
+    private void UpdateSettingsLocked(PowerLauncherPluginSettings settings)
     {
         // The host can deliver a queued settings change after Dispose;
         // applying it would resurrect the hotkey service, the snip STA and
@@ -534,7 +562,7 @@ public partial class Main
         var jpegQuality = options.FirstOrDefault(x => x.Key == OptionJpegQuality)?.NumberValue;
         if (jpegQuality.HasValue)
         {
-            next.JpegQuality = (int)Math.Clamp(jpegQuality.Value, 1, 100);
+            next.JpegQuality = ClampOption(jpegQuality.Value, 1, 100, next.JpegQuality);
         }
 
         // Newer options: absent in settings from an older version, which
@@ -554,19 +582,19 @@ public partial class Main
         var gifInterval = options.FirstOrDefault(x => x.Key == OptionGifFrameIntervalMs)?.NumberValue;
         if (gifInterval.HasValue)
         {
-            next.GifFrameIntervalMs = (int)Math.Clamp(gifInterval.Value, 20, 1000);
+            next.GifFrameIntervalMs = ClampOption(gifInterval.Value, 20, 1000, next.GifFrameIntervalMs);
         }
 
         var gifMaxDimension = options.FirstOrDefault(x => x.Key == OptionGifMaxDimension)?.NumberValue;
         if (gifMaxDimension.HasValue)
         {
-            next.GifMaxDimension = (int)Math.Clamp(gifMaxDimension.Value, 240, 2560);
+            next.GifMaxDimension = ClampOption(gifMaxDimension.Value, 240, 2560, next.GifMaxDimension);
         }
 
         var gifMaxFrames = options.FirstOrDefault(x => x.Key == OptionGifMaxFrames)?.NumberValue;
         if (gifMaxFrames.HasValue)
         {
-            next.GifMaxFrames = (int)Math.Clamp(gifMaxFrames.Value, 10, 600);
+            next.GifMaxFrames = ClampOption(gifMaxFrames.Value, 10, 600, next.GifMaxFrames);
         }
 
         // Screenshot history is opt-in (default off). A persisted true from
@@ -598,19 +626,19 @@ public partial class Main
         var delay = options.FirstOrDefault(x => x.Key == OptionCaptureDelayMs)?.NumberValue;
         if (delay.HasValue && delay.Value >= 0)
         {
-            next.CaptureDelayMs = (int)Math.Clamp(delay.Value, 0, 2000);
+            next.CaptureDelayMs = ClampOption(delay.Value, 0, 2000, next.CaptureDelayMs);
         }
 
         var scrollInterval = options.FirstOrDefault(x => x.Key == OptionScrollIntervalMs)?.NumberValue;
         if (scrollInterval.HasValue)
         {
-            next.ScrollIntervalMs = (int)Math.Clamp(scrollInterval.Value, 50, 1000);
+            next.ScrollIntervalMs = ClampOption(scrollInterval.Value, 50, 1000, next.ScrollIntervalMs);
         }
 
         var scrollMax = options.FirstOrDefault(x => x.Key == OptionScrollMaxTiles)?.NumberValue;
         if (scrollMax.HasValue)
         {
-            next.ScrollMaxTiles = (int)Math.Clamp(scrollMax.Value, 10, 500);
+            next.ScrollMaxTiles = ClampOption(scrollMax.Value, 10, 500, next.ScrollMaxTiles);
         }
 
         next.CheckForUpdates = options.FirstOrDefault(x => x.Key == OptionCheckForUpdates)?.Value ?? false;
@@ -646,7 +674,7 @@ public partial class Main
         var textBgOpacity = options.FirstOrDefault(x => x.Key == OptionTextBackgroundOpacityPercent)?.NumberValue;
         if (textBgOpacity.HasValue)
         {
-            next.TextBackgroundOpacityPercent = (int)Math.Clamp(textBgOpacity.Value, 0, 100);
+            next.TextBackgroundOpacityPercent = ClampOption(textBgOpacity.Value, 0, 100, next.TextBackgroundOpacityPercent);
         }
 
         var beautifyEnabled = options.FirstOrDefault(x => x.Key == OptionBeautifyEnabled);
@@ -658,13 +686,13 @@ public partial class Main
         var beautifyPadding = options.FirstOrDefault(x => x.Key == OptionBeautifyPadding)?.NumberValue;
         if (beautifyPadding.HasValue)
         {
-            next.BeautifyPadding = (int)Math.Clamp(beautifyPadding.Value, 0, 256);
+            next.BeautifyPadding = ClampOption(beautifyPadding.Value, 0, 256, next.BeautifyPadding);
         }
 
         var beautifyRadius = options.FirstOrDefault(x => x.Key == OptionBeautifyCornerRadius)?.NumberValue;
         if (beautifyRadius.HasValue)
         {
-            next.BeautifyCornerRadius = (int)Math.Clamp(beautifyRadius.Value, 0, 64);
+            next.BeautifyCornerRadius = ClampOption(beautifyRadius.Value, 0, 64, next.BeautifyCornerRadius);
         }
 
         var beautifyShadow = options.FirstOrDefault(x => x.Key == OptionBeautifyShadow);
@@ -682,7 +710,7 @@ public partial class Main
         var strokeWidth = options.FirstOrDefault(x => x.Key == "LastStrokeWidth")?.NumberValue;
         if (strokeWidth.HasValue && strokeWidth.Value > 0)
         {
-            next.LastStrokeWidth = Math.Clamp(strokeWidth.Value, 1.0, 24.0);
+            next.LastStrokeWidth = double.IsNaN(strokeWidth.Value) ? next.LastStrokeWidth : Math.Clamp(strokeWidth.Value, 1.0, 24.0);
         }
 
         // Hidden option written by the capture flow (repeat last selection);
@@ -761,25 +789,36 @@ public partial class Main
         var localApiPortOpt = options.FirstOrDefault(x => x.Key == OptionLocalApiPort);
         if (localApiPortOpt != null)
         {
-            next.LocalApiPort = (int)Math.Clamp(localApiPortOpt.NumberValue, 1024, 65535);
+            next.LocalApiPort = ClampOption(localApiPortOpt.NumberValue, 1024, 65535, next.LocalApiPort);
         }
 
         var storedLocalToken = options.FirstOrDefault(x => x.Key == OptionLocalApiToken)?.TextValue ?? string.Empty;
         if (string.IsNullOrWhiteSpace(storedLocalToken))
         {
+            next.LocalApiTokenUndecryptable = false;
             if (!string.IsNullOrEmpty(next.LocalApiToken))
+            {
+                EnsureProtectedSecretPersisted(OptionLocalApiToken, next.LocalApiToken);
+            }
+        }
+        else if (SecretProtector.TryUnprotect(storedLocalToken, out string plainLocalToken))
+        {
+            next.LocalApiToken = plainLocalToken;
+            next.LocalApiTokenUndecryptable = false;
+            if (SecretProtector.NeedsMigration(storedLocalToken))
             {
                 EnsureProtectedSecretPersisted(OptionLocalApiToken, next.LocalApiToken);
             }
         }
         else
         {
-            next.LocalApiToken = SecretProtector.Unprotect(storedLocalToken);
-            if (SecretProtector.NeedsMigration(storedLocalToken)
-                || !SecretProtector.IsProtected(storedLocalToken))
-            {
-                EnsureProtectedSecretPersisted(OptionLocalApiToken, next.LocalApiToken);
-            }
+            // A protected token exists but DPAPI cannot decrypt it here
+            // (settings restored from another machine/user). Keep the
+            // stored ciphertext untouched: flag it so no save or API
+            // auto-generation overwrites it with an empty/new token.
+            // Only an explicit regenerate in settings replaces it.
+            next.LocalApiToken = string.Empty;
+            next.LocalApiTokenUndecryptable = true;
         }
 
         next.LocalApiAllowedOrigins = options.FirstOrDefault(x => x.Key == OptionLocalApiAllowedOrigins)?.TextValue
@@ -804,7 +843,7 @@ public partial class Main
         var fnmtIdle = options.FirstOrDefault(x => x.Key == OptionFirefoxNmtIdleUnloadMinutes)?.NumberValue;
         if (fnmtIdle.HasValue)
         {
-            next.FirefoxNmtIdleUnloadMinutes = (int)Math.Clamp(fnmtIdle.Value, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes);
+            next.FirefoxNmtIdleUnloadMinutes = ClampOption(fnmtIdle.Value, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes, next.FirefoxNmtIdleUnloadMinutes);
         }
 
         FirefoxNmtTranslatorCache.ConfigureIdleUnload(next.FirefoxNmtIdleUnloadMinutes);

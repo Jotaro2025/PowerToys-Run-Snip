@@ -43,6 +43,14 @@ namespace Community.PowerToys.Run.Plugin.Snip.Services;
 /// legacy plaintext, it is deleted instead of being left readable while
 /// encryption keeps failing (the cache is disposable; entries stay in
 /// memory and a later successful flush rewrites them protected).
+/// Cross-process: the Run plugin and a settings window (or a second
+/// PowerToys instance) can hold this cache at once. Flush/Clear run under
+/// a cross-process file lock, and every Lookup/Store/Flush first merges
+/// on-disk changes made by another process: entries stored elsewhere
+/// appear, a clear elsewhere drops this process's non-dirty entries
+/// instead of being resurrected by the next flush, and a rotated salt
+/// drops entries keyed under the old salt. Only entries stored in this
+/// process since the last flush (dirty) overlay the disk state.
 /// The cache is a single JSON file in LocalAppData, capped at
 /// <see cref="MaxEntries"/> least-recently-used entries. Writes are explicit
 /// (<see cref="Flush"/>) so a batch of stores costs one file write.
@@ -84,6 +92,18 @@ public static class TranslationMemory
     private static Dictionary<string, Entry>? _entries;
     private static string? _pathOverride;
 
+    // On-disk identity (existence + mtime + length) of the cache and salt
+    // files as last seen by this process; a change means another process
+    // wrote/cleared/rotated and the in-memory state must merge (see
+    // MergeFromDiskLocked). Null = not yet observed.
+    private static (bool Exists, long MtimeTicks, long Length)? _cacheStamp;
+    private static (bool Exists, long MtimeTicks, long Length)? _saltStamp;
+
+    // True on a thread currently holding the cross-process lock (Flush /
+    // Clear), so salt generation under it does not try to re-acquire it.
+    [ThreadStatic]
+    private static bool _holdingCrossProcessLock;
+
     // Per-install HMAC salt. Loaded (or generated) lazily under Sync; the
     // persisted form is DPAPI-encrypted next to the cache file. When
     // persistence fails the salt is ephemeral for this process and Flush
@@ -104,6 +124,7 @@ public static class TranslationMemory
             lock (Sync)
             {
                 EnsureLoaded();
+                MergeFromDiskLocked();
                 return _entries.Count;
             }
         }
@@ -154,6 +175,7 @@ public static class TranslationMemory
         lock (Sync)
         {
             EnsureLoaded();
+            MergeFromDiskLocked();
             long now = DateTime.UtcNow.Ticks;
             for (int i = 0; i < sources.Count; i++)
             {
@@ -180,6 +202,7 @@ public static class TranslationMemory
                             continue;
                         }
 
+                        entry.Dirty = true;
                         _entries[key] = entry;
                     }
                 }
@@ -229,6 +252,7 @@ public static class TranslationMemory
         lock (Sync)
         {
             EnsureLoaded();
+            MergeFromDiskLocked();
             long now = DateTime.UtcNow.Ticks;
             for (int i = 0; i < count; i++)
             {
@@ -253,6 +277,7 @@ public static class TranslationMemory
                     ProtectedValue = null,
                     CreatedUtcTicks = now,
                     LastUsedUtcTicks = now,
+                    Dirty = true,
                 };
             }
 
@@ -295,10 +320,41 @@ public static class TranslationMemory
         }
     }
 
-    /// <summary>Writes a snapshot without holding the lookup lock during encryption, serialization or disk I/O.</summary>
+    /// <summary>
+    /// Writes a snapshot without holding the lookup lock during encryption,
+    /// serialization or disk I/O. Serialized across processes with a file
+    /// lock, and merges other processes' on-disk changes first so their
+    /// entries are not overwritten and their clear is not resurrected.
+    /// </summary>
     public static void Flush()
     {
         lock (WriteSync)
+        {
+            using IDisposable? crossProcess = DownloadPathLock.AcquireBlocking(
+                CacheFilePath, TimeSpan.FromSeconds(5));
+            if (crossProcess == null)
+            {
+                // Another process is flushing/clearing; keep the revision
+                // dirty so a later flush retries instead of racing it.
+                Log.Warn("Snip translation cache flush deferred: cross-process lock busy.", typeof(TranslationMemory));
+                ScheduleFlush();
+                return;
+            }
+
+            _holdingCrossProcessLock = true;
+            try
+            {
+                FlushLocked();
+            }
+            finally
+            {
+                _holdingCrossProcessLock = false;
+            }
+        }
+    }
+
+    private static void FlushLocked()
+    {
         {
             List<SnapshotEntry> snapshot;
             string path;
@@ -309,6 +365,7 @@ public static class TranslationMemory
             lock (Sync)
             {
                 EnsureLoaded();
+                MergeFromDiskLocked();
                 if (_revision == _writtenRevision)
                 {
                     return;
@@ -351,6 +408,7 @@ public static class TranslationMemory
                     if (ReferenceEquals(_salt, salt))
                     {
                         _saltPersisted = true;
+                        _saltStamp = StampOf(SaltFilePath(path));
                     }
                 }
             }
@@ -402,16 +460,22 @@ public static class TranslationMemory
                 {
                     foreach (var item in snapshot)
                     {
-                        if (item.Ciphertext != null
-                            && _entries.TryGetValue(item.Key, out var current)
+                        if (_entries.TryGetValue(item.Key, out var current)
                             && ReferenceEquals(current, item.Entry))
                         {
-                            current.ProtectedValue ??= item.Ciphertext;
+                            if (item.Ciphertext != null)
+                            {
+                                current.ProtectedValue ??= item.Ciphertext;
+                            }
+
+                            current.Dirty = false;
                         }
                     }
 
                     _writtenRevision = revision;
                     _diskHasPlaintext = false;
+                    _cacheStamp = StampOf(path);
+                    _saltStamp = StampOf(SaltFilePath(path));
                 }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
@@ -433,6 +497,33 @@ public static class TranslationMemory
     {
         lock (WriteSync)
         {
+            // Cross-process lock so a concurrent flush in another process
+            // cannot rewrite the cache between the deletes below. On
+            // timeout clear anyway: privacy beats serialization, and the
+            // other process's merge-on-flush drops its non-dirty entries
+            // when it sees the files gone.
+            using IDisposable? crossProcess = DownloadPathLock.AcquireBlocking(
+                CacheFilePath, TimeSpan.FromSeconds(5));
+            if (crossProcess == null)
+            {
+                Log.Warn("Snip translation cache clear proceeding without cross-process lock (busy).", typeof(TranslationMemory));
+            }
+
+            _holdingCrossProcessLock = crossProcess != null;
+            try
+            {
+                ClearLocked();
+            }
+            finally
+            {
+                _holdingCrossProcessLock = false;
+            }
+        }
+    }
+
+    private static void ClearLocked()
+    {
+        {
             lock (Sync)
             {
                 FlushTimer.Change(Timeout.Infinite, Timeout.Infinite);
@@ -447,6 +538,8 @@ public static class TranslationMemory
                 _saltPersisted = false;
                 TryDelete(CacheFilePath);
                 TryDelete(SaltFilePath(CacheFilePath));
+                _cacheStamp = StampOf(CacheFilePath);
+                _saltStamp = StampOf(SaltFilePath(CacheFilePath));
             }
         }
     }
@@ -466,6 +559,8 @@ public static class TranslationMemory
                 _salt = null;
                 _saltPersisted = false;
                 _diskHasPlaintext = false;
+                _cacheStamp = null;
+                _saltStamp = null;
                 ForceEncryptionFailureForTests = false;
             }
         }
@@ -530,9 +625,93 @@ public static class TranslationMemory
             return _salt!;
         }
 
-        _salt = RandomNumberGenerator.GetBytes(SaltLength);
-        _saltPersisted = PersistSalt(CacheFilePath, _salt);
-        return _salt;
+        // Generate under the cross-process lock when possible: two
+        // processes generating different salts and overwriting each
+        // other's salt file would orphan the loser's keys. Non-blocking
+        // only — Sync is held here and Flush takes the locks in the
+        // opposite order, so waiting could deadlock. If the lock is busy
+        // (or already held by this thread, during Flush/Clear), generate
+        // without the extra acquisition; when busy elsewhere the salt
+        // stays ephemeral and unpersisted rather than clobbering the
+        // other process's salt file, and merge-on-flush reconciles.
+        IDisposable? lease = null;
+        bool mayPersist = _holdingCrossProcessLock;
+        if (!mayPersist && DownloadPathLock.TryAcquire(CacheFilePath, out lease))
+        {
+            mayPersist = true;
+            if (TryLoadSaltLocked())
+            {
+                lease?.Dispose();
+                return _salt!;
+            }
+        }
+
+        try
+        {
+            _salt = RandomNumberGenerator.GetBytes(SaltLength);
+            _saltPersisted = mayPersist && PersistSalt(CacheFilePath, _salt);
+            if (_saltPersisted)
+            {
+                _saltStamp = StampOf(SaltFilePath(CacheFilePath));
+            }
+
+            return _salt;
+        }
+        finally
+        {
+            lease?.Dispose();
+        }
+    }
+
+    private static (bool Exists, long MtimeTicks, long Length) StampOf(string path)
+    {
+        var info = new FileInfo(path);
+        return info.Exists
+            ? (true, info.LastWriteTimeUtc.Ticks, info.Length)
+            : (false, 0, 0);
+    }
+
+    private enum SaltFileState
+    {
+        Missing,
+        Ok,
+        Undecryptable,
+    }
+
+    /// <summary>Reads and decrypts the salt file without touching shared state.</summary>
+    private static SaltFileState TryReadSaltFile(string saltPath, out byte[]? salt)
+    {
+        salt = null;
+        try
+        {
+            if (!File.Exists(saltPath))
+            {
+                return SaltFileState.Missing;
+            }
+
+            string stored = File.ReadAllText(saltPath).Trim();
+            if (!stored.StartsWith(SaltPrefix, StringComparison.Ordinal))
+            {
+                throw new FormatException("Unrecognized translation-memory salt format.");
+            }
+
+            byte[] cipher = Convert.FromBase64String(stored.Substring(SaltPrefix.Length));
+            byte[] decrypted = ProtectedData.Unprotect(cipher, SaltEntropy, DataProtectionScope.CurrentUser);
+            if (decrypted.Length < 16)
+            {
+                CryptographicOperations.ZeroMemory(decrypted);
+                throw new FormatException("Translation-memory salt is too short.");
+            }
+
+            salt = decrypted;
+            return SaltFileState.Ok;
+        }
+        catch (Exception ex) when (ex is CryptographicException || ex is FormatException
+            || ex is IOException || ex is UnauthorizedAccessException)
+        {
+            Log.Warn($"Snip translation cache salt could not be loaded ({ex.Message}); a new salt will be generated and salted entries dropped.", typeof(TranslationMemory));
+            return SaltFileState.Undecryptable;
+        }
     }
 
     /// <summary>
@@ -549,37 +728,20 @@ public static class TranslationMemory
         }
 
         string saltPath = SaltFilePath(CacheFilePath);
-        try
+        switch (TryReadSaltFile(saltPath, out byte[]? salt))
         {
-            if (!File.Exists(saltPath))
-            {
+            case SaltFileState.Ok:
+                _salt = salt;
+                _saltPersisted = true;
+                _saltStamp = StampOf(saltPath);
+                return true;
+            case SaltFileState.Undecryptable:
+                TryDelete(saltPath);
+                _saltStamp = StampOf(saltPath);
                 return false;
-            }
-
-            string stored = File.ReadAllText(saltPath).Trim();
-            if (!stored.StartsWith(SaltPrefix, StringComparison.Ordinal))
-            {
-                throw new FormatException("Unrecognized translation-memory salt format.");
-            }
-
-            byte[] cipher = Convert.FromBase64String(stored.Substring(SaltPrefix.Length));
-            byte[] salt = ProtectedData.Unprotect(cipher, SaltEntropy, DataProtectionScope.CurrentUser);
-            if (salt.Length < 16)
-            {
-                CryptographicOperations.ZeroMemory(salt);
-                throw new FormatException("Translation-memory salt is too short.");
-            }
-
-            _salt = salt;
-            _saltPersisted = true;
-            return true;
-        }
-        catch (Exception ex) when (ex is CryptographicException || ex is FormatException
-            || ex is IOException || ex is UnauthorizedAccessException)
-        {
-            Log.Warn($"Snip translation cache salt could not be loaded ({ex.Message}); a new salt will be generated and salted entries dropped.", typeof(TranslationMemory));
-            TryDelete(saltPath);
-            return false;
+            default:
+                _saltStamp = StampOf(saltPath);
+                return false;
         }
     }
 
@@ -635,6 +797,7 @@ public static class TranslationMemory
             if (string.Equals(CacheFilePath, path, StringComparison.OrdinalIgnoreCase))
             {
                 _diskHasPlaintext = false;
+                _cacheStamp = StampOf(path);
             }
         }
 
@@ -687,6 +850,260 @@ public static class TranslationMemory
         => nowTicks - entry.LastUsedUtcTicks > IdleTtl.Ticks
             || nowTicks - entry.CreatedUtcTicks > MaxAge.Ticks;
 
+    /// <summary>
+    /// Parses on-disk entries, migrating legacy key/value formats in
+    /// memory. Caller holds Sync (salt state is guarded by it);
+    /// <paramref name="hasSalt"/> is updated when a plaintext composite
+    /// key forces salt generation.
+    /// </summary>
+    private static Dictionary<string, Entry> ParseDiskEntries(
+        List<EntryDto> list,
+        ref bool hasSalt,
+        out bool migrated,
+        out bool diskHasPlaintext)
+    {
+        var entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+        migrated = false;
+        diskHasPlaintext = false;
+        int undecryptable = 0;
+        int orphanedSalted = 0;
+        long now = DateTime.UtcNow.Ticks;
+
+        foreach (var dto in list)
+        {
+            if (string.IsNullOrEmpty(dto?.Key) || string.IsNullOrEmpty(dto.Value))
+            {
+                continue;
+            }
+
+            string key;
+            if (dto.Key.StartsWith(KeyPrefix, StringComparison.Ordinal))
+            {
+                if (!hasSalt)
+                {
+                    // Salt lost/rotated/other user: these keys can never
+                    // be looked up again, so drop rather than carry
+                    // unreachable entries until expiry.
+                    orphanedSalted++;
+                    migrated = true;
+                    continue;
+                }
+
+                key = dto.Key;
+            }
+            else if (dto.Key.StartsWith(LegacyKeyPrefix, StringComparison.Ordinal))
+            {
+                // Unsalted SHA-256 from the previous format. The source
+                // text is not recoverable from the key, so the entry
+                // stays under its legacy key until a lookup hit
+                // re-keys it (see Lookup).
+                key = dto.Key;
+            }
+            else
+            {
+                // Oldest format: plaintext composite key. The composite
+                // is known, so it can be salted right away — and the
+                // file on disk is plaintext until the rewrite lands.
+                diskHasPlaintext = true;
+                migrated = true;
+                key = SaltedKey(dto.Key);
+                hasSalt = true;
+            }
+
+            string value;
+            string? protectedValue;
+            if (dto.Value.StartsWith(ValuePrefix, StringComparison.Ordinal))
+            {
+                if (!TryUnprotectValue(dto.Value, out string? plain))
+                {
+                    // Other machine/user or corrupted: drop the entry.
+                    undecryptable++;
+                    migrated = true;
+                    continue;
+                }
+
+                value = plain;
+                protectedValue = dto.Value;
+            }
+            else
+            {
+                value = dto.Value;
+                protectedValue = null;
+                migrated = true;
+                diskHasPlaintext = true;
+            }
+
+            var entry = new Entry
+            {
+                Value = value,
+                ProtectedValue = protectedValue,
+
+                // Legacy files have no creation time; last use is the
+                // best available proxy for the absolute-age cap.
+                CreatedUtcTicks = dto.CreatedUtcTicks > 0 ? dto.CreatedUtcTicks : dto.LastUsedUtcTicks,
+                LastUsedUtcTicks = dto.LastUsedUtcTicks,
+            };
+            if (IsExpired(entry, now))
+            {
+                migrated = true;
+                continue;
+            }
+
+            entries[key] = entry;
+        }
+
+        if (undecryptable > 0)
+        {
+            Log.Warn(
+                $"Snip translation cache: dropped {undecryptable} entries that could not be decrypted (cache from another machine or user?).",
+                typeof(TranslationMemory));
+        }
+
+        if (orphanedSalted > 0)
+        {
+            Log.Warn(
+                $"Snip translation cache: dropped {orphanedSalted} salted entries whose salt is unavailable (salt file lost or cache from another machine or user?).",
+                typeof(TranslationMemory));
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// Merges on-disk changes made by another process since this process
+    /// last observed the cache/salt files. Caller holds Sync and has run
+    /// <see cref="EnsureLoaded"/>. No-op when the file stamps are
+    /// unchanged (the common case: two stats per lookup batch).
+    /// </summary>
+    /// <remarks>
+    /// Rules: a rotated/replaced salt invalidates every locally keyed
+    /// entry (dirty included — their keys cannot be recomputed without
+    /// the source text). A deleted cache/salt (clear elsewhere) drops
+    /// non-dirty entries so they are not resurrected, keeping only this
+    /// process's unflushed stores. Otherwise the disk entries are the
+    /// base and dirty local entries overlay them.
+    /// </remarks>
+    private static void MergeFromDiskLocked()
+    {
+        string path = CacheFilePath;
+        string saltPath = SaltFilePath(path);
+        var cacheStamp = StampOf(path);
+        var saltStamp = StampOf(saltPath);
+        if (_cacheStamp == cacheStamp && _saltStamp == saltStamp)
+        {
+            return;
+        }
+
+        // Salt first: it decides whether local keys mean anything at all.
+        if (_saltStamp != saltStamp)
+        {
+            switch (TryReadSaltFile(saltPath, out byte[]? diskSalt))
+            {
+                case SaltFileState.Ok when _salt == null:
+                    _salt = diskSalt;
+                    _saltPersisted = true;
+                    break;
+                case SaltFileState.Ok when !diskSalt!.AsSpan().SequenceEqual(_salt):
+                    Log.Info("Snip translation cache salt was rotated by another process; dropping locally keyed entries.", typeof(TranslationMemory));
+                    _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+                    _salt = diskSalt;
+                    _saltPersisted = true;
+                    _revision++;
+                    break;
+                case SaltFileState.Ok:
+                    _saltPersisted = true;
+                    break;
+                case SaltFileState.Undecryptable:
+                    TryDelete(saltPath);
+                    _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+                    _salt = null;
+                    _saltPersisted = false;
+                    _revision++;
+                    break;
+                case SaltFileState.Missing when _saltPersisted:
+                    // Salt file deleted elsewhere (clear): rotate locally
+                    // too instead of re-persisting the old salt (which
+                    // would make previously written keys verifiable
+                    // again). Entries keyed under it, dirty included,
+                    // cannot be re-keyed without the source text.
+                    _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+                    _salt = null;
+                    _saltPersisted = false;
+                    _revision++;
+                    break;
+            }
+        }
+
+        if (_cacheStamp != cacheStamp)
+        {
+            if (!cacheStamp.Exists)
+            {
+                // Cache deleted elsewhere (clear): do not resurrect.
+                DropNonDirtyLocked();
+                _diskHasPlaintext = false;
+            }
+            else
+            {
+                try
+                {
+                    var list = JsonSerializer.Deserialize<List<EntryDto>>(File.ReadAllText(path));
+                    if (list != null)
+                    {
+                        bool hasSalt = _salt != null;
+                        var diskEntries = ParseDiskEntries(list, ref hasSalt, out bool migrated, out bool diskHasPlaintext);
+                        foreach (var kv in _entries!)
+                        {
+                            if (kv.Value.Dirty)
+                            {
+                                diskEntries[kv.Key] = kv.Value;
+                            }
+                        }
+
+                        _entries = diskEntries;
+                        _diskHasPlaintext = diskHasPlaintext;
+                        TrimLocked();
+                        if (migrated)
+                        {
+                            _revision++;
+                            ScheduleFlush();
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+                {
+                    // Unreadable right now (another process mid-replace
+                    // despite atomic moves, or corruption): keep local
+                    // state; the stamp update below avoids re-reading
+                    // until the file changes again. Flush will overwrite
+                    // a corrupt file with the merged local state.
+                    Log.Warn($"Snip translation cache merge read failed; keeping local entries: {ex.Message}", typeof(TranslationMemory));
+                }
+            }
+        }
+
+        _cacheStamp = StampOf(path);
+        _saltStamp = StampOf(saltPath);
+
+        // If nothing local is waiting to be written, the disk already
+        // reflects the merged state; do not rewrite it on the next flush.
+        if (_entries!.Values.All(entry => !entry.Dirty) && !_diskHasPlaintext)
+        {
+            _writtenRevision = _revision;
+        }
+    }
+
+    private static void DropNonDirtyLocked()
+    {
+        var kept = _entries!
+            .Where(kv => kv.Value.Dirty)
+            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        if (kept.Count != _entries!.Count)
+        {
+            _entries = kept;
+            _revision++;
+        }
+    }
+
     [MemberNotNull(nameof(_entries))]
     private static void EnsureLoaded()
     {
@@ -701,120 +1118,27 @@ public static class TranslationMemory
             string path = CacheFilePath;
             if (!File.Exists(path))
             {
+                _cacheStamp = StampOf(path);
+                _saltStamp = StampOf(SaltFilePath(path));
                 return;
             }
 
             var list = JsonSerializer.Deserialize<List<EntryDto>>(File.ReadAllText(path));
             if (list == null)
             {
+                _cacheStamp = StampOf(path);
+                _saltStamp = StampOf(SaltFilePath(path));
                 return;
             }
-
-            long now = DateTime.UtcNow.Ticks;
-            bool migrated = false;
-            int undecryptable = 0;
-            int orphanedSalted = 0;
 
             // Load (but do not yet generate) the salt: salted entries are
             // only reachable if the salt they were keyed with still exists.
             bool hasSalt = TryLoadSaltLocked();
-            foreach (var dto in list)
-            {
-                if (string.IsNullOrEmpty(dto?.Key) || string.IsNullOrEmpty(dto.Value))
-                {
-                    continue;
-                }
-
-                string key;
-                if (dto.Key.StartsWith(KeyPrefix, StringComparison.Ordinal))
-                {
-                    if (!hasSalt)
-                    {
-                        // Salt lost/rotated/other user: these keys can never
-                        // be looked up again, so drop rather than carry
-                        // unreachable entries until expiry.
-                        orphanedSalted++;
-                        migrated = true;
-                        continue;
-                    }
-
-                    key = dto.Key;
-                }
-                else if (dto.Key.StartsWith(LegacyKeyPrefix, StringComparison.Ordinal))
-                {
-                    // Unsalted SHA-256 from the previous format. The source
-                    // text is not recoverable from the key, so the entry
-                    // stays under its legacy key until a lookup hit
-                    // re-keys it (see Lookup).
-                    key = dto.Key;
-                }
-                else
-                {
-                    // Oldest format: plaintext composite key. The composite
-                    // is known, so it can be salted right away — and the
-                    // file on disk is plaintext until the rewrite lands.
-                    _diskHasPlaintext = true;
-                    migrated = true;
-                    key = SaltedKey(dto.Key);
-                    hasSalt = true;
-                }
-
-                string value;
-                string? protectedValue;
-                if (dto.Value.StartsWith(ValuePrefix, StringComparison.Ordinal))
-                {
-                    if (!TryUnprotectValue(dto.Value, out string? plain))
-                    {
-                        // Other machine/user or corrupted: drop the entry.
-                        undecryptable++;
-                        migrated = true;
-                        continue;
-                    }
-
-                    value = plain;
-                    protectedValue = dto.Value;
-                }
-                else
-                {
-                    value = dto.Value;
-                    protectedValue = null;
-                    migrated = true;
-                    _diskHasPlaintext = true;
-                }
-
-                var entry = new Entry
-                {
-                    Value = value,
-                    ProtectedValue = protectedValue,
-
-                    // Legacy files have no creation time; last use is the
-                    // best available proxy for the absolute-age cap.
-                    CreatedUtcTicks = dto.CreatedUtcTicks > 0 ? dto.CreatedUtcTicks : dto.LastUsedUtcTicks,
-                    LastUsedUtcTicks = dto.LastUsedUtcTicks,
-                };
-                if (IsExpired(entry, now))
-                {
-                    migrated = true;
-                    continue;
-                }
-
-                _entries[key] = entry;
-            }
-
+            _entries = ParseDiskEntries(list, ref hasSalt, out bool migrated, out bool diskHasPlaintext);
+            _diskHasPlaintext = diskHasPlaintext;
             TrimLocked();
-            if (undecryptable > 0)
-            {
-                Log.Warn(
-                    $"Snip translation cache: dropped {undecryptable} entries that could not be decrypted (cache from another machine or user?).",
-                    typeof(TranslationMemory));
-            }
-
-            if (orphanedSalted > 0)
-            {
-                Log.Warn(
-                    $"Snip translation cache: dropped {orphanedSalted} salted entries whose salt is unavailable (salt file lost or cache from another machine or user?).",
-                    typeof(TranslationMemory));
-            }
+            _cacheStamp = StampOf(path);
+            _saltStamp = StampOf(SaltFilePath(path));
 
             if (migrated)
             {
@@ -833,11 +1157,15 @@ public static class TranslationMemory
             _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
             _diskHasPlaintext = false;
             TryDelete(CacheFilePath);
+            _cacheStamp = StampOf(CacheFilePath);
+            _saltStamp = StampOf(SaltFilePath(CacheFilePath));
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
         {
             Log.Warn($"Snip translation cache load failed: {ex.Message}", typeof(TranslationMemory));
             _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
+            _cacheStamp = StampOf(CacheFilePath);
+            _saltStamp = StampOf(SaltFilePath(CacheFilePath));
         }
     }
 
@@ -892,6 +1220,14 @@ public static class TranslationMemory
         public long CreatedUtcTicks { get; set; }
 
         public long LastUsedUtcTicks { get; set; }
+
+        /// <summary>
+        /// Stored (or re-keyed) in this process since the last flush.
+        /// Only dirty entries overlay another process's on-disk state
+        /// during a merge; non-dirty entries absent from disk were
+        /// cleared/evicted elsewhere and are dropped, not resurrected.
+        /// </summary>
+        public bool Dirty { get; set; }
     }
 
     private sealed class SnapshotEntry

@@ -637,11 +637,17 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
                     return;
                 }
 
-                var next = applied.Clone();
-                var current = _settings;
-                next.RecentColors = current.RecentColors;
-                next.LastSelection = current.LastSelection;
-                _settings = next;
+                SnipSettings next;
+                lock (_settingsPublishLock)
+                {
+                    next = applied.Clone();
+                    var current = _settings;
+                    next.RecentColors = current.RecentColors;
+                    next.LastSelection = current.LastSelection;
+                    next.LastStrokeColorHex = current.LastStrokeColorHex;
+                    next.LastStrokeWidth = current.LastStrokeWidth;
+                    _settings = next;
+                }
 
                 UiLanguageHelper.Apply(next.UiLanguage);
                 FirefoxNmtTranslatorCache.ConfigureIdleUnload(next.FirefoxNmtIdleUnloadMinutes);

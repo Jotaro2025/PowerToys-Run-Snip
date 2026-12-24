@@ -29,6 +29,21 @@ public sealed partial class SnipWindow
     // -----------------------------------------------------------------------------------
     private void OnPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
+        // The aspect chip's right-click opens the custom-ratio prompt.
+        // This tunnel handler runs before the chip's own handler, so
+        // without the exemption right-clicking the chip cancelled the
+        // whole session and the prompt could never open.
+        if (_toolbar.IsAspectChipSource(e.OriginalSource))
+        {
+            _annoCanvas.CommitInlineText();
+            if (IsShortcutHelpOpen)
+            {
+                HideShortcutHelp();
+            }
+
+            return;
+        }
+
         // Right-click mirrors Esc: while inline text editing (or the help
         // panel) is open it dismisses that first, not the whole session.
         if (_annoCanvas.IsInlineTextEditing)
@@ -80,6 +95,12 @@ public sealed partial class SnipWindow
         {
             return;
         }
+
+        // Starting a new selection drag commits any inline text first
+        // (clicks inside the selection commit via the canvas); leaving
+        // the editor open over a discarded selection let Enter commit
+        // text into a selection it was never part of.
+        _annoCanvas.CommitInlineText();
 
         var p = e.GetPosition(_root);
 
@@ -201,6 +222,7 @@ public sealed partial class SnipWindow
     {
         if (e.State == SelectionAdorner.HandleDragState.Start)
         {
+            _annoCanvas.CommitInlineText();
             _dragMovingHandle = true;
             _dragStartPoint = e.Position;
             _dragStartSelection = _selection;
@@ -444,6 +466,11 @@ public sealed partial class SnipWindow
     // -----------------------------------------------------------------------------------
     private void OnToolbarToolChanged(object? sender, string id)
     {
+        // Switching tools ends the inline edit (keyboard tool digits
+        // are gated while typing; this covers mouse tool clicks, which
+        // preserve focus and would otherwise leave the editor open
+        // under the new tool).
+        _annoCanvas.CommitInlineText();
         _annoCanvas.ActiveTool = id;
         _annoCanvas.ClearSelection();
         Cursor = id == ToolIds.Select
@@ -453,6 +480,14 @@ public sealed partial class SnipWindow
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
+        // IME composition keys belong to the text box/IME: Enter that
+        // confirms a candidate and Esc that cancels composition must
+        // not commit/cancel the whole inline edit.
+        if (e.Key is Key.ImeProcessed or Key.DeadCharProcessed)
+        {
+            return;
+        }
+
         // P0 gate: this tunnel handler runs before the inline text box, so
         // without this check Enter confirmed the whole image, Esc cancelled
         // the session, Delete deleted the selected annotation and
@@ -488,7 +523,7 @@ public sealed partial class SnipWindow
         // everything else is swallowed so Enter cannot confirm underneath.
         if (IsShortcutHelpOpen)
         {
-            if (e.Key is Key.Escape or Key.Enter or Key.F1
+            if (e.Key is Key.Escape or Key.Enter or Key.F1 or Key.Space
                 || EditorShortcuts.Resolve(e.Key, Keyboard.Modifiers).Kind == EditorShortcutKind.Help)
             {
                 HideShortcutHelp();
@@ -556,7 +591,7 @@ public sealed partial class SnipWindow
             // A keyboard-focused toolbar button activates on Enter (its
             // own KeyDown); confirming the image here would make every
             // toolbar button unreachable by keyboard.
-            if (Keyboard.FocusedElement is ToolbarButton)
+            if (Keyboard.FocusedElement is ToolbarControlBase)
             {
                 return;
             }
@@ -631,9 +666,10 @@ public sealed partial class SnipWindow
             return;
         }
 
-        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control
+            && (Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) == 0)
         {
-            if (e.Key == Key.Z)
+            if (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             {
                 // Refused while an annotation drag is in flight (the
                 // canvas enforces this too, covering the toolbar buttons).
@@ -644,7 +680,8 @@ public sealed partial class SnipWindow
 
                 e.Handled = true;
             }
-            else if (e.Key == Key.Y)
+            else if (e.Key == Key.Y
+                || (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift))
             {
                 if (!_annoCanvas.IsDragInProgress)
                 {
@@ -767,7 +804,7 @@ public sealed partial class SnipWindow
             case EditorShortcutKind.ScrollUpCapture when _hasSelection && _toolbar.EnableScrollCapture:
                 OnScrollUpCaptureToggled(this, EventArgs.Empty);
                 break;
-            case EditorShortcutKind.RecordGif when _hasSelection:
+            case EditorShortcutKind.RecordGif when _hasSelection && _toolbar.EnableGifRecording:
                 OnRecordGifToggled(this, EventArgs.Empty);
                 break;
             default:
@@ -787,7 +824,7 @@ public sealed partial class SnipWindow
     /// applies when focus is on the canvas / overlay surface.
     /// </summary>
     internal static bool IsInteractiveControlFocus(object? focused)
-        => focused is ToolbarButton
+        => focused is ToolbarControlBase
             or System.Windows.Controls.Primitives.ButtonBase
             or System.Windows.Controls.Primitives.RangeBase
             or System.Windows.Controls.Primitives.Selector

@@ -4,10 +4,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
@@ -38,8 +38,8 @@ public sealed class SnipToolbar : Border
     private readonly Dictionary<string, ToolbarButton> _toolButtons = new();
     private readonly ToolbarButton _undoButton;
     private readonly ToolbarButton _redoButton;
-    private readonly Dictionary<Color, Border> _colorChips = new();
-    private readonly Dictionary<double, Border> _widthChips = new();
+    private readonly Dictionary<Color, ToolbarChip> _colorChips = new();
+    private readonly Dictionary<double, ToolbarChip> _widthChips = new();
     private readonly List<double> _widthPresets = [2, 3, 5, 8];
     private readonly List<UIElement> _hiddenDuringScroll = new();
     private readonly ToolbarButton? _scrollButton;
@@ -49,12 +49,13 @@ public sealed class SnipToolbar : Border
     private readonly ToolbarButton _confirmButton;
     private readonly ToolbarButton? _saveButton;
     private readonly TextBlock _fontSizeText;
-    private readonly Border _aspectChip;
+    private readonly ToolbarChip _aspectChip;
     private readonly TextBlock _aspectChipText;
     private readonly WrapPanel _root;
     private StackPanel _colorPanel = null!;
-    private Border _customColorChip = null!;
-    private Border _textBackgroundChip = null!;
+    private ToolbarChip _customColorChip = null!;
+    private Brush _customColorChipBackground = null!;
+    private ToolbarChip _textBackgroundChip = null!;
     private TextBlock _textBackgroundChipText = null!;
     private List<Color> _recentColors = new();
     private string _tipCancelDefault = string.Empty;
@@ -67,6 +68,7 @@ public sealed class SnipToolbar : Border
     {
         ShowSaveButton = request.ShowSaveButton;
         EnableScrollCapture = request.EnableScrollCapture;
+        EnableGifRecording = request.EnableGifRecording;
         CurrentStroke = request.DefaultStroke ?? Color.FromRgb(238, 32, 77);
         CurrentStrokeWidth = request.DefaultStrokeWidth;
         ActiveTool = request.InitialTool;
@@ -151,8 +153,9 @@ public sealed class SnipToolbar : Border
         root.Children.Add(sepFont);
         _hiddenDuringScroll.Add(sepFont);
 
-        // Aspect-ratio lock chip: click cycles Free / 16:9 / 4:3 / 1:1.
-        // Text (not an icon) so the current ratio is readable at a glance.
+        // Aspect-ratio lock chip: click (or Enter/Space when focused)
+        // cycles Free / 16:9 / 4:3 / 1:1 / custom. Text (not an icon)
+        // so the current ratio is readable at a glance.
         _aspectChipText = new TextBlock
         {
             FontSize = 11,
@@ -160,27 +163,23 @@ public sealed class SnipToolbar : Border
             Foreground = new SolidColorBrush(Color.FromRgb(210, 210, 214)),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
         };
-        _aspectChip = new Border
+        _aspectChip = new ToolbarChip
         {
             MinWidth = 40,
             Height = 28,
             CornerRadius = new CornerRadius(6),
-            Background = Brushes.Transparent,
-            BorderBrush = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255)),
-            BorderThickness = new Thickness(1),
-            Cursor = Cursors.Hand,
             Margin = new Thickness(1, 0, 1, 0),
             Padding = new Thickness(6, 0, 6, 0),
             Child = _aspectChipText,
         };
-        _aspectChip.MouseLeftButtonDown += (sender, e) =>
-        {
+        _aspectChip.Click += (sender, e) =>
             SetAspectRatio(SelectionGeometry.Next(AspectRatio));
-            e.Handled = true;
-        };
 
-        // Right-click enters a custom width:height instead of cycling.
+        // Right-click (or Shift+Enter when focused, for keyboard users)
+        // enters a custom width:height instead of cycling.
+        _aspectChip.SecondaryClick += (sender, e) => PromptCustomAspectRatio();
         _aspectChip.MouseRightButtonDown += (sender, e) =>
         {
             PromptCustomAspectRatio();
@@ -252,8 +251,10 @@ public sealed class SnipToolbar : Border
 
             var scrollGroup = CreateGroup(out var scrollActions);
             _scrollButton = AddIcon(scrollActions, ToolIcons.ScrollCapture, Properties.Resources.tip_scroll);
+            _scrollButton.IsToggle = true;
             _scrollButton.Click += (sender, e) => ScrollCaptureClicked?.Invoke(this, EventArgs.Empty);
             _scrollUpButton = AddIcon(scrollActions, ToolIcons.ScrollCaptureUp, Properties.Resources.tip_scroll_up);
+            _scrollUpButton.IsToggle = true;
             _scrollUpButton.Click += (sender, e) => ScrollUpCaptureClicked?.Invoke(this, EventArgs.Empty);
             root.Children.Add(scrollGroup);
         }
@@ -267,6 +268,7 @@ public sealed class SnipToolbar : Border
         {
             var recordGroup = CreateGroup(out var recordActions);
             _recordButton = AddIcon(recordActions, ToolIcons.Record, Properties.Resources.tip_record_gif);
+            _recordButton.IsToggle = true;
             _recordButton.Click += (sender, e) => RecordGifClicked?.Invoke(this, EventArgs.Empty);
             root.Children.Add(recordGroup);
         }
@@ -378,11 +380,45 @@ public sealed class SnipToolbar : Border
         SetAspectRatio(AspectRatioMode.Custom);
     }
 
+    /// <summary>
+    /// True when a mouse event's original source is the aspect chip.
+    /// The overlay window's tunnel-phase right-click handler (right-click
+    /// = cancel) runs before the chip's own handler, so it must exempt
+    /// the chip or the custom-ratio prompt can never open.
+    /// </summary>
+    internal bool IsAspectChipSource(object? source)
+    {
+        for (var current = source as DependencyObject;
+             current != null;
+             current = VisualTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, _aspectChip))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void PromptCustomAspectRatio()
     {
-        var dialog = new CustomAspectRatioDialog(CustomAspectRatioLabel)
+        var owner = Window.GetWindow(this);
+
+        // Anchor the dialog at the chip: CenterOwner on a fullscreen
+        // multi-monitor overlay lands on a bezel or the wrong monitor.
+        Point? anchor = null;
+        if (owner != null)
         {
-            Owner = Window.GetWindow(this),
+            var chipCenter = _aspectChip.TranslatePoint(
+                new Point(_aspectChip.ActualWidth / 2, _aspectChip.ActualHeight / 2),
+                owner);
+            anchor = new Point(owner.Left + chipCenter.X, owner.Top + chipCenter.Y);
+        }
+
+        var dialog = new CustomAspectRatioDialog(CustomAspectRatioLabel, anchor)
+        {
+            Owner = owner,
         };
         if (dialog.ShowDialog() == true)
         {
@@ -398,12 +434,15 @@ public sealed class SnipToolbar : Border
             .Replace("{0}", label, StringComparison.Ordinal);
         AutomationProperties.SetName(_aspectChip, (string)_aspectChip.ToolTip);
         bool locked = AspectRatio != AspectRatioMode.Free;
-        _aspectChip.Background = locked
-            ? new SolidColorBrush(Color.FromArgb(52, 72, 210, 110))
-            : Brushes.Transparent;
-        _aspectChip.BorderBrush = new SolidColorBrush(locked
-            ? Color.FromArgb(160, 72, 210, 110)
-            : Color.FromArgb(48, 255, 255, 255));
+        _aspectChip.IsChecked = locked;
+        _aspectChip.SetChrome(
+            locked
+                ? new SolidColorBrush(Color.FromArgb(52, 72, 210, 110))
+                : Brushes.Transparent,
+            new SolidColorBrush(locked
+                ? Color.FromArgb(160, 72, 210, 110)
+                : Color.FromArgb(48, 255, 255, 255)),
+            new Thickness(1));
         _aspectChipText.Foreground = new SolidColorBrush(locked
             ? Color.FromRgb(230, 255, 236)
             : Color.FromRgb(210, 210, 214));
@@ -414,6 +453,9 @@ public sealed class SnipToolbar : Border
     public bool ShowSaveButton { get; }
 
     public bool EnableScrollCapture { get; }
+
+    /// <summary>Whether GIF recording is offered (record button + Shift+R).</summary>
+    public bool EnableGifRecording { get; }
 
     public Color CurrentStroke { get; private set; }
 
@@ -481,29 +523,40 @@ public sealed class SnipToolbar : Border
             return;
         }
 
-        double next;
-        if (steps > 0)
+        // Honor the step magnitude (callers pass ±1 today, but the
+        // parameter promises more); one event for the whole move.
+        steps = Math.Clamp(steps, -16, 16);
+        double next = CurrentStrokeWidth;
+        int direction = steps > 0 ? 1 : -1;
+        for (int i = 0, count = Math.Min(Math.Abs(steps), _widthPresets.Count * 2); i < count; i++)
         {
-            next = _widthPresets[0];
-            foreach (double preset in _widthPresets)
+            if (direction > 0)
             {
-                if (preset > CurrentStrokeWidth + 0.01)
+                double candidate = _widthPresets[0];
+                foreach (double preset in _widthPresets)
                 {
-                    next = preset;
-                    break;
+                    if (preset > next + 0.01)
+                    {
+                        candidate = preset;
+                        break;
+                    }
                 }
+
+                next = candidate;
             }
-        }
-        else
-        {
-            next = _widthPresets[_widthPresets.Count - 1];
-            for (int i = _widthPresets.Count - 1; i >= 0; i--)
+            else
             {
-                if (_widthPresets[i] < CurrentStrokeWidth - 0.01)
+                double candidate = _widthPresets[_widthPresets.Count - 1];
+                for (int j = _widthPresets.Count - 1; j >= 0; j--)
                 {
-                    next = _widthPresets[i];
-                    break;
+                    if (_widthPresets[j] < next - 0.01)
+                    {
+                        candidate = _widthPresets[j];
+                        break;
+                    }
                 }
+
+                next = candidate;
             }
         }
 
@@ -598,6 +651,7 @@ public sealed class SnipToolbar : Border
 
         _recordButton.IsEnabled = !saving;
         _recordButton.IsAccent = recording;
+        _recordButton.IsChecked = recording;
         _recordButton.ToolTip = saving
             ? Properties.Resources.gif_encoding
             : recording ? Properties.Resources.gif_recording_stop : Properties.Resources.tip_record_gif;
@@ -737,6 +791,7 @@ public sealed class SnipToolbar : Border
     private void AddTool(Panel panel, string id, string geom, string tip)
     {
         var b = new ToolbarButton();
+        b.IsToggle = true;
         b.Geometry = geom;
         b.ToolTip = tip;
         b.Margin = new Thickness(1, 0, 1, 0);
@@ -761,6 +816,12 @@ public sealed class SnipToolbar : Border
     /// </summary>
     private void RebuildColorChips()
     {
+        // Rebuilding drops the focused chip from the tree (recent-color
+        // refresh after picking a custom color); remember to restore
+        // focus so keyboard users are not dumped back to nowhere.
+        bool hadKeyboardFocus = _colorPanel.Children
+            .OfType<ToolbarChip>()
+            .Any(chip => chip.IsKeyboardFocused);
         _colorPanel.Children.Clear();
         _colorChips.Clear();
 
@@ -781,19 +842,16 @@ public sealed class SnipToolbar : Border
             shown++;
         }
 
-        _customColorChip = new Border
+        _customColorChipBackground = new LinearGradientBrush(
+            Color.FromRgb(238, 32, 77),
+            Color.FromRgb(0, 122, 255),
+            new Point(0, 0),
+            new Point(1, 1));
+        _customColorChip = new ToolbarChip
         {
             Width = 18,
             Height = 18,
             CornerRadius = new CornerRadius(9),
-            Background = new LinearGradientBrush(
-                Color.FromRgb(238, 32, 77),
-                Color.FromRgb(0, 122, 255),
-                new Point(0, 0),
-                new Point(1, 1)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(80, 255, 255, 255)),
-            BorderThickness = new Thickness(1.5),
-            Cursor = Cursors.Hand,
             Margin = new Thickness(3, 0, 1, 0),
             ToolTip = Properties.Resources.tip_custom_color,
             Child = new TextBlock
@@ -807,11 +865,7 @@ public sealed class SnipToolbar : Border
                 IsHitTestVisible = false,
             },
         };
-        _customColorChip.MouseLeftButtonDown += (sender, e) =>
-        {
-            OpenColorPicker();
-            e.Handled = true;
-        };
+        _customColorChip.Click += (sender, e) => OpenColorPicker();
         AutomationProperties.SetName(_customColorChip, Properties.Resources.tip_custom_color);
         _colorPanel.Children.Add(_customColorChip);
 
@@ -824,38 +878,33 @@ public sealed class SnipToolbar : Border
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
         };
-        _textBackgroundChip = new Border
+        _textBackgroundChip = new ToolbarChip
         {
             Width = 22,
             Height = 22,
             CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            Cursor = Cursors.Hand,
             Margin = new Thickness(5, 0, 1, 0),
             ToolTip = Properties.Resources.tip_text_background,
             Child = _textBackgroundChipText,
         };
         AutomationProperties.SetName(_textBackgroundChip, Properties.Resources.tip_text_background);
-        _textBackgroundChip.MouseLeftButtonDown += (sender, e) =>
-        {
-            ToggleTextBackground();
-            e.Handled = true;
-        };
+        _textBackgroundChip.Click += (sender, e) => ToggleTextBackground();
         _colorPanel.Children.Add(_textBackgroundChip);
         UpdateTextBackgroundChip();
+        UpdateColorChips();
+        if (hadKeyboardFocus)
+        {
+            _customColorChip.Focus();
+        }
     }
 
     private void AddColorChip(Color c)
     {
-        var chip = new Border
+        var chip = new ToolbarChip
         {
             Width = 18,
             Height = 18,
             CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(c),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(80, 255, 255, 255)),
-            BorderThickness = new Thickness(1.5),
-            Cursor = Cursors.Hand,
             Margin = new Thickness(1, 0, 1, 0),
             Tag = c,
             ToolTip = SnipSettings.FormatColorHex(c),
@@ -871,15 +920,24 @@ public sealed class SnipToolbar : Border
             : Properties.Resources.color_chip_name_recent
                 .Replace("{0}", SnipSettings.FormatColorHex(c), StringComparison.Ordinal);
         AutomationProperties.SetName(chip, chipName);
-        chip.MouseEnter += (sender, e) => chip.BorderBrush = new SolidColorBrush(Color.FromArgb(180, 255, 255, 255));
+        chip.MouseEnter += (sender, e) =>
+        {
+            if (c != CurrentStroke)
+            {
+                chip.SetChrome(
+                    new SolidColorBrush(c),
+                    new SolidColorBrush(Color.FromArgb(180, 255, 255, 255)),
+                    new Thickness(1.5));
+            }
+        };
         chip.MouseLeave += (sender, e) => UpdateColorChipBorder(chip, c);
-        chip.MouseLeftButtonDown += (sender, e) =>
+        chip.Click += (sender, e) =>
         {
             CurrentStroke = c;
             UpdateColorChips();
             ColorChanged?.Invoke(this, c);
-            e.Handled = true;
         };
+        UpdateColorChipBorder(chip, c);
         _colorChips[c] = chip;
         _colorPanel.Children.Add(chip);
     }
@@ -906,12 +964,15 @@ public sealed class SnipToolbar : Border
             return;
         }
 
-        _textBackgroundChip.Background = TextBackgroundEnabled
-            ? new SolidColorBrush(Color.FromArgb(200, 30, 30, 34))
-            : Brushes.Transparent;
-        _textBackgroundChip.BorderBrush = new SolidColorBrush(TextBackgroundEnabled
-            ? Color.FromArgb(200, 72, 210, 110)
-            : Color.FromArgb(48, 255, 255, 255));
+        _textBackgroundChip.IsChecked = TextBackgroundEnabled;
+        _textBackgroundChip.SetChrome(
+            TextBackgroundEnabled
+                ? new SolidColorBrush(Color.FromArgb(200, 30, 30, 34))
+                : Brushes.Transparent,
+            new SolidColorBrush(TextBackgroundEnabled
+                ? Color.FromArgb(200, 72, 210, 110)
+                : Color.FromArgb(48, 255, 255, 255)),
+            new Thickness(1));
         _textBackgroundChipText.Foreground = new SolidColorBrush(TextBackgroundEnabled
             ? Colors.White
             : Color.FromRgb(170, 170, 176));
@@ -923,15 +984,11 @@ public sealed class SnipToolbar : Border
         {
             var w = _widthPresets[i];
             var size = 5 + (i * 2);
-            var chip = new Border
+            var chip = new ToolbarChip
             {
                 Width = 24,
                 Height = 24,
                 CornerRadius = new CornerRadius(6),
-                Background = Brushes.Transparent,
-                BorderBrush = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255)),
-                BorderThickness = new Thickness(1),
-                Cursor = Cursors.Hand,
                 Margin = new Thickness(1, 0, 1, 0),
                 Tag = w,
                 Child = new Ellipse
@@ -952,19 +1009,22 @@ public sealed class SnipToolbar : Border
             AutomationProperties.SetName(chip, widthLabel);
             chip.MouseEnter += (sender, e) =>
             {
-                if ((double)chip.Tag != CurrentStrokeWidth)
+                if (Math.Abs(w - CurrentStrokeWidth) >= 0.01)
                 {
-                    chip.Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255));
+                    chip.SetChrome(
+                        new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)),
+                        new SolidColorBrush(Color.FromArgb(48, 255, 255, 255)),
+                        new Thickness(1));
                 }
             };
             chip.MouseLeave += (sender, e) => UpdateWidthChip(chip, w);
-            chip.MouseLeftButtonDown += (sender, e) =>
+            chip.Click += (sender, e) =>
             {
                 CurrentStrokeWidth = w;
                 UpdateWidthChips();
                 StrokeWidthChanged?.Invoke(this, w);
-                e.Handled = true;
             };
+            UpdateWidthChip(chip, w);
             _widthChips[w] = chip;
             row.Children.Add(chip);
         }
@@ -988,18 +1048,24 @@ public sealed class SnipToolbar : Border
         if (_customColorChip != null)
         {
             bool customActive = !_colorChips.ContainsKey(CurrentStroke);
-            _customColorChip.BorderBrush = new SolidColorBrush(customActive
-                ? Accent
-                : Color.FromArgb(80, 255, 255, 255));
-            _customColorChip.BorderThickness = new Thickness(customActive ? 2.5 : 1.5);
+            _customColorChip.IsChecked = customActive;
+            _customColorChip.SetChrome(
+                _customColorChipBackground,
+                new SolidColorBrush(customActive
+                    ? Accent
+                    : Color.FromArgb(80, 255, 255, 255)),
+                new Thickness(customActive ? 2.5 : 1.5));
         }
     }
 
-    private void UpdateColorChipBorder(Border chip, Color c)
+    private void UpdateColorChipBorder(ToolbarChip chip, Color c)
     {
         var active = c == CurrentStroke;
-        chip.BorderBrush = new SolidColorBrush(active ? Accent : Color.FromArgb(80, 255, 255, 255));
-        chip.BorderThickness = new Thickness(active ? 2.5 : 1.5);
+        chip.IsChecked = active;
+        chip.SetChrome(
+            new SolidColorBrush(c),
+            new SolidColorBrush(active ? Accent : Color.FromArgb(80, 255, 255, 255)),
+            new Thickness(active ? 2.5 : 1.5));
     }
 
     private void UpdateWidthChips()
@@ -1010,14 +1076,17 @@ public sealed class SnipToolbar : Border
         }
     }
 
-    private void UpdateWidthChip(Border chip, double w)
+    private void UpdateWidthChip(ToolbarChip chip, double w)
     {
         var active = Math.Abs(w - CurrentStrokeWidth) < 0.01;
-        chip.Background = active
-            ? new SolidColorBrush(Color.FromArgb(52, 72, 210, 110))
-            : Brushes.Transparent;
-        chip.BorderBrush = new SolidColorBrush(active
-            ? Color.FromArgb(160, 72, 210, 110)
-            : Color.FromArgb(48, 255, 255, 255));
+        chip.IsChecked = active;
+        chip.SetChrome(
+            active
+                ? new SolidColorBrush(Color.FromArgb(52, 72, 210, 110))
+                : Brushes.Transparent,
+            new SolidColorBrush(active
+                ? Color.FromArgb(160, 72, 210, 110)
+                : Color.FromArgb(48, 255, 255, 255)),
+            new Thickness(1));
     }
 }

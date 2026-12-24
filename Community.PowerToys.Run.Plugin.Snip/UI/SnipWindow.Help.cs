@@ -15,6 +15,7 @@ public sealed partial class SnipWindow
     private Border? _shortcutHelpPanel;
     private ToolbarButton? _shortcutHelpCloseButton;
     private TextBlock? _shortcutHelpBody;
+    private IInputElement? _shortcutHelpPreviousFocus;
 
     /// <summary>True while the keyboard-shortcut help panel is open.</summary>
     private bool IsShortcutHelpOpen => _shortcutHelpPanel is { Visibility: Visibility.Visible };
@@ -22,8 +23,10 @@ public sealed partial class SnipWindow
     /// <summary>
     /// Shows the bilingual keyboard-shortcut list as an overlay panel
     /// (toolbar ? button, ? key, or F1). It is not part of the captured
-    /// image: while open, Enter/Esc/?/F1 close it instead of confirming
-    /// or cancelling the session, and other shortcuts are swallowed.
+    /// image and is modal to both keyboard and mouse while open:
+    /// Enter/Esc/Space/?/F1 or a click outside the panel close it
+    /// instead of confirming/cancelling/drawing underneath, and other
+    /// shortcuts are swallowed.
     /// </summary>
     private void ShowShortcutHelp()
     {
@@ -35,7 +38,7 @@ public sealed partial class SnipWindow
                 FontSize = 16,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
-                Margin = new Thickness(0, 0, 0, 10),
+                VerticalAlignment = VerticalAlignment.Center,
             };
             var body = new TextBlock
             {
@@ -44,6 +47,7 @@ public sealed partial class SnipWindow
                 LineHeight = 20,
                 Foreground = new SolidColorBrush(Color.FromRgb(225, 225, 230)),
                 TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 10, 0, 0),
             };
             _shortcutHelpBody = body;
 
@@ -51,19 +55,28 @@ public sealed partial class SnipWindow
             // runs on the dedicated snip STA, where resolving PowerToys
             // Run's implicit Fluent styles across dispatchers is unsafe
             // (same reason the inline text box carries its own template).
+            // It sits in the header row, not below the body: on a short
+            // (high-DPI) monitor the panel height is capped and a
+            // bottom-placed close button was clipped out of reach.
             _shortcutHelpCloseButton = new ToolbarButton
             {
                 Geometry = ToolIcons.Cancel,
                 ToolTip = Properties.Resources.help_close,
                 HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 14, 0, 0),
             };
             _shortcutHelpCloseButton.Click += (sender, e) => HideShortcutHelp();
 
+            var header = new Grid();
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(title, 0);
+            Grid.SetColumn(_shortcutHelpCloseButton, 1);
+            header.Children.Add(title);
+            header.Children.Add(_shortcutHelpCloseButton);
+
             var stack = new StackPanel();
-            stack.Children.Add(title);
+            stack.Children.Add(header);
             stack.Children.Add(body);
-            stack.Children.Add(_shortcutHelpCloseButton);
 
             _shortcutHelpPanel = new Border
             {
@@ -78,15 +91,40 @@ public sealed partial class SnipWindow
             AutomationProperties.SetName(_shortcutHelpPanel, Properties.Resources.help_title);
             _root.Children.Add(_shortcutHelpPanel);
             Panel.SetZIndex(_shortcutHelpPanel, 60);
+
+            // Mouse modality: a left click anywhere outside the panel
+            // dismisses it and is swallowed, instead of starting a
+            // selection drag / annotation / toolbar action underneath.
+            PreviewMouseLeftButtonDown += OnPreviewMouseLeftButtonDownWhileHelp;
+        }
+
+        if (!IsShortcutHelpOpen)
+        {
+            _shortcutHelpPreviousFocus = Keyboard.FocusedElement;
         }
 
         // Center on the monitor holding the selection, clamped inside it.
         var area = MonitorAreaFor(_hasSelection ? _selection : new Rect(0, 0, _logicalSize.Width, _logicalSize.Height));
         if (_shortcutHelpBody != null)
         {
-            bool compact = area.Height < 560;
-            _shortcutHelpBody.FontSize = compact ? 11 : 13;
-            _shortcutHelpBody.LineHeight = compact ? 16 : 20;
+            // Two compact tiers: a 720p monitor at 200% DPI is only
+            // 360 DIP tall, where the full-size list overflowed the
+            // capped panel height and clipped its last lines.
+            if (area.Height < 420)
+            {
+                _shortcutHelpBody.FontSize = 10.5;
+                _shortcutHelpBody.LineHeight = 14.5;
+            }
+            else if (area.Height < 560)
+            {
+                _shortcutHelpBody.FontSize = 11;
+                _shortcutHelpBody.LineHeight = 16;
+            }
+            else
+            {
+                _shortcutHelpBody.FontSize = 13;
+                _shortcutHelpBody.LineHeight = 20;
+            }
         }
 
         _shortcutHelpPanel.MaxHeight = System.Math.Max(160, area.Height - 32);
@@ -100,6 +138,27 @@ public sealed partial class SnipWindow
         _shortcutHelpCloseButton?.Focus();
     }
 
+    private void OnPreviewMouseLeftButtonDownWhileHelp(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsShortcutHelpOpen || _shortcutHelpPanel == null)
+        {
+            return;
+        }
+
+        for (var current = e.OriginalSource as DependencyObject;
+             current != null;
+             current = VisualTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, _shortcutHelpPanel))
+            {
+                return;
+            }
+        }
+
+        HideShortcutHelp();
+        e.Handled = true;
+    }
+
     private void HideShortcutHelp()
     {
         if (_shortcutHelpPanel != null)
@@ -107,7 +166,21 @@ public sealed partial class SnipWindow
             _shortcutHelpPanel.Visibility = Visibility.Collapsed;
         }
 
-        _annoCanvas.Focus();
+        // Return focus where it was (e.g. the toolbar help button a
+        // keyboard user activated) instead of always dumping it on the
+        // canvas; fall back to the canvas when that element is gone or
+        // no longer focusable (toolbar hidden, button disabled).
+        var previous = _shortcutHelpPreviousFocus;
+        _shortcutHelpPreviousFocus = null;
+        if (previous is UIElement { IsVisible: true, IsEnabled: true, Focusable: true } element
+            && !ReferenceEquals(element, _shortcutHelpCloseButton))
+        {
+            element.Focus();
+        }
+        else
+        {
+            _annoCanvas.Focus();
+        }
     }
 
     private void ToggleShortcutHelp()
