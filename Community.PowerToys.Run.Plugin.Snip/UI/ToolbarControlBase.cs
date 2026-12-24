@@ -22,8 +22,11 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// the button contract:
 /// <list type="bullet">
 /// <item>Tab reaches them, Enter activates, Space activates on release
-/// (holding Space must not auto-repeat the action), arrow keys move
-/// focus to the neighbouring toolbar control.</item>
+/// (holding either must not auto-repeat the action — a held Enter on
+/// the aspect/mosaic/text-background control would cycle/toggle it at
+/// key-repeat rate), arrow keys move focus to the neighbouring
+/// toolbar control. Ctrl/Alt/Windows chords never activate or move
+/// focus: they belong to the window/system shortcuts.</item>
 /// <item>Mouse clicks deliberately do not steal keyboard focus, so
 /// clicking a tool/color while inline text editing is open does not
 /// commit the text through a focus change; the click fires on release
@@ -50,14 +53,6 @@ public abstract class ToolbarControlBase : Border
         Focusable = true;
         KeyboardNavigation.SetIsTabStop(this, true);
         KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Continue);
-
-        // Keep the screen-reader name in sync with the tooltip,
-        // including dynamic tooltips (mosaic effect, scroll stop, GIF
-        // state). Chips opt out: their names are more descriptive than
-        // their tooltips (a color chip's tooltip is just the hex).
-        System.ComponentModel.DependencyPropertyDescriptor
-            .FromProperty(ToolTipProperty, typeof(ToolbarControlBase))
-            ?.AddValueChanged(this, OnToolTipChanged);
         IsEnabledChanged += OnIsEnabledChanged;
     }
 
@@ -69,8 +64,33 @@ public abstract class ToolbarControlBase : Border
     /// <summary>True for controls with an on/off or selected state (tools, colors, widths).</summary>
     public bool IsToggle { get; set; }
 
+    private bool _isChecked;
+
     /// <summary>Selected/on state reported to automation when <see cref="IsToggle"/>.</summary>
-    public bool IsChecked { get; set; }
+    public bool IsChecked
+    {
+        get => _isChecked;
+        set
+        {
+            if (_isChecked == value)
+            {
+                return;
+            }
+
+            _isChecked = value;
+
+            // Screen readers only re-read the toggle state when told it
+            // changed; without this, selecting a tool/color by keyboard
+            // announced nothing.
+            if (IsToggle)
+            {
+                UIElementAutomationPeer.FromElement(this)?.RaisePropertyChangedEvent(
+                    TogglePatternIdentifiers.ToggleStateProperty,
+                    value ? ToggleState.Off : ToggleState.On,
+                    value ? ToggleState.On : ToggleState.Off);
+            }
+        }
+    }
 
     /// <summary>Whether the tooltip doubles as the automation name.</summary>
     protected bool SyncNameFromToolTip { get; set; } = true;
@@ -103,16 +123,25 @@ public abstract class ToolbarControlBase : Border
 
     protected override AutomationPeer OnCreateAutomationPeer() => new ToolbarControlAutomationPeer(this);
 
-    private void OnToolTipChanged(object? sender, EventArgs e)
+    /// <summary>
+    /// Keeps the screen-reader name in sync with the tooltip, including
+    /// dynamic tooltips (mosaic effect, scroll stop, GIF state). Chips
+    /// opt out via <see cref="SyncNameFromToolTip"/>: their names are
+    /// more descriptive than their tooltips (a color chip's tooltip is
+    /// just the hex). This used to be a
+    /// <c>DependencyPropertyDescriptor.AddValueChanged</c> subscription,
+    /// which roots every control for the process lifetime — and the
+    /// color row is rebuilt (new chips) on every recent-color refresh.
+    /// </summary>
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
-        if (!SyncNameFromToolTip)
+        base.OnPropertyChanged(e);
+        if (e.Property == ToolTipProperty && SyncNameFromToolTip)
         {
-            return;
+            AutomationProperties.SetName(
+                this,
+                ToolTip is string name && !string.IsNullOrWhiteSpace(name) ? name : string.Empty);
         }
-
-        AutomationProperties.SetName(
-            this,
-            ToolTip is string name && !string.IsNullOrWhiteSpace(name) ? name : string.Empty);
     }
 
     protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
@@ -126,13 +155,35 @@ public abstract class ToolbarControlBase : Border
     {
         _keyboardFocused = false;
         _spacePressed = false;
-        _pressedVisual = false;
+
+        // A mouse press in flight keeps its pressed visual (and its
+        // release click): clearing it here made the release a no-op
+        // when focus moved mid-press.
+        if (!_mousePressArmed)
+        {
+            _pressedVisual = false;
+        }
+
         UpdateChrome();
         base.OnLostKeyboardFocus(e);
     }
 
     private void OnIsEnabledChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        if (!IsEnabled)
+        {
+            // Disarm any in-flight press: a Space/mouse press that
+            // started while enabled must not fire on release after a
+            // disable/re-enable cycle in between.
+            _spacePressed = false;
+            _mousePressArmed = false;
+            _pressedVisual = false;
+            if (IsMouseCaptured)
+            {
+                ReleaseMouseCapture();
+            }
+        }
+
         if (!IsEnabled && IsKeyboardFocused)
         {
             // Focus must land somewhere deliberate: left nowhere, the
@@ -155,38 +206,65 @@ public abstract class ToolbarControlBase : Border
             return;
         }
 
+        // Ctrl/Alt/Windows chords belong to the window/system
+        // shortcuts (Ctrl+Enter commits text / confirms, Ctrl+arrows
+        // nudge): they must not also activate or focus-move this
+        // control. Shift is the only modifier with a local meaning
+        // (Shift+Enter secondary activation).
+        bool chord = (Keyboard.Modifiers
+            & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) != 0;
         switch (e.Key)
         {
-            case Key.Enter when (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift
+            case Key.Enter when !chord
+                && (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift
                 && SecondaryClick != null:
-                RaiseSecondaryClick();
+                if (!e.IsRepeat)
+                {
+                    RaiseSecondaryClick();
+                }
+
                 e.Handled = true;
                 return;
-            case Key.Enter:
-                RaiseClick();
+            case Key.Enter when !chord
+                && (Keyboard.Modifiers & ModifierKeys.Shift) == 0:
+                // No auto-repeat: holding Enter on a cycling/toggle
+                // control (aspect ratio, mosaic effect, text
+                // background) flipped it at key-repeat rate.
+                if (!e.IsRepeat)
+                {
+                    RaiseClick();
+                }
+
                 e.Handled = true;
                 return;
-            case Key.Space:
-                // Activate on release like a native button; KeyDown
-                // auto-repeat must not fire the action repeatedly.
-                _spacePressed = true;
-                _pressedVisual = true;
-                UpdateChrome();
+            case Key.Space when !chord:
+                // Activate on release like a native button. A repeat
+                // KeyDown must not arm a press the user never started
+                // on this control (e.g. Space held to dismiss the help
+                // panel, whose repeats then landed on the restored
+                // toolbar button and re-opened help on release).
+                if (!e.IsRepeat)
+                {
+                    _spacePressed = true;
+                    _pressedVisual = true;
+                    UpdateChrome();
+                }
+
                 e.Handled = true;
                 return;
-            case Key.Left:
+            case Key.Left when !chord:
                 MoveFocus(new TraversalRequest(FocusNavigationDirection.Left));
                 e.Handled = true;
                 return;
-            case Key.Right:
+            case Key.Right when !chord:
                 MoveFocus(new TraversalRequest(FocusNavigationDirection.Right));
                 e.Handled = true;
                 return;
-            case Key.Up:
+            case Key.Up when !chord:
                 MoveFocus(new TraversalRequest(FocusNavigationDirection.Up));
                 e.Handled = true;
                 return;
-            case Key.Down:
+            case Key.Down when !chord:
                 MoveFocus(new TraversalRequest(FocusNavigationDirection.Down));
                 e.Handled = true;
                 return;
@@ -249,7 +327,14 @@ public abstract class ToolbarControlBase : Border
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         _hover = false;
-        _pressedVisual = false;
+
+        // Keep the pressed visual while Space is held: it is the
+        // keyboard press showing, not the mouse one.
+        if (!_spacePressed)
+        {
+            _pressedVisual = false;
+        }
+
         UpdateChrome();
         base.OnMouseLeave(e);
     }
@@ -261,10 +346,10 @@ public abstract class ToolbarControlBase : Border
         // release click) follow the actual position.
         if (_mousePressArmed)
         {
-            bool inside = IsPointerInside(e.GetPosition(this));
-            if (inside != _pressedVisual)
+            bool pressed = _spacePressed || IsPointerInside(e.GetPosition(this));
+            if (pressed != _pressedVisual)
             {
-                _pressedVisual = inside;
+                _pressedVisual = pressed;
                 UpdateChrome();
             }
         }
@@ -317,7 +402,11 @@ public abstract class ToolbarControlBase : Border
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         _mousePressArmed = false;
-        _pressedVisual = false;
+        if (!_spacePressed)
+        {
+            _pressedVisual = false;
+        }
+
         UpdateChrome();
         base.OnLostMouseCapture(e);
     }
@@ -356,8 +445,20 @@ public abstract class ToolbarControlBase : Border
                 _ => base.GetPattern(patternInterface),
             };
 
-        public void Invoke() => _owner.RaiseClick();
+        public void Invoke()
+        {
+            // Like the stock Button peer: invoking a disabled control
+            // is an error the caller hears about, not a silent no-op
+            // (a screen-reader user invoking greyed-out Undo otherwise
+            // gets no feedback at all).
+            if (!_owner.IsEnabled)
+            {
+                throw new ElementNotEnabledException();
+            }
 
-        public void Toggle() => _owner.RaiseClick();
+            _owner.RaiseClick();
+        }
+
+        public void Toggle() => Invoke();
     }
 }

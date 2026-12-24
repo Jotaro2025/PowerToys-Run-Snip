@@ -57,7 +57,9 @@ internal static class SafeDirectoryDelete
         // Iterative post-order walk: collect real subdirectories first,
         // deleting files and links as they are met, then remove the
         // directories deepest-first. No recursion depth limit, and a
-        // reparse point is never pushed onto the stack.
+        // reparse point is never pushed onto the stack. Entries that
+        // vanish mid-walk (another process cleaning the same tree) are
+        // already in the desired state, not a failure of the whole delete.
         var pending = new Stack<string>();
         var directories = new List<string>();
         pending.Push(path);
@@ -65,9 +67,28 @@ internal static class SafeDirectoryDelete
         {
             string directory = pending.Pop();
             directories.Add(directory);
-            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            string[] entries;
+            try
             {
-                FileAttributes attributes = File.GetAttributes(entry);
+                entries = Directory.GetFileSystemEntries(directory);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue;
+            }
+
+            foreach (string entry in entries)
+            {
+                FileAttributes attributes;
+                try
+                {
+                    attributes = File.GetAttributes(entry);
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    continue;
+                }
+
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
                     DeleteLink(entry, attributes);
@@ -85,7 +106,7 @@ internal static class SafeDirectoryDelete
 
         for (int i = directories.Count - 1; i >= 0; i--)
         {
-            Directory.Delete(directories[i], recursive: false);
+            DeleteDirectory(directories[i]);
         }
     }
 
@@ -93,24 +114,74 @@ internal static class SafeDirectoryDelete
     {
         // Removing the link itself must not touch the target. Directory
         // links (junctions, directory symlinks) go through Directory.Delete
-        // with recursive: false; file links through File.Delete.
-        if ((attributes & FileAttributes.Directory) != 0)
+        // with recursive: false; file links through File.Delete. A
+        // read-only link refuses deletion on Windows, so clear that bit
+        // first (on the link, never following it).
+        ClearReadOnly(path, attributes);
+        try
         {
+            if ((attributes & FileAttributes.Directory) != 0)
+            {
+                Directory.Delete(path, recursive: false);
+            }
+            else
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Already gone.
+        }
+    }
+
+    private static void DeleteDirectory(string path)
+    {
+        try
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                // Swapped for a link after enumeration: remove the link
+                // only, never descend into its target.
+                DeleteLink(path, attributes);
+                return;
+            }
+
+            ClearReadOnly(path, attributes);
             Directory.Delete(path, recursive: false);
         }
-        else
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            File.Delete(path);
+            // Already gone.
         }
     }
 
     private static void DeleteFile(string path, FileAttributes attributes)
     {
+        ClearReadOnly(path, attributes);
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Already gone.
+        }
+    }
+
+    private static void ClearReadOnly(string path, FileAttributes attributes)
+    {
         if ((attributes & FileAttributes.ReadOnly) != 0)
         {
-            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            try
+            {
+                File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Vanished; the delete below reports the same.
+            }
         }
-
-        File.Delete(path);
     }
 }

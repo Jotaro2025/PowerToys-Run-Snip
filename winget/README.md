@@ -13,7 +13,7 @@
 
 - `ProductCode` 取自 `installer/Snip.iss` 的 `AppId`（每架构一个 GUID + `_is1` 后缀）。
 - locale 描述已中性化（不再提已移除的 OCR 引擎 / slim 变体，与当前功能一致；`InstallerUrl` 仍指向 1.7.0 实际发布的 `-slim` 资产，勿改）。清单不声明 `Commands`：`snip` 是 PowerToys Run 关键词，不是安装到 PATH 的命令。
-- `1.4.0/` 是历史草稿（当时 Release 无资产、SHA 为占位符），仅留档，勿提交。
+- `1.4.0/` 是历史草稿（当时 Release 无资产、SHA 为占位符），仅留档，勿提交。`1.5.0/`、`1.6.0/` 为对应历史版本的清单（真实 SHA、描述含当时的 OCR 引擎与 slim 变体），同样仅留档、勿改勿当作当前版提交。
 
 ## 发布新版本时
 

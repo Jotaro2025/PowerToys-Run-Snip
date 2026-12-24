@@ -78,6 +78,11 @@ public static class TranslationMemory
     private const string SaltPrefix = "dpapi:tm-salt:v1:";
     private const int SaltLength = 32;
 
+    // On-disk caps: MaxEntries small pairs serialize to a few MB; anything
+    // far beyond that is foreign/tampered and must not be loaded whole.
+    private const long MaxCacheFileBytes = 64L * 1024 * 1024;
+    private const long MaxSaltFileBytes = 64 * 1024;
+
     // Optional DPAPI entropy: scopes ciphertexts to this purpose (distinct
     // from the API-key entropy in SecretProtector).
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Community.PowerToys.Run.Plugin.Snip/TranslationMemory/v1");
@@ -260,6 +265,8 @@ public static class TranslationMemory
                 string translated = translations[i];
                 if (string.IsNullOrWhiteSpace(source)
                     || string.IsNullOrWhiteSpace(translated)
+                    || source.Length > 20000
+                    || translated.Length > 20000
                     || string.Equals(source.Trim(), translated.Trim(), StringComparison.Ordinal))
                 {
                     continue;
@@ -431,7 +438,7 @@ public static class TranslationMemory
                     });
                 }
             }
-            catch (CryptographicException ex)
+            catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
             {
                 // Fail closed: never fall back to writing plaintext. If the
                 // file already on disk still holds legacy plaintext, delete
@@ -583,6 +590,12 @@ public static class TranslationMemory
         WriteIndented = false,
     };
 
+    // Both variable fields are length-prefixed: target languages are
+    // free text and may contain '|', so a bare separator would let
+    // (target "a|b", source "c") collide with (target "a", source
+    // "b|c") and serve a translation across targets. (Changing the
+    // composite orphans previously stored keys; the cache is
+    // disposable and entries expire on their own.)
     /// <summary>
     /// Composite lookup input. Keeps provider/target isolation; it is only
     /// ever fed into a keyed hash, never stored.
@@ -590,6 +603,7 @@ public static class TranslationMemory
     private static string BuildCompositeKey(string providerKey, string targetLanguage, string source)
         => providerKey.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + "|" + providerKey
+            + "|" + targetLanguage.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + "|" + targetLanguage
             + "|" + source;
 
@@ -689,6 +703,11 @@ public static class TranslationMemory
                 return SaltFileState.Missing;
             }
 
+            if (new FileInfo(saltPath).Length > MaxSaltFileBytes)
+            {
+                throw new FormatException("Translation-memory salt file exceeds the size cap.");
+            }
+
             string stored = File.ReadAllText(saltPath).Trim();
             if (!stored.StartsWith(SaltPrefix, StringComparison.Ordinal))
             {
@@ -707,7 +726,8 @@ public static class TranslationMemory
             return SaltFileState.Ok;
         }
         catch (Exception ex) when (ex is CryptographicException || ex is FormatException
-            || ex is IOException || ex is UnauthorizedAccessException)
+            || ex is IOException || ex is UnauthorizedAccessException
+            || ex is PlatformNotSupportedException)
         {
             Log.Warn($"Snip translation cache salt could not be loaded ({ex.Message}); a new salt will be generated and salted entries dropped.", typeof(TranslationMemory));
             return SaltFileState.Undecryptable;
@@ -769,7 +789,7 @@ public static class TranslationMemory
             return true;
         }
         catch (Exception ex) when (ex is CryptographicException || ex is IOException
-            || ex is UnauthorizedAccessException)
+            || ex is UnauthorizedAccessException || ex is PlatformNotSupportedException)
         {
             Log.Warn($"Snip translation cache salt could not be persisted: {ex.Message}", typeof(TranslationMemory));
             return false;
@@ -840,7 +860,8 @@ public static class TranslationMemory
                 CryptographicOperations.ZeroMemory(data);
             }
         }
-        catch (Exception ex) when (ex is CryptographicException || ex is FormatException)
+        catch (Exception ex) when (ex is CryptographicException || ex is FormatException
+            || ex is PlatformNotSupportedException)
         {
             return false;
         }
@@ -868,6 +889,18 @@ public static class TranslationMemory
         int undecryptable = 0;
         int orphanedSalted = 0;
         long now = DateTime.UtcNow.Ticks;
+
+        // A foreign file with far more rows than the cap: keep only the
+        // most recently used MaxEntries instead of decrypting all of it.
+        if (list.Count > MaxEntries)
+        {
+            migrated = true;
+            list = list
+                .Where(dto => dto != null)
+                .OrderByDescending(dto => dto.LastUsedUtcTicks)
+                .Take(MaxEntries)
+                .ToList();
+        }
 
         foreach (var dto in list)
         {
@@ -933,6 +966,10 @@ public static class TranslationMemory
                 diskHasPlaintext = true;
             }
 
+            // Clamp future timestamps to now: a tampered entry dated
+            // year 9999 would otherwise never expire and always win the
+            // LRU trim.
+            long lastUsed = Math.Min(dto.LastUsedUtcTicks, now);
             var entry = new Entry
             {
                 Value = value,
@@ -940,8 +977,10 @@ public static class TranslationMemory
 
                 // Legacy files have no creation time; last use is the
                 // best available proxy for the absolute-age cap.
-                CreatedUtcTicks = dto.CreatedUtcTicks > 0 ? dto.CreatedUtcTicks : dto.LastUsedUtcTicks,
-                LastUsedUtcTicks = dto.LastUsedUtcTicks,
+                CreatedUtcTicks = dto.CreatedUtcTicks > 0
+                    ? Math.Min(dto.CreatedUtcTicks, now)
+                    : lastUsed,
+                LastUsedUtcTicks = lastUsed,
             };
             if (IsExpired(entry, now))
             {
@@ -1046,7 +1085,7 @@ public static class TranslationMemory
             {
                 try
                 {
-                    var list = JsonSerializer.Deserialize<List<EntryDto>>(File.ReadAllText(path));
+                    var list = ReadCacheList(path);
                     if (list != null)
                     {
                         bool hasSalt = _salt != null;
@@ -1123,7 +1162,7 @@ public static class TranslationMemory
                 return;
             }
 
-            var list = JsonSerializer.Deserialize<List<EntryDto>>(File.ReadAllText(path));
+            var list = ReadCacheList(path);
             if (list == null)
             {
                 _cacheStamp = StampOf(path);
@@ -1167,6 +1206,21 @@ public static class TranslationMemory
             _cacheStamp = StampOf(CacheFilePath);
             _saltStamp = StampOf(SaltFilePath(CacheFilePath));
         }
+    }
+
+    /// <summary>
+    /// Reads the cache JSON with a size cap; an oversized file is
+    /// reported as unparseable (JsonException) so callers take their
+    /// corrupt-cache path instead of loading it whole.
+    /// </summary>
+    private static List<EntryDto>? ReadCacheList(string path)
+    {
+        if (new FileInfo(path).Length > MaxCacheFileBytes)
+        {
+            throw new JsonException("Translation cache file exceeds the size cap.");
+        }
+
+        return JsonSerializer.Deserialize<List<EntryDto>>(File.ReadAllText(path));
     }
 
     private static void PruneExpiredLocked(long nowTicks)

@@ -29,7 +29,6 @@ internal sealed class GifRecordingSession : IDisposable
     internal const int MaxIntervalMs = 1000;
     internal const int MinMaxDimension = 240;
     internal const int MaxMaxDimension = 2560;
-    internal const int MinMaxFrames = 10;
     internal const int MaxMaxFrames = 600;
     private const long MinBudgetBytes = 24L * 1024 * 1024;
     private const long MaxBudgetBytes = 256L * 1024 * 1024;

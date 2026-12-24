@@ -78,11 +78,19 @@ public class AnnotationCanvasHitTestTests
                 parent.Measure(new Size(400, 300));
                 parent.Arrange(new Rect(0, 0, 400, 300));
 
+                // Pin the exact signature: BeginInlineText gained the
+                // existingIndex parameter in round 6, and invoking the
+                // by-name lookup with the old 2-argument list threw
+                // TargetParameterCountException (a deterministic CI red
+                // that compilation cannot catch through reflection).
                 var method = typeof(AnnotationCanvas).GetMethod(
                     "BeginInlineText",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                    binder: null,
+                    types: [typeof(Point), typeof(string), typeof(int)],
+                    modifiers: null);
                 Assert.IsNotNull(method);
-                method.Invoke(canvas, [new Point(40, 40), null]);
+                method.Invoke(canvas, [new Point(40, 40), null, -1]);
 
                 Assert.AreEqual(2, parent.Children.Count);
                 var tb = parent.Children[1] as System.Windows.Controls.TextBox;

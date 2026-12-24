@@ -31,9 +31,17 @@ public class DownloadPathLockTests
     [TestCleanup]
     public void Cleanup()
     {
-        if (Directory.Exists(_root))
+        try
         {
-            Directory.Delete(_root, recursive: true);
+            if (_root != null && Directory.Exists(_root))
+            {
+                Directory.Delete(_root, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Leftover GUID temp tree: transient AV/indexer locks on
+            // the runner must not fail a test that already passed.
         }
     }
 

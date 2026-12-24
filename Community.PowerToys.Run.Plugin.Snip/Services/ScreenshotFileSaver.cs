@@ -220,6 +220,14 @@ public static class ScreenshotFileSaver
         int height = 0,
         string extension = ".png")
     {
+        if (imageBytes == null || imageBytes.Length == 0)
+        {
+            // Never report success for a zero-byte "saved" image.
+            return (false, null, Properties.Resources.msg_save_write_failed
+                .Replace("{0}", configuredDirectory ?? string.Empty, StringComparison.Ordinal)
+                .Replace("{1}", "empty image data", StringComparison.Ordinal));
+        }
+
         var directory = ResolveDirectory(configuredDirectory, fallbackDirectory);
         string? createdPath = null;
         try

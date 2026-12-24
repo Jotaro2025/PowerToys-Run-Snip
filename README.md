@@ -22,7 +22,7 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 | **[LdotJdot/TDS](https://github.com/LdotJdot/TDS)**（[`TDSAot/ScreenShot/`](https://github.com/LdotJdot/TDS/tree/main/TDSAot/ScreenShot)） | 区域截屏的捕获、遮罩、标注、**滚动截屏拼接**等实现思路；本仓库为面向 PowerToys Run 的纯 C#/WPF 重写 | 不依赖 TDS 二进制；不修改 PowerToys |
 | **[Sdcb/SimdPaddleOCR](https://github.com/sdcb/SimdPaddleOCR)**（[NuGet](https://www.nuget.org/packages/Sdcb.SimdPaddleOCR)） | 内置离线 OCR（纯 C# PP-OCRv6 推理，内嵌 ChineseV6Tiny 模型，无原生依赖） | Apache-2.0 |
 | **[Sdcb.SimdCodecs](https://www.nuget.org/packages/Sdcb.SimdCodecs)**（含 Heif 子包） | 内置纯托管 SIMD 图片编解码：WebP 真编码、TIFF/GIF 保存与 HEIC/HEIF 等格式打开 | MIT（HEIF 为上游 opt-in，HEVC 专利提示，MIT 不含专利授权） |
-| **Mozilla Firefox Translations / Bergamot**（经 [ONNX Runtime](https://github.com/microsoft/onnxruntime) 与 [ZstdSharp.Port](https://github.com/oleg-st/ZstdSharp) 运行） | 默认进程内离线神经机器翻译（Firefox NMT）；按语言对从 Mozilla Remote Settings 按需下载并校验 | 模型按需下载，**不随插件捆绑** |
+| **Mozilla Firefox Translations / Bergamot**（经 [ONNX Runtime](https://github.com/microsoft/onnxruntime) 与 [ZstdSharp.Port](https://github.com/oleg-st/ZstdSharp) 运行） | 默认进程内离线神经机器翻译（Firefox NMT）；按语言对从 Mozilla Remote Settings 按需下载并做 SHA-256 校验 | 模型按需下载，**不随插件捆绑** |
 | 本仓库新增代码 | 插件本体 | [MIT](LICENSE) |
 
 ## 功能
@@ -44,7 +44,7 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 ### 区域截屏编辑器
 
 - 拖拽框选、八手柄调整选区、放大镜取色 HUD 与实时尺寸提示（选区上方浮动标签显示物理像素尺寸）
-- **固定宽高比锁定**：工具栏比例芯片或 `R` 键循环 自由 / 16:9 / 4:3 / 1:1 / 自定义（拖拽前即可选；右键比例芯片输入自定义宽:高，如 `21:9`，默认 21:9），拖拽创建与八手柄缩放均保持比例并钳制在覆盖层（编辑已有图片时为图片范围）内；已有选区时切换比例会围绕中心收缩适配。拖拽时按住 `Shift` 临时锁定 1:1（工具栏已锁定其他比例时保持所选比例）
+- **固定宽高比锁定**：工具栏比例芯片或 `R` 键循环 自由 / 16:9 / 4:3 / 1:1 / 自定义（拖拽前即可选；右键比例芯片（或聚焦芯片后 Shift+Enter）输入自定义宽:高，如 `21:9`，默认 21:9），拖拽创建与八手柄缩放均保持比例并钳制在覆盖层（编辑已有图片时为图片范围）内；已有选区时切换比例会围绕中心收缩适配。拖拽时按住 `Shift` 临时锁定 1:1（工具栏已锁定其他比例时保持所选比例）
 - **9 种标注工具**：矩形、椭圆、箭头、直线、画笔、半透明高亮、编号步骤、文字、马赛克（点击循环切换像素化 / 高斯模糊 / 纯色涂抹）
 - 7 色颜色板 + **自定义颜色选择器**（HSV / 十六进制 / RGB，最近 8 个自定义颜色持久化并显示在工具栏）+ 4 档笔画粗细（自动记忆上次颜色与粗细）；撤销 / 重做。文字标注可加**圆角背景**（工具栏 `T` 开关或 `Shift+T`，设置页调颜色/不透明度；背景在创建/编辑时捕获，旧标注不受后续设置影响）。**文字标注支持多行**（编辑时 `Shift+Enter` 换行、`Enter` 提交、`Esc` 取消编辑；编辑中 Delete / Ctrl+C/Z/Y/S 只作用于文本框，不触发整图操作），**字号可调**（工具栏 `A-` / `A+` 或 `Ctrl+=` / `Ctrl+-`，12–64 预设档位；字号存于标注本身，选中已有文字时调整即改该标注（可撤销），导出与编辑器一致）
 - 导出格式支持 **PNG（默认）/ JPEG / WebP（与 JPEG 共用质量设置，默认 92）/ BMP / TIFF / GIF**；设置中的**默认保存格式**决定自动保存写出的格式与各保存对话框的预选格式，另可开启**保存后打开文件夹**（默认关，打开所在文件夹并选中文件）。WebP/TIFF/GIF 由内置 Sdcb.SimdCodecs 编码（纯托管 SIMD），原生 Windows 无需安装任何编解码扩展即可保存 WebP
@@ -58,7 +58,7 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 - **图片翻译**：OCR 取框后本地翻译，按字形级背景模型精准擦除原文并重绘译文（保留纯色/渐变/行内代码底色、继承字色粗细与对齐、长译文按段落回流）；结果窗支持滚轮缩放、拖拽平移、自适应尺寸（Ctrl+0 复位）、编辑译文并「重新贴图」、复制译文/原文/双语、钉住与保存图片（Ctrl+S）
 - **会话保持**：OCR / 翻译时先隐藏遮罩，关闭结果窗后恢复同一选区与标注；钉住不关遮罩
 - **多显示器 + 高 DPI**：单显示器时只捕获该屏；多显示器时遮罩覆盖整个虚拟桌面，**选区可跨显示器**，按物理像素捕获并在混合缩放（如 100% + 150%）下统一换算；工具栏与滚动提示留在选区所在显示器内。显示器尺寸不同时，虚拟桌面中无显示器的空白区域截出来为黑色
-- **WinRT Graphics Capture**（优先，失败或全黑帧自动回退 GDI BitBlt）：整屏 / 活动窗口更易保留光标与合成内容；跨屏虚拟桌面、滚动分片与任意矩形仍走 GDI。导出为 SDR BGRA32；HDR 显示器改用 FP16 scRGB 捕获并按系统 SDR 白电平做 HDR→SDR 色调映射，避免 8 位合成剪辑导致的发白。需 Windows 10 1903+。详见下方「截图后端」。
+- **WinRT Graphics Capture**（优先，失败或全黑帧自动回退 GDI BitBlt）：整屏 / 活动窗口更易保留光标与合成内容；跨屏虚拟桌面、滚动分片与任意矩形仍走 GDI。导出为 SDR BGRA32；HDR 显示器改用 FP16 scRGB 捕获并按系统 SDR 白电平做 HDR→SDR 色调映射，避免 8 位合成剪辑导致的发白。插件需 Windows 10 2004（19041）+。详见下方「截图后端」。
 
 设置窗、OCR 窗、图片翻译窗与文本翻译窗均采用随系统深浅主题自适应的 **Fluent 界面**。界面语言默认跟随 PowerToys / 系统（内置英文 + 简体中文），可在专用设置窗口「常规」顶部或 AdditionalOptions `UiLanguage`（`system` / `en` / `zh-CN`）手动切换，立即生效。
 
@@ -66,13 +66,13 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 
 - [PowerToys](https://github.com/microsoft/PowerToys) **≥ 0.100**（.NET 10 宿主）
 - **x64** 或 **ARM64** PowerToys：内置 **PaddleOCR**（纯 C#、模型内嵌）在两种架构上均可离线运行
-- Windows 10 1903+ / Windows 11（插件为 WPF）
+- Windows 10 2004（19041）+ / Windows 11（插件为 WPF；安装程序 `MinVersion=10.0.19041`）
 
 ## 截图后端
 
 | 路径 | 用途 | 限制 |
 |------|------|------|
-| **WinRT Graphics Capture** | 单显示器整屏、活动窗口（`CreateForMonitor` / `CreateForWindow`） | Win10 1903+；光标可选；HDR→FP16 scRGB 按 SDR 白电平映射为 SDR BGRA32；全黑/受保护内容自动回退 GDI |
+| **WinRT Graphics Capture** | 单显示器整屏、活动窗口（`CreateForMonitor` / `CreateForWindow`） | 插件需 Win10 2004（19041）+；光标可选；HDR→FP16 scRGB 按 SDR 白电平映射为 SDR BGRA32；全黑/受保护内容自动回退 GDI |
 | **GDI BitBlt**（回退） | 虚拟桌面跨屏、滚动分片、矩形裁剪、WinRT 失败时 | 不含硬件光标合成；HDR 显示器的矩形/分片捕获自动改走 WGC FP16 路径 |
 
 `CaptureFactory` 在 Windows 上返回 `PreferWinRtCaptureService`：能走 WinRT 则优先，否则静默回退 GDI。
@@ -260,7 +260,7 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
 
 需要 .NET 10 SDK 和已安装的 PowerToys（引用其 `Wox.Plugin` 等）。CI / 无完整安装时可用仓库内 `build/PowerToysRefs` 作为 `-p:PowerToysInstallDir=...`（见 `.github/workflows/ci.yml`；该目录是 PowerToys 0.97.0 的编译期引用，来源/哈希及与运行时 ≥ 0.100 的关系见 [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md)）。
 
-三个工程均启用了 NuGet 锁文件（`RestorePackagesWithLockFile`），各工程目录下的 `packages.lock.json` 已提交入仓以固定传递依赖版本；增删/升级依赖后重新 `dotnet restore` 并一并提交更新后的锁文件。CI 以 `RestoreLockedMode=true` 强制锁文件恢复，依赖漂移会使构建失败。
+三个工程均启用了 NuGet 锁文件（`RestorePackagesWithLockFile`），各工程目录下的 `packages.lock.json` 已提交入仓以固定传递依赖版本；增删/升级依赖后重新 `dotnet restore` 并一并提交更新后的锁文件。本地可用 `dotnet restore -p:RestoreLockedMode=true` 强制锁文件恢复、漂移即失败（CI workflow 尚未启用该强制，待 workflows 更新应用后生效）。
 
 ```powershell
 dotnet build Community.PowerToys.Run.Plugin.Snip
@@ -308,7 +308,7 @@ dotnet test Community.PowerToys.Run.Plugin.Snip.UnitTests
 
 脚本分别以 `win-x64` / `win-arm64` 构建并暂存，再用 `installer/Snip.iss` 编译 2 个安装程序到 `artifacts/installer/`。版本号取自 `plugin.json`，经 `ISCC /DAppVersion=…` 传入。Linux 上可通过 wine 运行 ISCC（`-IsccPath` 填 wine 内的 Windows 路径）。
 
-CI（`.github/workflows/installer.yml`）在 Windows 上构建 2 个安装程序与 zip 并上传为 artifact；推送 `v*` 标签时一并附加到 GitHub Release，同时附带 `SHA256SUMS`（可用 `sha256sum --check SHA256SUMS` 校验）并为发布文件生成构建来源证明（`gh attestation verify <文件> --repo Jotaro2025/PowerToys-Run-Snip`）。
+CI（`.github/workflows/installer.yml`）在 Windows 上构建 2 个安装程序与 zip 并上传为 artifact；推送 `v*` 标签时一并附加到 GitHub Release。（`SHA256SUMS` 校验文件与构建来源证明 attestation 尚待 workflows 更新应用后才会随 Release 附带，当前 workflow 仅附加安装程序与 zip。）
 
 Windows 手工验收见 [docs/windows-e2e-checklist.md](docs/windows-e2e-checklist.md)。
 

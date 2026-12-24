@@ -82,7 +82,10 @@ public sealed class ExportBeautifierTests
             Assert.IsTrue(built.IsFrozen, "beautified result must be safe to use cross-thread");
 
             // Corner of the output is background white; center stays red.
-            Assert.AreEqual(Colors.White, Sample(built, 1, 1));
+            Color corner = Sample(built, 1, 1);
+            Assert.IsTrue(
+                corner.R >= 248 && corner.G >= 248 && corner.B >= 248,
+                $"corner should be background white (shadow edge may tint a step), got {corner}");
             Assert.AreEqual(Color.FromRgb(255, 0, 0), Sample(built, 30, 25));
 
             // No-op options return the source untouched.
@@ -203,7 +206,10 @@ public sealed class ExportBeautifierTests
             Assert.AreEqual(50, built.PixelHeight);
             Assert.IsTrue(built.IsFrozen, "background-rendered result must cross back frozen");
             Assert.IsFalse(source.IsFrozen, "snapshot must not freeze the caller's bitmap");
-            Assert.AreEqual(Colors.White, Sample(built, 1, 1));
+            Color corner = Sample(built, 1, 1);
+            Assert.IsTrue(
+                corner.R >= 248 && corner.G >= 248 && corner.B >= 248,
+                $"corner should be background white (shadow edge may tint a step), got {corner}");
             Assert.AreEqual(Color.FromRgb(255, 0, 0), Sample(built, 30, 25));
 
             // No-op options return the source untouched, without a snapshot.

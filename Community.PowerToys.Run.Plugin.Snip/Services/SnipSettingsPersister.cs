@@ -370,8 +370,12 @@ internal static class SnipSettingsPersister
                         // reader; duplicate keys are removed on next write.
                         enabled ??= GetBool(opt, "value", "Value");
                     }
-                    else if (string.Equals(key, HistoryOptInVersionKey, StringComparison.Ordinal))
+                    else if (string.Equals(key, HistoryOptInVersionKey, StringComparison.Ordinal)
+                        && !migrationDone)
                     {
+                        // First usable marker wins, like HistoryEnabled
+                        // above: a later duplicate (hand-edited file) must
+                        // not un-decide a migration already recorded.
                         migrationDone = GetNumber(opt, "numberValue", "NumberValue")
                             is { } version && version >= CurrentHistoryOptInVersion;
                     }
@@ -805,6 +809,13 @@ internal static class SnipSettingsPersister
                 string? replaced = ReadSettingsText(backup);
                 if (string.Equals(original, replaced, StringComparison.Ordinal))
                 {
+                    // Refresh the backup to the just-written document:
+                    // File.Replace left the *previous* settings there,
+                    // which after a secret migration still holds the
+                    // legacy plaintext token the patch just removed from
+                    // settings.json. The written document is also the
+                    // better last-good copy for corrupt recovery.
+                    TryRefreshBackup(backup, written);
                     Log.Info("Snip settings persisted to PowerToys Run settings.json", typeof(SnipSettingsPersister));
                     return true;
                 }
@@ -845,6 +856,30 @@ internal static class SnipSettingsPersister
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Best-effort overwrite of the last-good backup with
+    /// <paramref name="written"/> (see the clean-replace path in
+    /// <see cref="WritePatchedRoot"/>). A failure only leaves the previous
+    /// backup in place; the save itself already succeeded.
+    /// </summary>
+    private static void TryRefreshBackup(string backup, string written)
+    {
+        string tmp = backup + ".snip." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            WriteTextFlushed(tmp, written);
+            File.Move(tmp, backup, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Snip settings backup refresh failed: {ex.Message}", typeof(SnipSettingsPersister));
+        }
+        finally
+        {
+            TryDelete(tmp);
+        }
     }
 
     /// <summary>

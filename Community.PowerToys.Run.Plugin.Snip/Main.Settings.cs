@@ -547,10 +547,15 @@ public partial class Main
         // view, and nobody observes a half-applied option set.
         var next = _settings.Clone();
 
-        next.SaveDirectory = options.FirstOrDefault(x => x.Key == OptionSaveDirectory)?.TextValue ?? string.Empty;
-        next.CopyAfterCapture = options.FirstOrDefault(x => x.Key == OptionCopyAfterCapture)?.Value ?? true;
-        next.NotifyOnCopy = options.FirstOrDefault(x => x.Key == OptionNotifyOnCopy)?.Value ?? false;
-        next.AutoSaveAfterCapture = options.FirstOrDefault(x => x.Key == OptionAutoSaveAfterCapture)?.Value ?? false;
+        // Missing options keep the current snapshot's values (like every
+        // other option below): a partial option list — older settings
+        // file, host delivering only part of the set — must not silently
+        // reset the save directory or copy behavior to defaults. On the
+        // first load the clone already carries the defaults.
+        next.SaveDirectory = options.FirstOrDefault(x => x.Key == OptionSaveDirectory)?.TextValue ?? next.SaveDirectory;
+        next.CopyAfterCapture = options.FirstOrDefault(x => x.Key == OptionCopyAfterCapture)?.Value ?? next.CopyAfterCapture;
+        next.NotifyOnCopy = options.FirstOrDefault(x => x.Key == OptionNotifyOnCopy)?.Value ?? next.NotifyOnCopy;
+        next.AutoSaveAfterCapture = options.FirstOrDefault(x => x.Key == OptionAutoSaveAfterCapture)?.Value ?? next.AutoSaveAfterCapture;
 
         // Missing options (settings from an older version) keep current values.
         var fileNameTemplate = options.FirstOrDefault(x => x.Key == OptionFileNameTemplate)?.TextValue;
@@ -641,8 +646,8 @@ public partial class Main
             next.ScrollMaxTiles = ClampOption(scrollMax.Value, 10, 500, next.ScrollMaxTiles);
         }
 
-        next.CheckForUpdates = options.FirstOrDefault(x => x.Key == OptionCheckForUpdates)?.Value ?? false;
-        next.VerboseScrollLogging = options.FirstOrDefault(x => x.Key == OptionVerboseScrollLogging)?.Value ?? false;
+        next.CheckForUpdates = options.FirstOrDefault(x => x.Key == OptionCheckForUpdates)?.Value ?? next.CheckForUpdates;
+        next.VerboseScrollLogging = options.FirstOrDefault(x => x.Key == OptionVerboseScrollLogging)?.Value ?? next.VerboseScrollLogging;
         SnipVerbose.ScrollLogging = next.VerboseScrollLogging;
 
         var strokeHex = options.FirstOrDefault(x => x.Key == "LastStrokeColorHex")?.TextValue;

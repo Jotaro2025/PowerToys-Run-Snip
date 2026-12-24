@@ -44,7 +44,7 @@ You can also configure **global hotkeys** in settings — one each for region / 
 ### Region editor
 
 - Drag to select, eight-handle resize, magnifier HUD, and live size tip (floating label above the selection shows physical-pixel size)
-- **Fixed aspect-ratio lock**: toolbar ratio chip or the `R` key cycles Free / 16:9 / 4:3 / 1:1 / custom (choose before dragging; right-click the ratio chip to enter a custom width:height such as `21:9`, the default); drag-create and eight-handle resize keep the ratio and stay inside the overlay (or the image bounds when editing an existing image); switching ratio with a selection up shrinks it around its center. Holding `Shift` while dragging temporarily locks 1:1 (a toolbar-locked ratio takes precedence)
+- **Fixed aspect-ratio lock**: toolbar ratio chip or the `R` key cycles Free / 16:9 / 4:3 / 1:1 / custom (choose before dragging; right-click the ratio chip (or Shift+Enter while it is focused) to enter a custom width:height such as `21:9` (the default)); drag-create and eight-handle resize keep the ratio and stay inside the overlay (or the image bounds when editing an existing image); switching ratio with a selection up shrinks it around its center. Holding `Shift` while dragging temporarily locks 1:1 (a toolbar-locked ratio takes precedence)
 - **9 annotation tools**: rectangle, ellipse, arrow, line, pen, translucent highlight, numbered step, text, mosaic (cycles pixelate / Gaussian blur / solid fill on click)
 - 7-color palette + **custom color picker** (HSV / hex / RGB; the 8 most recent custom colors persist and show in the toolbar) + 4 stroke widths (remembers last used color and width); undo / redo. Text annotations can carry a **rounded background** (toolbar `T` toggle or `Shift+T`; color/opacity in settings; captured at create/edit time so old text is not restyled). **Text annotations are multi-line** (`Shift+Enter` for a new line while editing, `Enter` commits, `Esc` cancels the edit; Delete / Ctrl+C/Z/Y/S act on the text box only, never the whole image) with **adjustable font size** (toolbar `A-` / `A+` or `Ctrl+=` / `Ctrl+-`, 12–64 presets; the size is stored on the annotation, adjusting with a text annotation selected restyles it undoably, and export matches the editor)
 - Export formats: **PNG (default) / JPEG / WebP (shares the JPEG quality setting, default 92) / BMP / TIFF / GIF**; the **default save format** setting decides what auto-save writes and what save dialogs preselect, and **open folder after saving** (off by default) opens the containing folder with the file selected. WebP/TIFF/GIF encode through the bundled Sdcb.SimdCodecs codec (pure-managed SIMD), so WebP saves on stock Windows with no codec extension installed
@@ -58,7 +58,7 @@ You can also configure **global hotkeys** in settings — one each for region / 
 - **Image translation**: OCR boxes → offline translate → glyph-mask background-aware erase and redraw (preserves solid/gradient/inline-code backgrounds, inherits ink color/weight/alignment, reflows long translations by paragraph); result window supports mouse-wheel zoom, drag-pan, adaptive sizing, editable translations with “re-render”, copy translated / source / bilingual text, pin, and save (Ctrl+S; Ctrl+0 resets zoom to fit)
 - **Session keep-alive**: OCR / translate hide the overlay first, then restore the same selection and annotations; pin leaves the overlay open
 - **Multi-monitor + high-DPI**: with one monitor only that monitor is captured; with several, the overlay covers the whole virtual desktop so **a selection can span monitors**, captured in physical pixels and converted with the overlay window’s actual DPI under mixed scaling (e.g. 100% + 150%); the toolbar and scroll hint stay on the monitor holding the selection. Areas of the virtual desktop not covered by any monitor capture as black
-- **WinRT Graphics Capture** (preferred, auto-fallback to GDI BitBlt on failure or blank/black frame): full-screen / active-window captures keep the cursor and composited content more reliably; multi-monitor virtual desktop, scroll tiles, and arbitrary rects stay on GDI. Export is SDR BGRA32; HDR displays are captured as FP16 scRGB and tone-mapped to SDR with the system SDR white level, avoiding washed-out 8-bit clipping. Needs Windows 10 1903+. See “Capture backends” below.
+- **WinRT Graphics Capture** (preferred, auto-fallback to GDI BitBlt on failure or blank/black frame): full-screen / active-window captures keep the cursor and composited content more reliably; multi-monitor virtual desktop, scroll tiles, and arbitrary rects stay on GDI. Export is SDR BGRA32; HDR displays are captured as FP16 scRGB and tone-mapped to SDR with the system SDR white level, avoiding washed-out 8-bit clipping. The plugin needs Windows 10 2004 (19041)+. See “Capture backends” below.
 
 Settings, OCR, image translate, and text translate all share a light/dark adaptive **Fluent UI theme**. UI language follows PowerToys / OS by default (built-in English + Simplified Chinese) and can be switched immediately at the top of Settings → General or via AdditionalOptions `UiLanguage` (`system` / `en` / `zh-CN`).
 
@@ -66,13 +66,13 @@ Settings, OCR, image translate, and text translate all share a light/dark adapti
 
 - [PowerToys](https://github.com/microsoft/PowerToys) **≥ 0.100** (.NET 10 host)
 - **x64** or **ARM64** PowerToys: the built-in **PaddleOCR** (pure C#, embedded models) runs offline on both architectures
-- Windows 10 1903+ / Windows 11 (WPF plugin)
+- Windows 10 2004 (19041)+ / Windows 11 (WPF plugin; the installer declares `MinVersion=10.0.19041`)
 
 ## Capture backends
 
 | Path | Used for | Limits |
 |------|----------|--------|
-| **WinRT Graphics Capture** | Single-monitor full screen, active window (`CreateForMonitor` / `CreateForWindow`) | Win10 1903+; optional cursor; HDR→FP16 scRGB tone-mapped to SDR BGRA32; black/protected frames fall back to GDI |
+| **WinRT Graphics Capture** | Single-monitor full screen, active window (`CreateForMonitor` / `CreateForWindow`) | Plugin needs Win10 2004 (19041)+; optional cursor; HDR→FP16 scRGB tone-mapped to SDR BGRA32; black/protected frames fall back to GDI |
 | **GDI BitBlt** (fallback) | Virtual-desktop spanning, scroll tiles, rect crops, any WinRT failure | No hardware cursor composition; rect/scroll captures on HDR displays route through the WGC FP16 path |
 
 On Windows, `CaptureFactory` returns `PreferWinRtCaptureService`: WinRT when possible, otherwise silent GDI fallback.
@@ -132,7 +132,7 @@ Loaded with `DynamicLoading`; `Wox.Plugin` and related assemblies come from Powe
 
 1. Open PowerToys Run and type `snip`
 2. Choose **Region screenshot**, **Active window**, or **Full screen**, then annotate / scroll capture / GIF / OCR / translate / pin / copy / save
-3. Or choose **Text translation** (or type `snip t Hello world` inline)
+3. Or choose **Text translation** (or type `snip t Hello world` / `snip 翻译 Hello world` inline)
    Or choose **Edit Clipboard Image** (`snip paste`) / **Open Image File…** (`snip open <path>`) to re-edit an existing image in the same editor (large images preview scaled down, export keeps the original resolution; the selection can crop but never extends past the image)
 4. Or choose **Settings** (or use the context menu / `Ctrl+Shift+S`) for the dedicated settings window
 5. If global hotkeys are configured, they trigger their actions directly (region / full screen / window / history / clipboard edit / repeat last selection)
@@ -260,7 +260,7 @@ Security: constant-time token comparison (**`Authorization: Bearer <token>` head
 
 Requires the .NET 10 SDK and an installed PowerToys (for `Wox.Plugin` etc.). For CI / no full install, use repo `build/PowerToysRefs` as `-p:PowerToysInstallDir=...` (see `.github/workflows/ci.yml`; those are PowerToys 0.97.0 compile-time references — provenance, hashes, and how they relate to the ≥ 0.100 runtime requirement are in [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md)).
 
-All three projects enable NuGet lock files (`RestorePackagesWithLockFile`), and the `packages.lock.json` next to each project is committed to pin transitive versions; after adding or upgrading a dependency, re-run `dotnet restore` and commit the updated lock files. CI restores with `RestoreLockedMode=true`, so dependency drift fails the build.
+All three projects enable NuGet lock files (`RestorePackagesWithLockFile`), and the `packages.lock.json` next to each project is committed to pin transitive versions; after adding or upgrading a dependency, re-run `dotnet restore` and commit the updated lock files. Locally, `dotnet restore -p:RestoreLockedMode=true` enforces the lock files and fails on drift (CI does not enforce this yet; that lands with the pending workflow update).
 
 ```powershell
 dotnet build Community.PowerToys.Run.Plugin.Snip
@@ -308,7 +308,7 @@ Requires [Inno Setup](https://jrsoftware.org/isinfo.php) **6.5+** (`choco instal
 
 The script builds `win-x64` and `win-arm64`, stages each layout, then compiles the two installers from `installer/Snip.iss` into `artifacts/installer/`. The version comes from `plugin.json` and is passed as `ISCC /DAppVersion=…`. On Linux ISCC can run under wine (pass the Windows-side path as `-IsccPath`).
 
-CI (`.github/workflows/installer.yml`) builds the two installers and the zip on Windows and uploads them as artifacts; pushing a `v*` tag also attaches them to the GitHub Release together with `SHA256SUMS` (verify with `sha256sum --check SHA256SUMS`) and a build-provenance attestation for the release files (`gh attestation verify <file> --repo Jotaro2025/PowerToys-Run-Snip`).
+CI (`.github/workflows/installer.yml`) builds the two installers and the zip on Windows and uploads them as artifacts; pushing a `v*` tag also attaches them to the GitHub Release. (A `SHA256SUMS` file and a build-provenance attestation will only ship with releases once the pending workflow update is applied; the current workflow attaches just the installers and the zip.)
 
 Windows manual checklist: [docs/windows-e2e-checklist.md](docs/windows-e2e-checklist.md).
 

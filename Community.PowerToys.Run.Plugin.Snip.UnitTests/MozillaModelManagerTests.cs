@@ -50,8 +50,11 @@ public class MozillaModelManagerTests
         File.WriteAllBytes(Path.Combine(pairDir, "model.onnx"), onnxBytes);
         string metadata = JsonSerializer.Serialize(new
         {
-            FormatVersion = 1,
-            ConverterVersion = 1,
+            // Current versions, not literals: a converter bump must not
+            // silently turn every seeded install "stale" and send these
+            // tests down the graph-builder path on fake weights.
+            FormatVersion = OnnxMetadata.CurrentFormatVersion,
+            ConverterVersion = OnnxMetadata.CurrentConverterVersion,
             Sha256 = Sha256Hex(onnxBytes),
             Size = onnxBytes.Length,
             ModelSourceHash = Sha256Hex(ModelBytes),
@@ -63,9 +66,17 @@ public class MozillaModelManagerTests
     [TestCleanup]
     public void Cleanup()
     {
-        if (Directory.Exists(_root))
+        try
         {
-            Directory.Delete(_root, recursive: true);
+            if (_root != null && Directory.Exists(_root))
+            {
+                Directory.Delete(_root, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Leftover GUID temp tree: transient AV/indexer locks on
+            // the runner must not fail a test that already passed.
         }
     }
 

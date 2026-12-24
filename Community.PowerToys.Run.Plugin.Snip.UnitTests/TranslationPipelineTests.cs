@@ -108,11 +108,27 @@ public class TranslationPipelineTests
     [TestCleanup]
     public void Cleanup()
     {
-        TranslationMemory.Clear();
-        TranslationMemory.SetPathForTests(null);
-        if (File.Exists(_path))
+        try
         {
-            File.Delete(_path);
+            TranslationMemory.Clear();
+        }
+        finally
+        {
+            // The static override must reset even if Clear throws, or
+            // the next class inherits this test's temp cache path.
+            TranslationMemory.SetPathForTests(null);
+        }
+
+        try
+        {
+            if (_path != null && File.Exists(_path))
+            {
+                File.Delete(_path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Leftover temp file must not fail a passed test.
         }
     }
 

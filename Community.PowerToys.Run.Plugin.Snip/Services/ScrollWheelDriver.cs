@@ -29,7 +29,7 @@ internal sealed class ScrollWheelDriver
         _captureRect = captureRect;
         _overlayHwnd = overlayHwnd;
         _scrollUp = scrollUp;
-        _stepsPerTick = Math.Max(1, stepsPerTick);
+        _stepsPerTick = Math.Clamp(stepsPerTick, 1, 10);
     }
 
     /// <summary>Selection center in physical pixels (wheel target and pointer-hold point).</summary>

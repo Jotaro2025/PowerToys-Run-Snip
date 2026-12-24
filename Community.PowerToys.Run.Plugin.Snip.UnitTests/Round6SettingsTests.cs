@@ -56,12 +56,27 @@ public sealed class Round6SettingsTests
     [TestCleanup]
     public void Cleanup()
     {
-        _main?.Dispose();
-        _main = null;
-        Main.HistorySettingsPathOverrideForTests = null;
-        Main.DisableHotkeyRegistrationForTests = false;
-        CultureInfo.CurrentCulture = _originalCulture;
-        CultureInfo.CurrentUICulture = _originalUiCulture;
+        try
+        {
+            _main?.Dispose();
+        }
+        finally
+        {
+            // Static/culture restore must survive a Dispose failure,
+            // or every later class inherits the test overrides.
+            _main = null;
+            Main.HistorySettingsPathOverrideForTests = null;
+            Main.DisableHotkeyRegistrationForTests = false;
+            if (_originalCulture != null)
+            {
+                CultureInfo.CurrentCulture = _originalCulture;
+            }
+
+            if (_originalUiCulture != null)
+            {
+                CultureInfo.CurrentUICulture = _originalUiCulture;
+            }
+        }
     }
 
     private Main CreateMain()

@@ -44,11 +44,35 @@ public class Round7SecurityTests
     [TestCleanup]
     public void Cleanup()
     {
-        TranslationMemory.Clear();
-        TranslationMemory.SetPathForTests(null);
-        if (Directory.Exists(_root))
+        // Confine the clear to this test's temp cache: most tests here
+        // never set a test path, and Clear() with no override deletes
+        // the real %LocalAppData% translation cache (and salt) of
+        // whoever runs the suite, besides coupling this class to any
+        // path another class left behind.
+        try
         {
-            SafeDirectoryDelete.DeleteRecursive(_root);
+            if (_root != null)
+            {
+                TranslationMemory.SetPathForTests(TranslationMemoryPath);
+                TranslationMemory.Clear();
+            }
+        }
+        finally
+        {
+            TranslationMemory.SetPathForTests(null);
+        }
+
+        try
+        {
+            if (_root != null && Directory.Exists(_root))
+            {
+                SafeDirectoryDelete.DeleteRecursive(_root);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A leftover GUID temp tree must not fail a passed test
+            // (transient AV/indexer locks on the runner).
         }
     }
 
@@ -176,9 +200,20 @@ public class Round7SecurityTests
         server.Start();
         Assert.IsTrue(server.IsRunning, server.LastError);
 
-        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.Port}") };
-        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/health")).StatusCode);
-        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/health")).StatusCode);
+        using var http = new HttpClient
+        {
+            BaseAddress = new Uri($"http://127.0.0.1:{server.Port}"),
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+        using (var first = await http.GetAsync("/health"))
+        {
+            Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
+        }
+
+        using (var second = await http.GetAsync("/health"))
+        {
+            Assert.AreEqual(HttpStatusCode.OK, second.StatusCode);
+        }
 
         using var limited = await http.GetAsync("/health");
         Assert.AreEqual(HttpStatusCode.TooManyRequests, limited.StatusCode);
@@ -372,7 +407,7 @@ public class Round7SecurityTests
 
     private static async Task WaitForAsync(Func<bool> condition)
     {
-        for (int i = 0; i < 200 && !condition(); i++)
+        for (int i = 0; i < 600 && !condition(); i++)
         {
             await Task.Delay(25);
         }

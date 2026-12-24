@@ -86,6 +86,11 @@ public sealed class MozillaModelManager : IDisposable
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(15),
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+
+            // Redirects are followed manually (GetWithRedirectValidationAsync)
+            // so a response cannot bounce the registry fetch — the trust
+            // root that pins every model hash — to an arbitrary host.
+            AllowAutoRedirect = false,
         })
     {
         Timeout = TimeSpan.FromMinutes(5),
@@ -107,8 +112,6 @@ public sealed class MozillaModelManager : IDisposable
             return Path.Combine(appData, "firefoxnmt", "models");
         }
     }
-
-    public string ModelDirectory => _modelDir;
 
     public MozillaModelManager(string? modelDir = null, string? configDir = null, bool offline = false, HttpClient? httpClient = null)
     {
@@ -140,6 +143,11 @@ public sealed class MozillaModelManager : IDisposable
             {
                 try
                 {
+                    // Same cap as the download: a tampered/foreign cache
+                    // file must not be loaded whole into memory.
+                    if (new FileInfo(cachePath).Length > MaxRecordsBytes)
+                        throw new InvalidDataException("Cached model registry exceeds the size cap.");
+
                     string cachedJson = await File.ReadAllTextAsync(cachePath, ct);
                     if (!string.IsNullOrWhiteSpace(cachedJson))
                     {
@@ -219,7 +227,8 @@ public sealed class MozillaModelManager : IDisposable
     /// <summary>Streams the records JSON with a size cap and caches it atomically.</summary>
     private async Task<List<RecordItem>> FetchAndCacheRecordsAsync(string cachePath, CancellationToken ct)
     {
-        using var response = await _http.GetAsync(RecordsUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        using var response = await GetWithRedirectValidationAsync(
+            RecordsUrl, requireMozillaHost: true, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var input = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var buffer = new MemoryStream();
@@ -276,8 +285,31 @@ public sealed class MozillaModelManager : IDisposable
             return [];
 
         var list = new List<InstalledLanguagePack>();
-        foreach (string dir in Directory.EnumerateDirectories(_modelDir))
+        string[] directories;
+        try
         {
+            directories = Directory.GetDirectories(_modelDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+
+        foreach (string dir in directories)
+        {
+            // A junction/symlink in the model dir is not a language pack;
+            // enumerating through it would count (and a later remove
+            // could be aimed at) files outside the model directory.
+            try
+            {
+                if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
             string name = Path.GetFileName(dir);
             int sep = name.IndexOf('_');
             if (sep <= 0 || sep >= name.Length - 1)
@@ -289,9 +321,18 @@ public sealed class MozillaModelManager : IDisposable
             bool hasOnnx = File.Exists(Path.Combine(dir, "model.onnx"));
             try
             {
-                foreach (string file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                foreach (string file in Directory.EnumerateFiles(
+                    dir,
+                    "*",
+                    new EnumerationOptions
+                    {
+                        RecurseSubdirectories = true,
+                        AttributesToSkip = FileAttributes.ReparsePoint,
+                        IgnoreInaccessible = true,
+                    }))
                 {
-                    size += new FileInfo(file).Length;
+                    long length = new FileInfo(file).Length;
+                    size = length > long.MaxValue - size ? long.MaxValue : size + length;
                 }
             }
             catch
@@ -383,6 +424,7 @@ public sealed class MozillaModelManager : IDisposable
         {
             Directory.CreateDirectory(pairDir);
 
+            var destHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             string? modelPath = null, srcVocab = null, trgVocab = null, lexPath = null;
             string? modelSourceHash = null, lexSourceHash = null;
             bool rebuildOnnx = false;
@@ -408,9 +450,23 @@ public sealed class MozillaModelManager : IDisposable
                     : item.Attachment.Filename);
                 string destPath = Path.Combine(pairDir, targetName);
 
+                // Two records landing on the same file with different
+                // content would overwrite each other and leave one path
+                // pointing at the other's bytes (e.g. modelPath holding
+                // the vocab). Same file + same hash is a shared vocab.
+                if (destHashes.TryGetValue(destPath, out string? seenHash)
+                    && !string.Equals(seenHash, item.DecompressedHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(
+                        $"Model records for {fromLang}->{toLang} collide on file '{targetName}' with different hashes; refusing to use them.");
+                }
+
+                destHashes[destPath] = item.DecompressedHash!;
+
                 // Re-verify files already on disk: a corrupt or tampered
                 // model file must not be loaded just because it exists.
                 bool usable = File.Exists(destPath)
+                    && new FileInfo(destPath).Length <= MaxDecompressedBytes
                     && string.Equals(
                         await HashFileAsync(destPath, ct).ConfigureAwait(false),
                         item.DecompressedHash,
@@ -508,7 +564,7 @@ public sealed class MozillaModelManager : IDisposable
             return OnnxIntegrityDecision.Missing;
 
         OnnxMetadata? metadata = null;
-        if (File.Exists(metadataPath))
+        if (File.Exists(metadataPath) && new FileInfo(metadataPath).Length <= 64 * 1024)
         {
             try
             {
@@ -546,7 +602,8 @@ public sealed class MozillaModelManager : IDisposable
             || metadata.FormatVersion != OnnxMetadata.CurrentFormatVersion
             || metadata.ConverterVersion != OnnxMetadata.CurrentConverterVersion
             || !IsSha256Hex(metadata.Sha256)
-            || metadata.Size <= 0)
+            || metadata.Size <= 0
+            || metadata.Size > MaxDecompressedBytes)
         {
             return OnnxIntegrityDecision.Unrecorded;
         }
@@ -586,6 +643,89 @@ public sealed class MozillaModelManager : IDisposable
     }
 
     /// <summary>
+    /// GET that follows at most 5 redirects manually, validating each hop:
+    /// HTTPS only, and for the registry (<paramref name="requireMozillaHost"/>)
+    /// a Mozilla host — the registry pins every attachment hash, so letting
+    /// it redirect elsewhere would hand the trust root to that host.
+    /// Attachment bytes are hash-verified regardless, so their redirects
+    /// only need to stay on HTTPS (a CDN may legitimately bounce to a
+    /// signed URL), never downgrade to HTTP or a loopback/private target.
+    /// Injected clients that already followed redirects simply return the
+    /// final response here.
+    /// </summary>
+    private async Task<HttpResponseMessage> GetWithRedirectValidationAsync(
+        string url, bool requireMozillaHost, CancellationToken ct)
+    {
+        string current = url;
+        for (int hop = 0; ; hop++)
+        {
+            var response = await _http.GetAsync(
+                current, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            int status = (int)response.StatusCode;
+            if (status is not (301 or 302 or 303 or 307 or 308)
+                || response.Headers.Location is not { } location)
+            {
+                return response;
+            }
+
+            string next = location.IsAbsoluteUri
+                ? location.AbsoluteUri
+                : new Uri(new Uri(current), location).AbsoluteUri;
+            response.Dispose();
+            if (hop >= 5 || !IsAllowedRedirectTarget(next, requireMozillaHost))
+            {
+                throw new InvalidDataException(
+                    $"Refusing model download redirect to '{next}'.");
+            }
+
+            current = next;
+        }
+    }
+
+    internal static bool IsAllowedRedirectTarget(string url, bool requireMozillaHost)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || string.IsNullOrEmpty(uri.Host))
+        {
+            return false;
+        }
+
+        if (requireMozillaHost)
+        {
+            return uri.Host.Equals("mozilla.com", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.EndsWith(".mozilla.com", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Equals("mozilla.net", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.EndsWith(".mozilla.net", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Equals("mozilla.org", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.EndsWith(".mozilla.org", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Attachments: any public HTTPS host (hash-pinned), but never a
+        // loopback / private / link-local literal (SSRF-shaped bounce).
+        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (System.Net.IPAddress.TryParse(uri.Host, out var ip))
+        {
+            byte[] bytes = ip.GetAddressBytes();
+            bool privateOrLocal = ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal
+                || System.Net.IPAddress.IsLoopback(ip)
+                || (bytes.Length == 4
+                    && (bytes[0] == 10
+                        || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
+                        || (bytes[0] == 192 && bytes[1] == 168)
+                        || (bytes[0] == 169 && bytes[1] == 254)
+                        || bytes[0] == 0));
+            return !privateOrLocal;
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Streams one attachment to disk (never fully into memory), verifying
     /// the compressed size + SHA-256 from the registry <em>before</em>
     /// decompression, then the decompressed SHA-256 before the file is
@@ -599,7 +739,8 @@ public sealed class MozillaModelManager : IDisposable
         string installTmp = destPath + ".tmp";
         try
         {
-            using (var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+            using (var response = await GetWithRedirectValidationAsync(
+                url, requireMozillaHost: false, ct).ConfigureAwait(false))
             {
                 response.EnsureSuccessStatusCode();
                 if (response.Content.Headers.ContentLength is long declared && declared != item.Attachment.Size)
@@ -699,10 +840,21 @@ public sealed class MozillaModelManager : IDisposable
         // client; neither is owned by this manager, so neither is disposed.
     }
 
-    private static List<RecordItem> ParseRecords(string json)
+    internal static List<RecordItem> ParseRecords(string json)
     {
         var doc = JsonSerializer.Deserialize<RecordsResponse>(json);
-        return doc?.Data ?? throw new InvalidDataException("Invalid Firefox records JSON.");
+        var data = doc?.Data ?? throw new InvalidDataException("Invalid Firefox records JSON.");
+        if (data.Count > 10000
+            || data.Any(r => r is null
+                || r.Attachment?.Filename is null || r.Attachment.Location is null
+                || r.Attachment.Hash is null
+                || r.SourceLanguage is null || r.TargetLanguage is null
+                || r.FileType is null || r.Version is null))
+        {
+            throw new InvalidDataException("Invalid Firefox records JSON.");
+        }
+
+        return data;
     }
 
     /// <summary>
@@ -752,11 +904,42 @@ public sealed class MozillaModelManager : IDisposable
             && segment.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or '~'));
     }
 
-    private static string SanitizeFilename(string name)
+    internal static string SanitizeFilename(string name)
     {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new InvalidDataException("Unsafe attachment filename: (empty)");
+
         string file = Path.GetFileName(name);
-        if (string.IsNullOrWhiteSpace(file) || file != name)
+        string head = file.Split('.')[0];
+        bool reserved = head.Equals("CON", StringComparison.OrdinalIgnoreCase)
+            || head.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+            || head.Equals("AUX", StringComparison.OrdinalIgnoreCase)
+            || head.Equals("NUL", StringComparison.OrdinalIgnoreCase)
+            || head.Equals("CONIN$", StringComparison.OrdinalIgnoreCase)
+            || head.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase)
+            || (head.Length == 4
+                && (head.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
+                    || head.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
+                && head[3] is >= '1' and <= '9');
+
+        // "." / ".." pass GetFileName unchanged and would resolve to the
+        // pair directory / its parent; trailing dots/spaces are stripped
+        // by Windows into a different name than the one validated; and
+        // the converted model + its sidecar are our own files — a record
+        // landing on either would be deleted/replaced by the integrity
+        // check that runs after installation.
+        if (string.IsNullOrWhiteSpace(file) || file != name
+            || file is "." or ".."
+            || file.Length > 255
+            || file.EndsWith('.') || file.EndsWith(' ')
+            || file.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || reserved
+            || file.Equals("model.onnx", StringComparison.OrdinalIgnoreCase)
+            || file.Equals("model.onnx" + OnnxMetadataSuffix, StringComparison.OrdinalIgnoreCase))
+        {
             throw new InvalidDataException($"Unsafe attachment filename: {name}");
+        }
+
         return file;
     }
 }

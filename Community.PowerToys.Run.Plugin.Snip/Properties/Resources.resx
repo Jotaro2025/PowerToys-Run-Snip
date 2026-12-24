@@ -757,7 +757,7 @@
     <value>Firefox NMT (Recommended · Fast Offline)</value>
   </data>
   <data name="settings_fnmt_subtitle" xml:space="preserve">
-    <value>Lightweight Mozilla Bergamot / Marian ONNX engine. Runs locally on CPU faster than Hy-MT2, auto-downloads language packs on first use, and pivots via English when needed.</value>
+    <value>Lightweight Mozilla Bergamot / Marian ONNX engine. Runs locally on CPU, auto-downloads language packs on first use, and pivots via English when needed.</value>
   </data>
   <data name="settings_fnmt_open_dir" xml:space="preserve">
     <value>Open folder</value>
@@ -1210,7 +1210,7 @@ T — Image translate      P — Pin image
 G — Scroll capture       Shift+G — Scroll capture upward
 Shift+R — Record GIF     Shift+T — Text background
 R — Cycle aspect-ratio lock (Shift while dragging: 1:1; right-click chip: custom ratio)
-Arrow keys — Nudge selection 1px (Ctrl: 10px, Shift: resize)
+Arrow keys — Nudge selection 1px (Ctrl: 10px, Shift: resize, Ctrl+Shift: resize 10px)
 C / Shift+C — Copy magnifier color (hex / RGB)
 Text editing: Enter / Ctrl+Enter commits, Shift+Enter adds a line, Esc cancels the edit
 Tab / Arrow keys — Move between toolbar buttons; Enter / Space activates

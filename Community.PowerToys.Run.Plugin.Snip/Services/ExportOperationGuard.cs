@@ -26,6 +26,7 @@ internal sealed class ExportOperationGuard : IDisposable
     private CancellationTokenSource? _cts;
     private int _generation;
     private int _activeGeneration;
+    private bool _disposed;
 
     /// <summary>True while an operation holds the guard (including after invalidation, until it ends).</summary>
     public bool IsBusy
@@ -48,7 +49,7 @@ internal sealed class ExportOperationGuard : IDisposable
     {
         lock (_lock)
         {
-            if (_cts != null)
+            if (_cts != null || _disposed)
             {
                 generation = 0;
                 return false;
@@ -139,6 +140,9 @@ internal sealed class ExportOperationGuard : IDisposable
         CancellationTokenSource? cts;
         lock (_lock)
         {
+            // A disposed guard must not start a new operation (window
+            // closed): TryBegin checks this flag.
+            _disposed = true;
             cts = _cts;
             _cts = null;
             _activeGeneration = 0;

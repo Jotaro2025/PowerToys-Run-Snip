@@ -98,10 +98,10 @@ public class LocalTranslationApiServerTests
 
         request.Append("\r\n");
         byte[] headBytes = Encoding.ASCII.GetBytes(request.ToString());
-        await stream.WriteAsync(headBytes);
+        await stream.WriteAsync(headBytes).AsTask().WaitAsync(TimeSpan.FromSeconds(15));
         if (bodyBytes.Length > 0)
         {
-            await stream.WriteAsync(bodyBytes);
+            await stream.WriteAsync(bodyBytes).AsTask().WaitAsync(TimeSpan.FromSeconds(15));
         }
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -344,6 +344,7 @@ public class LocalTranslationApiServerTests
         }
 
         server.Start();
+        Assert.IsTrue(server.IsRunning, server.LastError);
         Assert.AreEqual(200, (await SendAsync(server, "GET", "/v1/health")).Status);
     }
 
@@ -489,6 +490,7 @@ public class LocalTranslationApiServerTests
             maxConcurrentRequests: 32,
             maxConnections: 64);
         server.Start();
+        Assert.IsTrue(server.IsRunning, server.LastError);
 
         var tasks = Enumerable.Range(0, 16)
             .Select(i => SendAsync(
@@ -544,6 +546,7 @@ public class LocalTranslationApiServerTests
     {
         using var server = new LocalTranslationApiServer(0, Token, Array.Empty<string>(), Echo());
         server.Start();
+        Assert.IsTrue(server.IsRunning, server.LastError);
 
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, server.Port).WaitAsync(TimeSpan.FromSeconds(15));

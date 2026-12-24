@@ -22,6 +22,14 @@ namespace Community.PowerToys.Run.Plugin.Snip.UnitTests;
 [TestClass]
 public class SimdPaddleOcrServiceTests
 {
+    // Set when one integration recognition times out: the wedged call
+    // still holds the service's process-wide gate, so every later
+    // integration test would only queue behind it and burn its own
+    // 3-minute ceiling before failing the same way. Report those as
+    // inconclusive instead of cascading one hang into ~18 minutes of
+    // identical timeouts (and an installer job repeating them).
+    private static int _inferenceTimedOut;
+
     private static PaddleOcrDetectionBox Quad(float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4)
         => new(x1, y1, x2, y2, x3, y3, x4, y4, 1f);
 
@@ -159,7 +167,7 @@ public class SimdPaddleOcrServiceTests
         byte[] png = RenderOnStaThread();
         Assert.IsNotNull(PngReader.TryReadSize(png));
 
-        var lines = await RecognizeWithTimeoutAsync(SimdPaddleOcrService.RecognizeLinesAsync(png));
+        var lines = await RecognizeWithTimeoutAsync(token => SimdPaddleOcrService.RecognizeLinesAsync(png, token));
 
         Assert.IsNotEmpty(lines, "expected at least one recognized line");
         string all = string.Join(" ", lines.Select(l => l.Text));
@@ -187,7 +195,7 @@ public class SimdPaddleOcrServiceTests
         byte[] png = RenderOnStaThread();
         var settings = new SnipSettings { OcrEngine = (OcrEngineKind)legacyValue };
 
-        var lines = await RecognizeWithTimeoutAsync(OcrService.RecognizeForTranslateAsync(null, png, settings));
+        var lines = await RecognizeWithTimeoutAsync(token => OcrService.RecognizeForTranslateAsync(null, png, settings, token));
 
         Assert.IsNotEmpty(lines, "expected at least one recognized line");
         StringAssert.Contains(
@@ -205,7 +213,7 @@ public class SimdPaddleOcrServiceTests
         // the rows misread and split). The service raises it to 4096.
         byte[] png = RenderOnStaThreadTall(3440, 1440, 12, fontSize: 14);
 
-        var lines = await RecognizeWithTimeoutAsync(SimdPaddleOcrService.RecognizeLinesAsync(png));
+        var lines = await RecognizeWithTimeoutAsync(token => SimdPaddleOcrService.RecognizeLinesAsync(png, token));
 
         Assert.IsTrue(lines.Count >= 10, $"expected ~12 rows, got {lines.Count}");
 
@@ -225,7 +233,7 @@ public class SimdPaddleOcrServiceTests
         // to PaddleOCR; this path must not depend on an encoded PNG.
         BitmapSource bitmap = RenderBitmapOnStaThread();
 
-        var lines = await RecognizeWithTimeoutAsync(SimdPaddleOcrService.RecognizeLinesAsync(bitmap, OcrBackendKind.Cpu));
+        var lines = await RecognizeWithTimeoutAsync(token => SimdPaddleOcrService.RecognizeLinesAsync(bitmap, OcrBackendKind.Cpu, token));
 
         Assert.IsNotEmpty(lines);
         StringAssert.Contains(
@@ -236,10 +244,34 @@ public class SimdPaddleOcrServiceTests
 
     // Real inference on a 2-core CI runner is slow but bounded; without a
     // ceiling a wedged native call hangs the whole test host until the job
-    // timeout instead of failing this one test with a name attached.
+    // timeout instead of failing this one test with a name attached. The
+    // token is passed into the recognition (not just WaitAsync) so a
+    // call still queued on the gate is cancelled rather than starting
+    // inference after the test has already failed.
     private static async Task<IReadOnlyList<OcrTextLine>> RecognizeWithTimeoutAsync(
-        Task<IReadOnlyList<OcrTextLine>> recognition)
-        => await recognition.WaitAsync(TimeSpan.FromMinutes(3));
+        Func<CancellationToken, Task<IReadOnlyList<OcrTextLine>>> recognition)
+    {
+        if (Volatile.Read(ref _inferenceTimedOut) != 0)
+        {
+            Assert.Inconclusive("an earlier OCR integration test timed out; the shared pipeline is wedged");
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        try
+        {
+            return await recognition(timeout.Token).WaitAsync(TimeSpan.FromMinutes(3));
+        }
+        catch (TimeoutException)
+        {
+            Interlocked.Exchange(ref _inferenceTimedOut, 1);
+            throw;
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            Interlocked.Exchange(ref _inferenceTimedOut, 1);
+            throw new TimeoutException("OCR recognition did not finish within 3 minutes");
+        }
+    }
 
     private static BitmapSource RenderBitmapOnStaThread()
         => RunOnStaThread(() => RenderTextBitmap(320, 80, [("Snip 1234", 40, 12, 18)]));

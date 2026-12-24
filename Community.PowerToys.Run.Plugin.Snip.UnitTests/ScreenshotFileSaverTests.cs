@@ -27,9 +27,17 @@ public class ScreenshotFileSaverTests
     [TestCleanup]
     public void Cleanup()
     {
-        if (Directory.Exists(_tempDirectory))
+        try
         {
-            Directory.Delete(_tempDirectory, true);
+            if (_tempDirectory != null && Directory.Exists(_tempDirectory))
+            {
+                Directory.Delete(_tempDirectory, true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Leftover GUID temp tree: transient AV/indexer locks on
+            // the runner must not fail a test that already passed.
         }
     }
 

@@ -434,6 +434,17 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         string? origin = headers.TryGetValue("origin", out var originValue) ? originValue.Trim() : null;
         string? allowOrigin = ResolveAllowOrigin(origin);
 
+        // GET/OPTIONS handlers below do not consume a request body. If
+        // one is declared, keeping the connection open would parse the
+        // body bytes (or the pipelined request after them) as the next
+        // request line — a keep-alive desync. Close after responding.
+        if ((string.Equals(method, "GET", StringComparison.Ordinal)
+                || string.Equals(method, "OPTIONS", StringComparison.Ordinal))
+            && HasDeclaredBody(headers))
+        {
+            keepAlive = false;
+        }
+
         // The unauthenticated surface (liveness probes, CORS preflight,
         // failed-auth attempts, bad Host/Origin) has its own rate-limit
         // bucket, separate from the authorized translation budget: a local
@@ -529,6 +540,17 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         // consumed: closing a socket with unread request bytes makes Windows send
         // RST, which can discard the 429 and surface as a network error. Checked
         // after the body is read for that reason.
+        // Clients that ask before sending a large body (curl, HttpClient
+        // with ExpectContinue) wait for this interim response; without it
+        // they stall until the request timeout.
+        if (headers.TryGetValue("expect", out var expect)
+            && expect.Contains("100-continue", StringComparison.OrdinalIgnoreCase))
+        {
+            await stream.WriteAsync(
+                Encoding.ASCII.GetBytes("HTTP/1.1 100 Continue\r\n\r\n"),
+                cancellationToken).ConfigureAwait(false);
+        }
+
         var bodyReader = new RequestBodyReader(bodyPrefix, stream);
         byte[]? body;
         bool chunked = headers.TryGetValue("transfer-encoding", out var transferEncoding)
@@ -601,6 +623,12 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             if (detectReq == null || string.IsNullOrWhiteSpace(detectReq.Text))
             {
                 await WriteJsonAsync(stream, 400, "Bad Request", "{\"error\":\"text is required\"}", allowOrigin, cancellationToken, keepAlive: false).ConfigureAwait(false);
+                return (false, []);
+            }
+
+            if (detectReq.Text.Length > MaxTotalChars)
+            {
+                await WriteJsonAsync(stream, 413, "Payload Too Large", "{\"error\":\"text too long\"}", allowOrigin, cancellationToken, keepAlive: false).ConfigureAwait(false);
                 return (false, []);
             }
 
@@ -759,6 +787,12 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
         }
     }
 
+    private static bool HasDeclaredBody(IReadOnlyDictionary<string, string> headers)
+        => headers.ContainsKey("transfer-encoding")
+            || (headers.TryGetValue("content-length", out var length)
+                && int.TryParse(length, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsed)
+                && parsed > 0);
+
     /// <summary>
     /// Header-only authentication. Tokens in the query string
     /// (<c>?token=</c>) or URL path (<c>/deeplx/{token}/translate</c>) are
@@ -774,8 +808,17 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             return false;
         }
 
-        return headers.TryGetValue("authorization", out var value)
-            && FixedTimeTokenEquals("Bearer " + _token, value.Trim());
+        if (!headers.TryGetValue("authorization", out var value))
+        {
+            return false;
+        }
+
+        // The auth scheme is case-insensitive (RFC 9110); the token is not.
+        string trimmed = value.Trim();
+        const string scheme = "Bearer ";
+        return trimmed.Length > scheme.Length
+            && trimmed.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)
+            && FixedTimeTokenEquals(_token, trimmed[scheme.Length..]);
     }
 
     private static bool FixedTimeTokenEquals(string expectedValue, string actualValue)
@@ -816,6 +859,14 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             || deeplxTokenPath
             || path.Equals("/hcfy", StringComparison.OrdinalIgnoreCase);
 
+    // Language fields are echoed in some route responses and fed to the
+    // translator's language resolution; cap them well above any real
+    // BCP-47 tag / language name so a 1 MB body cannot turn into a 1 MB
+    // "language" echoed back or hashed around.
+    private static bool IsPlausibleLanguageField(string? value)
+        => value == null
+            || (value.Length <= 64 && value.All(c => !char.IsControl(c)));
+
     private static (string? Error, RouteTranslateCall? Call) ParseRouteTranslateCall(string path, bool deeplxTokenPath, byte[] body)
     {
         try
@@ -823,6 +874,11 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
             if (path.Equals("/v1/translate", StringComparison.OrdinalIgnoreCase))
             {
                 var req = JsonSerializer.Deserialize<TranslateRequest>(body, JsonOptions);
+                if (!IsPlausibleLanguageField(req?.Target))
+                {
+                    return ("invalid language", null);
+                }
+
                 var (_, err) = ValidateTranslateRequest(req);
                 if (err != null)
                 {
@@ -843,6 +899,11 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
                 if (req == null || req.Text == null || string.IsNullOrWhiteSpace(req.To))
                 {
                     return ("text and to are required", null);
+                }
+
+                if (!IsPlausibleLanguageField(req.From) || !IsPlausibleLanguageField(req.To))
+                {
+                    return ("invalid language", null);
                 }
 
                 var list = new List<string> { req.Text };
@@ -868,6 +929,11 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
                     return ("texts and to are required", null);
                 }
 
+                if (!IsPlausibleLanguageField(req.From) || !IsPlausibleLanguageField(req.To))
+                {
+                    return ("invalid language", null);
+                }
+
                 var (_, err) = ValidateTextsList(req.Texts);
                 if (err != null)
                 {
@@ -888,6 +954,11 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
                 if (req == null || req.TextList == null || req.TextList.Count == 0 || string.IsNullOrWhiteSpace(req.TargetLang))
                 {
                     return ("text_list and target_lang are required", null);
+                }
+
+                if (!IsPlausibleLanguageField(req.SourceLang) || !IsPlausibleLanguageField(req.TargetLang))
+                {
+                    return ("invalid language", null);
                 }
 
                 var (_, err) = ValidateTextsList(req.TextList);
@@ -916,6 +987,11 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
                 if (req == null || string.IsNullOrWhiteSpace(req.To))
                 {
                     return ("to is required", null);
+                }
+
+                if (!IsPlausibleLanguageField(req.From) || !IsPlausibleLanguageField(req.To))
+                {
+                    return ("invalid language", null);
                 }
 
                 string srcLang = req.From ?? "auto";
@@ -974,6 +1050,11 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
                     return (err, null);
                 }
 
+                if (!IsPlausibleLanguageField(req.SourceLang) || !IsPlausibleLanguageField(req.TargetLang))
+                {
+                    return ("invalid language", null);
+                }
+
                 string srcOut = (string.IsNullOrWhiteSpace(req.SourceLang) ? "AUTO" : req.SourceLang).ToUpperInvariant();
                 string dstOut = req.TargetLang.ToUpperInvariant();
                 return (null, new RouteTranslateCall(
@@ -1001,6 +1082,13 @@ internal sealed partial class LocalTranslationApiServer : IDisposable, IAsyncDis
                 if (req == null || req.Text == null || req.Destination == null || req.Destination.Count == 0)
                 {
                     return ("text and destination are required", null);
+                }
+
+                if (req.Destination.Count > 16
+                    || !IsPlausibleLanguageField(req.Destination[0])
+                    || !IsPlausibleLanguageField(req.Source))
+                {
+                    return ("invalid language", null);
                 }
 
                 string target = req.Destination[0];

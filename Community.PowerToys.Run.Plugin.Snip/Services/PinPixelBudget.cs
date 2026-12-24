@@ -78,7 +78,12 @@ internal sealed class PinPixelBudget
 
             _pixelsById[id] = pixels;
             _order.Add(id);
-            _totalPixels += pixels;
+
+            // Saturating: a near-long.MaxValue pixel count must read as
+            // over budget (evict everything else), not wrap negative.
+            _totalPixels = pixels > long.MaxValue - _totalPixels
+                ? long.MaxValue
+                : _totalPixels + pixels;
 
             var evicted = new List<long>();
             while (_totalPixels > _maxTotalPixels && _order.Count > 1)
