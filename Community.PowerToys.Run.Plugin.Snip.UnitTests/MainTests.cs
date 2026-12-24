@@ -7,6 +7,8 @@ using System.IO;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
+using System.Text.Json;
 
 using Community.PowerToys.Run.Plugin.Snip;
 using ManagedCommon;
@@ -297,9 +299,9 @@ public class MainTests
         main.UpdateSettings(null);
 
         // Keep in sync with the option list in Main.AdditionalOptions:
-        // 19 general/save options + 6 per-action global hotkeys
-        // + 17 OCR/translation/API/history options.
-        Assert.HasCount(42, main.AdditionalOptions.ToList());
+        // 24 general/save/editor/history/scroll/UI options + 6 per-action global hotkeys
+        // + 17 OCR/translation/API/diagnostics options.
+        Assert.HasCount(47, main.AdditionalOptions.ToList());
     }
 
     [TestMethod]
@@ -309,5 +311,44 @@ public class MainTests
 
         Assert.AreEqual(Properties.Resources.plugin_name, main.GetTranslatedPluginTitle());
         Assert.AreEqual(Properties.Resources.plugin_description, main.GetTranslatedPluginDescription());
+    }
+
+    [TestMethod]
+    public void PluginIdStaticPropertyMatchesManifest()
+    {
+        var manifestPath = Path.Combine(AppContext.BaseDirectory, "plugin.json");
+        Assert.IsTrue(File.Exists(manifestPath), $"plugin.json not found at {manifestPath}");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
+        var manifestId = doc.RootElement.GetProperty("ID").GetString();
+        Assert.IsFalse(string.IsNullOrWhiteSpace(manifestId), "plugin.json ID must not be empty");
+
+        // Wox.Plugin.PluginPair reflects Main.PluginID and refuses to load the
+        // plugin when the public static string property is missing or mismatched.
+        var prop = typeof(Main).GetProperty(
+            "PluginID",
+            BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly);
+        Assert.IsNotNull(prop, "Main must declare a public static PluginID property");
+        Assert.AreEqual(typeof(string), prop.PropertyType);
+        Assert.IsNotNull(prop.GetMethod);
+        Assert.IsTrue(prop.GetMethod.IsPublic);
+        Assert.AreEqual(manifestId, prop.GetValue(null) as string);
+    }
+
+    [TestMethod]
+    public void PluginManifestMatchesHostLoadContract()
+    {
+        var manifestPath = Path.Combine(AppContext.BaseDirectory, "plugin.json");
+        Assert.IsTrue(File.Exists(manifestPath), $"plugin.json not found at {manifestPath}");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
+        Assert.AreEqual(
+            typeof(Main).Assembly.ManifestModule.Name,
+            doc.RootElement.GetProperty("ExecuteFileName").GetString());
+        Assert.IsTrue(doc.RootElement.GetProperty("DynamicLoading").GetBoolean());
+        Assert.IsTrue(typeof(Main).IsPublic);
+        Assert.IsFalse(typeof(Main).IsAbstract);
+        Assert.IsTrue(typeof(IPlugin).IsAssignableFrom(typeof(Main)));
+        Assert.IsNotNull(typeof(Main).GetConstructor(Type.EmptyTypes));
     }
 }
