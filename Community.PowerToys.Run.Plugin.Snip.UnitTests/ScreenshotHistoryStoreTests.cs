@@ -31,9 +31,17 @@ public class ScreenshotHistoryStoreTests
     [TestCleanup]
     public void Cleanup()
     {
-        if (Directory.Exists(_directory))
+        try
         {
-            Directory.Delete(_directory, true);
+            if (_directory != null && Directory.Exists(_directory))
+            {
+                Directory.Delete(_directory, true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Leftover GUID temp tree: transient AV/indexer locks on
+            // the runner must not fail a test that already passed.
         }
     }
 

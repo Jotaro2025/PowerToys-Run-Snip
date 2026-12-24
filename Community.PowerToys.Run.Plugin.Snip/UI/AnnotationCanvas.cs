@@ -253,11 +253,55 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         }
     }
 
-    /// <summary>Background color captured by new/edited text annotations.</summary>
-    public Color TextBackgroundColor { get; set; } = Colors.Black;
+    private Color _textBackgroundColor = Colors.Black;
 
-    /// <summary>Background opacity (0-1) captured by new/edited text annotations.</summary>
-    public double TextBackgroundOpacity { get; set; } = 0.55;
+    /// <summary>
+    /// Background color captured by new text annotations. Changing it
+    /// while the inline editor is open restyles the text being edited
+    /// live, like <see cref="TextBackgroundEnabled"/> — otherwise the
+    /// editor preview and the captured commit value disagreed.
+    /// </summary>
+    public Color TextBackgroundColor
+    {
+        get => _textBackgroundColor;
+        set
+        {
+            _textBackgroundColor = value;
+            if (_inlineTextBox != null)
+            {
+                _inlineBackgroundColor = value;
+                _inlineTextBox.Background = InlineTextBackgroundBrush();
+            }
+        }
+    }
+
+    private double _textBackgroundOpacity = 0.55;
+
+    /// <summary>
+    /// Background opacity (0-1) captured by new text annotations;
+    /// non-finite values are ignored and the range is clamped, so a
+    /// bogus caller value cannot be stored onto an annotation.
+    /// Changing it while editing restyles the editor live (see
+    /// <see cref="TextBackgroundColor"/>).
+    /// </summary>
+    public double TextBackgroundOpacity
+    {
+        get => _textBackgroundOpacity;
+        set
+        {
+            if (!double.IsFinite(value))
+            {
+                return;
+            }
+
+            _textBackgroundOpacity = Math.Clamp(value, 0, 1);
+            if (_inlineTextBox != null)
+            {
+                _inlineBackgroundOpacity = _textBackgroundOpacity;
+                _inlineTextBox.Background = InlineTextBackgroundBrush();
+            }
+        }
+    }
 
     private double _currentFontSize = TextFontSizes.Default;
 
@@ -318,6 +362,15 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         {
             _currentFontSize = clamped;
             FontSizeChanged?.Invoke(this, clamped);
+        }
+
+        // The open editor shows (and commits) its own FontSize, so a
+        // size change that only updated the toolbar display would
+        // silently not apply to the text being typed. AdjustFontSize
+        // sets the editor first and lands here with the same value.
+        if (_inlineTextBox != null && !_inlineTextBox.FontSize.Equals(clamped))
+        {
+            _inlineTextBox.FontSize = clamped;
         }
 
         if (restyleSelection

@@ -305,9 +305,28 @@ public static class ClipboardService
     {
         int width = bitmap.PixelWidth;
         int height = bitmap.PixelHeight;
-        int stride = width * 4;
         int headerBytes = Marshal.SizeOf<BITMAPINFOHEADER>();
-        int imageBytes = stride * height;
+
+        // A frame whose DIB would overflow int (or dwarf memory) skips
+        // the DIB format and still places PNG, instead of wrapping the
+        // size computations into a corrupt/negative allocation.
+        long strideLong = (long)width * 4;
+        long imageBytesLong = strideLong * height;
+        if (width <= 0 || height <= 0
+            || imageBytesLong > int.MaxValue - headerBytes)
+        {
+            return new ClipboardPayload
+            {
+                RentedDib = null,
+                DibLength = 0,
+                Png = existingPng != null && existingPng.Length > 0
+                    ? existingPng
+                    : PngEncoder.Encode(bitmap),
+            };
+        }
+
+        int stride = (int)strideLong;
+        int imageBytes = (int)imageBytesLong;
         int dibLength = headerBytes + imageBytes;
         byte[]? dib = System.Buffers.ArrayPool<byte>.Shared.Rent(dibLength);
 
@@ -543,9 +562,15 @@ public static class ClipboardService
     {
         int w = bitmap.PixelWidth;
         int h = bitmap.PixelHeight;
-        int stride = w * 4;
-        int imageBytes = stride * h;
         int headerBytes = Marshal.SizeOf<BITMAPINFOHEADER>();
+        long imageBytesLong = (long)w * 4 * h;
+        if (w <= 0 || h <= 0 || imageBytesLong > int.MaxValue - headerBytes)
+        {
+            return false;
+        }
+
+        int stride = w * 4;
+        int imageBytes = (int)imageBytesLong;
         int total = headerBytes + imageBytes;
 
         IntPtr hGlobal = GlobalAlloc(Win32.GmemMoveable, (uint)total);
@@ -703,7 +728,7 @@ public static class ClipboardService
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(stride);
-        if (src.Length < height * stride || dst.Length < height * stride)
+        if (src.Length < (long)height * stride || dst.Length < (long)height * stride)
         {
             throw new ArgumentException("Buffer shorter than height * stride.");
         }

@@ -728,7 +728,18 @@ public sealed class ScreenshotHistoryStore
                 return null;
             }
 
-            byte[] cipher = File.ReadAllBytes(path);
+            // Capped stream read, not ReadAllBytes: the length check above
+            // is a stat, and a file swapped/grown between it and the read
+            // must not turn into an unbounded allocation.
+            byte[]? cipher = ReadFileCapped(path, maxCipherBytes);
+            if (cipher == null)
+            {
+                Log.Warn(
+                    $"Snip history entry {id} exceeds the size cap; treating as unreadable.",
+                    typeof(ScreenshotHistoryStore));
+                return null;
+            }
+
             return ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
@@ -784,6 +795,26 @@ public sealed class ScreenshotHistoryStore
         => Math.Max(
             SaturatingAdd(Math.Max(0, entry.ByteSize), Math.Max(0, entry.ThumbnailByteSize)),
             SaturatingAdd(ActualFileLength(ImagePath(entry.Id)), ActualFileLength(ThumbnailPath(entry.Id))));
+
+    /// <summary>Reads at most <paramref name="maxBytes"/>; null when the file is longer.</summary>
+    private static byte[]? ReadFileCapped(string path, long maxBytes)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var output = new MemoryStream();
+        byte[] buffer = new byte[81920];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (output.Length + read > maxBytes)
+            {
+                return null;
+            }
+
+            output.Write(buffer, 0, read);
+        }
+
+        return output.ToArray();
+    }
 
     private static long ActualFileLength(string path)
     {
@@ -879,9 +910,7 @@ public sealed class ScreenshotHistoryStore
                 // index. Rebuild from the files instead of reporting
                 // empty and letting the caller's orphan sweep delete
                 // every image. A store with no data files is just new.
-                return HasHistoryDataFiles()
-                    ? RecoverCorruptIndex(persistCleanedIndex, "index file missing")
-                    : new IndexState([], Interlocked.Read(ref _generationFloor));
+                return MissingIndexState(persistCleanedIndex, "index file missing");
             }
 
             if (new FileInfo(path).Length > MaxIndexBytes)
@@ -897,9 +926,7 @@ public sealed class ScreenshotHistoryStore
                 // "{}" / "null" where an index should be: same recovery as
                 // unparseable JSON when history files exist; a truly empty
                 // store just starts empty.
-                return HasHistoryDataFiles()
-                    ? RecoverCorruptIndex(persistCleanedIndex, "index has no entries array")
-                    : new IndexState([], Interlocked.Read(ref _generationFloor));
+                return MissingIndexState(persistCleanedIndex, "index has no entries array");
             }
 
             var entries = index.Entries
@@ -947,7 +974,17 @@ public sealed class ScreenshotHistoryStore
     /// </summary>
     private IndexState RecoverCorruptIndex(bool persistCleanedIndex, string reason)
     {
-        long generation = Interlocked.Read(ref _generationFloor);
+        // The persisted generation died with the index. Rebuilding with
+        // the in-memory floor (often 0 in a fresh process) could collide
+        // with a generation a queued recording snapshot before a clear
+        // whose bump was in the lost index — resurrecting cleared
+        // history. Jump to a timestamp-scale generation no pre-recovery
+        // snapshot can carry; fresh snapshots read it back normally.
+        // Cost: a recording queued before the corruption was discovered
+        // (no clear involved) is discarded too — the safe direction.
+        long generation = Math.Max(
+            Interlocked.Read(ref _generationFloor) + 1,
+            DateTime.UtcNow.Ticks);
         if (!persistCleanedIndex)
         {
             Log.Warn(
@@ -1015,6 +1052,7 @@ public sealed class ScreenshotHistoryStore
                 .OrderBy(e => e.CreatedUtc)
                 .ToList();
             SaveIndex(entries, generation);
+            RaiseGenerationFloor(generation);
             Log.Warn(
                 $"Snip history index corrupt ({reason}); quarantined to {quarantineIndex} and rebuilt {entries.Count} entries from files.",
                 typeof(ScreenshotHistoryStore));
@@ -1073,7 +1111,24 @@ public sealed class ScreenshotHistoryStore
         }
     }
 
-    private bool HasHistoryDataFiles()
+    /// <summary>
+    /// State for a missing/empty index: recover when data files exist,
+    /// empty for a genuinely new store, and read-failed when the
+    /// directory cannot even be enumerated — reporting empty then would
+    /// let the caller's orphan sweep delete every image over a transient
+    /// I/O error.
+    /// </summary>
+    private IndexState MissingIndexState(bool persistCleanedIndex, string reason)
+        => HasHistoryDataFiles() switch
+        {
+            true => RecoverCorruptIndex(persistCleanedIndex, reason),
+            false => new IndexState([], Interlocked.Read(ref _generationFloor)),
+            null => new IndexState(
+                [], Interlocked.Read(ref _generationFloor), ReadFailed: true),
+        };
+
+    /// <summary>True/false when known; null when enumeration failed.</summary>
+    private bool? HasHistoryDataFiles()
     {
         try
         {
@@ -1086,7 +1141,10 @@ public sealed class ScreenshotHistoryStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return false;
+            Log.Warn(
+                $"Snip history data-file probe failed: {ex.Message}",
+                typeof(ScreenshotHistoryStore));
+            return null;
         }
     }
 

@@ -71,6 +71,18 @@ public static class GifEncoder
             throw new ArgumentOutOfRangeException(nameof(width), "invalid frame geometry");
         }
 
+        // Validate every frame up front: a short/null frame discovered
+        // mid-encode would leave a truncated GIF in the output stream
+        // (and, on the parallel path, an AggregateException).
+        long minFrameBytes = ((long)stride * (height - 1)) + ((long)width * 4);
+        foreach (byte[] frame in frames)
+        {
+            if (frame == null || frame.LongLength < minFrameBytes)
+            {
+                throw new ArgumentException("A frame buffer is shorter than its geometry.", nameof(frames));
+            }
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         WriteHeader(ms);
         WriteLogicalScreenDescriptor(ms, width, height, globalColorTable: false);
@@ -89,23 +101,34 @@ public static class GifEncoder
         }
         else
         {
-            var encodedFrames = new byte[frames.Count][];
+            // Encode in parallel batches and write each batch before
+            // starting the next: holding every compressed frame at once
+            // (the previous shape) could retain hundreds of MB for a
+            // long recording on top of the raw frames themselves.
+            int batchSize = Math.Max(1, Environment.ProcessorCount * 2);
             var parallelOptions = new ParallelOptions
             {
                 CancellationToken = cancellationToken,
                 MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, frames.Count),
             };
-            Parallel.For(0, frames.Count, parallelOptions, f =>
+            for (int start = 0; start < frames.Count; start += batchSize)
             {
-                using var frameStream = new MemoryStream(Math.Max(4096, (width * height) / 4));
-                EncodeFrameToStream(frameStream, frames[f], delaysMs[f], width, height, stride, cancellationToken);
-                encodedFrames[f] = frameStream.ToArray();
-            });
+                int count = Math.Min(batchSize, frames.Count - start);
+                var encodedFrames = new byte[count][];
+                Parallel.For(0, count, parallelOptions, i =>
+                {
+                    int f = start + i;
+                    using var frameStream = new MemoryStream(
+                        (int)Math.Clamp((long)width * height / 4, 4096, 64L * 1024 * 1024));
+                    EncodeFrameToStream(frameStream, frames[f], delaysMs[f], width, height, stride, cancellationToken);
+                    encodedFrames[i] = frameStream.ToArray();
+                });
 
-            for (int f = 0; f < encodedFrames.Length; f++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                ms.Write(encodedFrames[f]);
+                for (int i = 0; i < count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ms.Write(encodedFrames[i]);
+                }
             }
         }
 

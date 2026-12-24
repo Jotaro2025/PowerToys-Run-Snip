@@ -131,7 +131,7 @@
 - [ ] **WebP 内置编码**：原生 Windows（无任何 WebP 扩展）保存 WebP 成功，浏览器/看图软件可打开且透明区域保留；另存 TIFF/GIF 成功；打开 HEIC（iPhone 照片，方向摆正）、GIF、TIFF、ICO、CUR、QOI、Netpbm、JPEG 2000、JBIG2 文件可编辑；AVIF 文件明确提示不支持
 - [ ] **快捷键冲突说明**：Run 结果列表中 `Ctrl+Shift+S` 打开设置；把某全局动作设为 `Ctrl+Shift+S` 时设置页实时报错并阻止保存（保留组合说明双语）；手改 settings.json 后注册被拦并通知，Run 内加速键仍可打开设置；示例组合为 Ctrl+Alt+A
 - [ ] **打包自检**：`pack-release.ps1` / `pack-release.sh` / `build-installer.ps1` 输出含 `Sdcb.SimdPaddleOCR.dll`、ChineseV6Tiny 模型程序集与 `Sdcb.SimdCodecs*.dll` 的自检行；zip 内含 `deps.json` 与 `runtimes/win-x64/native/onnxruntime.dll` + `runtimes/win-arm64/native/onnxruntime.dll` 两份原生库；故意删掉 staging 中任一 Sdcb 程序集再打包应失败
-- [ ] **发布校验**：Release 资产含 `SHA256SUMS`，在下载目录执行 `sha256sum --check SHA256SUMS` 全部 OK；`gh attestation verify Snip-<ver>.zip --repo Jotaro2025/PowerToys-Run-Snip` 通过
+- [ ] **发布校验**（前置：workflows 更新已应用；未应用时当前 workflow 不生成这两项，此项应记为未满足而非通过）：Release 资产含 `SHA256SUMS`，在下载目录执行 `sha256sum --check SHA256SUMS` 全部 OK；`gh attestation verify Snip-<ver>.zip --repo Jotaro2025/PowerToys-Run-Snip` 通过
 
 ## 安装程序（Inno Setup）
 

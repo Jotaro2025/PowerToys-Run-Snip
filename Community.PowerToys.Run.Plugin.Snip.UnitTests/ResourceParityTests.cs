@@ -66,17 +66,27 @@ public sealed class ResourceParityTests
 
         foreach (string key in english.Keys)
         {
+            Assert.IsTrue(
+                chinese.TryGetValue(key, out string? chineseValue),
+                $"resource '{key}' missing in zh-CN");
             CollectionAssert.AreEquivalent(
                 Placeholders(english[key]),
-                Placeholders(chinese[key]),
+                Placeholders(chineseValue ?? string.Empty),
                 $"resource '{key}' placeholders diverged between en and zh-CN");
         }
     }
 
     private static string[] Placeholders(string value)
-        => Regex.Matches(value, @"\{(\d+)(?::[^}]*)?\}")
+    {
+        // Strip escaped braces first and allow alignment ({0,-10}):
+        // both are valid format items the naive pattern misread.
+        string stripped = value
+            .Replace("{{", string.Empty, StringComparison.Ordinal)
+            .Replace("}}", string.Empty, StringComparison.Ordinal);
+        return Regex.Matches(stripped, @"\{(\d+)(?:,[^}:]*)?(?::[^}]*)?\}")
             .Select(match => match.Groups[1].Value)
             .ToArray();
+    }
 
     [TestMethod]
     public void EveryDesignerPropertyResolvesInBothLanguages()

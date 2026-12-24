@@ -407,15 +407,14 @@ public static class AnnotationEditor
 
     private static Annotation ApplyTextHandle(TextAnnotation t, HandleKind handle, Point current, Rect startBounds)
     {
-        if (!TryComputeTextHandle(t, handle, current, startBounds, out var next, out double newFontSize))
+        if (!TryComputeTextHandle(t, handle, current, startBounds, out var newOrigin, out double newFontSize))
         {
             return t;
         }
 
-        // Keep the text anchored at the top-left of the new bounds
         return t with
         {
-            Origin = new Point(next.X + 4, next.Y + 2),
+            Origin = newOrigin,
             FontSize = newFontSize,
         };
     }
@@ -448,8 +447,7 @@ public static class AnnotationEditor
         scale = 1;
         offset = default;
         previewBounds = startBounds;
-        if (t.FontSize <= 0
-            || !TryComputeTextHandle(t, handle, current, startBounds, out var next, out double newFontSize))
+        if (!TryComputeTextHandle(t, handle, current, startBounds, out var newOrigin, out double newFontSize))
         {
             return false;
         }
@@ -457,7 +455,6 @@ public static class AnnotationEditor
         // Effective scale after the font clamp: what the committed font
         // size actually grows by, which is what the preview must show.
         scale = newFontSize / t.FontSize;
-        var newOrigin = new Point(next.X + 4, next.Y + 2);
         offset = new Vector(
             newOrigin.X - (scale * t.Origin.X),
             newOrigin.Y - (scale * t.Origin.Y));
@@ -470,42 +467,72 @@ public static class AnnotationEditor
     }
 
     /// <summary>
-    /// The shared text-resize math: the normalized target bounds and the
-    /// font size they imply (isotropic scale from the tighter axis,
-    /// clamped to 0.3–3, font clamped to the preset range). False for Body/endpoint
-    /// handles, which do not resize text.
+    /// The shared text-resize math: the origin and font size a handle
+    /// drag implies. Corner handles scale isotropically from the
+    /// tighter axis; edge handles scale from their own axis (the old
+    /// tighter-axis rule made Right/Bottom outward drags do nothing —
+    /// the unchanged axis pinned the scale at 1 — while Left/Top
+    /// outward drags merely moved the text). The edge opposite the
+    /// handle stays anchored, like shape resizing. Scale is clamped
+    /// to 0.3–3 and the font to the preset range. False for
+    /// Body/endpoint handles, which do not resize text, and for a
+    /// degenerate stored font size.
     /// </summary>
     private static bool TryComputeTextHandle(
         TextAnnotation t,
         HandleKind handle,
         Point current,
         Rect startBounds,
-        out Rect next,
+        out Point newOrigin,
         out double newFontSize)
     {
-        next = startBounds;
+        newOrigin = t.Origin;
         newFontSize = t.FontSize;
-        double l = startBounds.X, tp = startBounds.Y, r2 = startBounds.Right, b = startBounds.Bottom;
-        switch (handle)
+        if (!double.IsFinite(t.FontSize) || t.FontSize <= 0)
         {
-            case HandleKind.TopLeft: l = current.X; tp = current.Y; break;
-            case HandleKind.Top: tp = current.Y; break;
-            case HandleKind.TopRight: r2 = current.X; tp = current.Y; break;
-            case HandleKind.Left: l = current.X; break;
-            case HandleKind.Right: r2 = current.X; break;
-            case HandleKind.BottomLeft: l = current.X; b = current.Y; break;
-            case HandleKind.Bottom: b = current.Y; break;
-            case HandleKind.BottomRight: r2 = current.X; b = current.Y; break;
-            default: return false;
+            return false;
         }
 
-        next = Normalize(l, tp, r2, b);
+        bool fromLeft = handle is HandleKind.TopLeft or HandleKind.Left or HandleKind.BottomLeft;
+        bool fromRight = handle is HandleKind.TopRight or HandleKind.Right or HandleKind.BottomRight;
+        bool fromTop = handle is HandleKind.TopLeft or HandleKind.Top or HandleKind.TopRight;
+        bool fromBottom = handle is HandleKind.BottomLeft or HandleKind.Bottom or HandleKind.BottomRight;
+        if (!fromLeft && !fromRight && !fromTop && !fromBottom)
+        {
+            return false;
+        }
+
+        double l = startBounds.X, tp = startBounds.Y, r2 = startBounds.Right, b = startBounds.Bottom;
+        if (fromLeft)
+        {
+            l = current.X;
+        }
+        else if (fromRight)
+        {
+            r2 = current.X;
+        }
+
+        if (fromTop)
+        {
+            tp = current.Y;
+        }
+        else if (fromBottom)
+        {
+            b = current.Y;
+        }
+
+        var next = Normalize(l, tp, r2, b);
         var origSize = EstimateTextSize(t);
         double origW = Math.Max(1, origSize.Width + 8);
         double origH = Math.Max(1, origSize.Height + 4);
         double scaleW = next.Width / origW;
         double scaleH = next.Height / origH;
-        double scale = Math.Max(0.3, Math.Min(3.0, Math.Min(scaleW, scaleH)));
+        bool horizontal = fromLeft || fromRight;
+        bool vertical = fromTop || fromBottom;
+        double scale = horizontal && vertical
+            ? Math.Min(scaleW, scaleH)
+            : horizontal ? scaleW : scaleH;
+        scale = Math.Max(0.3, Math.Min(3.0, scale));
 
         // Clamp into the same range the font-size presets use: repeated
         // handle drags each scale up to 3x, so without a ceiling the
@@ -513,6 +540,19 @@ public static class AnnotationEditor
         // toolbar display (clamped to 96) and A+/A- stepping disagreed
         // with the annotation actually rendered/exported.
         newFontSize = TextFontSizes.Clamp(t.FontSize * scale);
+
+        // Anchor the opposite edge: the scaled bounds keep the
+        // start bounds' right/bottom when dragging from the left/top,
+        // and their left/top otherwise. The effective (post-clamp)
+        // scale decides the scaled size, matching the preview.
+        double effectiveScale = newFontSize / t.FontSize;
+        double boundsX = fromLeft
+            ? startBounds.Right - (origW * effectiveScale)
+            : startBounds.X;
+        double boundsY = fromTop
+            ? startBounds.Bottom - (origH * effectiveScale)
+            : startBounds.Y;
+        newOrigin = new Point(boundsX + 4, boundsY + 2);
         return true;
     }
 

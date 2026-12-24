@@ -107,7 +107,11 @@ public static class LocalTranslationApi
             return;
         }
 
-        string token = clone.LocalApiToken;
+        // Trim: a token pasted into the PowerToys settings page with
+        // surrounding whitespace would otherwise be stored and compared
+        // with the spaces, which no Authorization header can reproduce
+        // (the header value is trimmed on receipt).
+        string token = clone.LocalApiToken?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(token) && clone.LocalApiTokenUndecryptable)
         {
             // Stored token cannot be decrypted on this machine/user. Do
@@ -129,6 +133,13 @@ public static class LocalTranslationApi
         else if (_generatedToken != null)
         {
             token = _generatedToken;
+
+            // Retry persisting on every apply while settings still carry
+            // no token: if the first write failed (settings file busy /
+            // corrupt), the generated token would otherwise live only in
+            // this process and rotate on restart, breaking clients. Once
+            // a snapshot carries it, the branch above clears the cache.
+            PersistToken(token);
         }
         else
         {
@@ -226,10 +237,16 @@ public static class LocalTranslationApi
     internal static LocalApiSettingsSnapshot? CurrentSnapshot => Volatile.Read(ref _snapshot);
 
     /// <summary>Splits the comma/semicolon separated origin allowlist.</summary>
+    // A serialized Origin header never ends in '/'; an allowlist entry
+    // pasted with one would never match, so trim trailing slashes.
     internal static IReadOnlyList<string> ParseOrigins(string value)
         => string.IsNullOrWhiteSpace(value)
             ? []
-            : value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            : value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(origin => origin.Length > 1 ? origin.TrimEnd('/') : origin)
+                .Where(origin => origin.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
 
     private static void StopLocked()
     {

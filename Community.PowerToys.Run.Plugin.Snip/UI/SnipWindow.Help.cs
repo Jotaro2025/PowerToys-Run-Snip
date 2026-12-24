@@ -105,36 +105,59 @@ public sealed partial class SnipWindow
 
         // Center on the monitor holding the selection, clamped inside it.
         var area = MonitorAreaFor(_hasSelection ? _selection : new Rect(0, 0, _logicalSize.Width, _logicalSize.Height));
+
+        // Visible BEFORE measuring: a Collapsed element measures to
+        // 0x0, so every reopen after the first centered a zero-size
+        // panel and the real panel hung off the monitor's center
+        // toward the bottom-right.
+        _shortcutHelpPanel.Visibility = Visibility.Visible;
+
+        double maxHeight = System.Math.Max(160, area.Height - 32);
+        double measureWidth = System.Math.Min(560, System.Math.Max(240, area.Width - 32));
         if (_shortcutHelpBody != null)
         {
-            // Two compact tiers: a 720p monitor at 200% DPI is only
-            // 360 DIP tall, where the full-size list overflowed the
-            // capped panel height and clipped its last lines.
-            if (area.Height < 420)
+            // Compact tiers, shrunk until the whole list fits the
+            // capped height: a 720p monitor at 200% DPI is only
+            // 360 DIP tall, where even the 10.5pt tier overflowed and
+            // clipped the last lines (there is no scroll viewer).
+            (double FontSize, double LineHeight)[] tiers =
+            [
+                (13, 20),
+                (11, 16),
+                (10.5, 14.5),
+                (9.5, 13),
+                (8.5, 11.5),
+            ];
+            int tier = area.Height < 420 ? 2 : area.Height < 560 ? 1 : 0;
+
+            // Measure uncapped so DesiredSize reports the true height
+            // the tier needs; the cap is reapplied afterwards.
+            _shortcutHelpPanel.MaxHeight = double.PositiveInfinity;
+            while (true)
             {
-                _shortcutHelpBody.FontSize = 10.5;
-                _shortcutHelpBody.LineHeight = 14.5;
-            }
-            else if (area.Height < 560)
-            {
-                _shortcutHelpBody.FontSize = 11;
-                _shortcutHelpBody.LineHeight = 16;
-            }
-            else
-            {
-                _shortcutHelpBody.FontSize = 13;
-                _shortcutHelpBody.LineHeight = 20;
+                _shortcutHelpBody.FontSize = tiers[tier].FontSize;
+                _shortcutHelpBody.LineHeight = tiers[tier].LineHeight;
+                _shortcutHelpPanel.Measure(new Size(measureWidth, double.PositiveInfinity));
+                if (_shortcutHelpPanel.DesiredSize.Height <= maxHeight || tier >= tiers.Length - 1)
+                {
+                    break;
+                }
+
+                tier++;
             }
         }
+        else
+        {
+            _shortcutHelpPanel.Measure(new Size(measureWidth, double.PositiveInfinity));
+        }
 
-        _shortcutHelpPanel.MaxHeight = System.Math.Max(160, area.Height - 32);
-        _shortcutHelpPanel.Measure(new Size(
-            System.Math.Min(560, System.Math.Max(240, area.Width - 32)),
-            System.Math.Max(160, area.Height - 32)));
-        var size = _shortcutHelpPanel.DesiredSize;
+        _shortcutHelpPanel.MaxHeight = maxHeight;
+        var desired = _shortcutHelpPanel.DesiredSize;
+        var size = new Size(
+            System.Math.Min(desired.Width, measureWidth),
+            System.Math.Min(desired.Height, maxHeight));
         Canvas.SetLeft(_shortcutHelpPanel, area.X + System.Math.Max(8, (area.Width - size.Width) / 2));
         Canvas.SetTop(_shortcutHelpPanel, area.Y + System.Math.Max(8, (area.Height - size.Height) / 2));
-        _shortcutHelpPanel.Visibility = Visibility.Visible;
         _shortcutHelpCloseButton?.Focus();
     }
 
@@ -172,13 +195,12 @@ public sealed partial class SnipWindow
         // no longer focusable (toolbar hidden, button disabled).
         var previous = _shortcutHelpPreviousFocus;
         _shortcutHelpPreviousFocus = null;
-        if (previous is UIElement { IsVisible: true, IsEnabled: true, Focusable: true } element
-            && !ReferenceEquals(element, _shortcutHelpCloseButton))
+        if (previous is not UIElement { IsVisible: true, IsEnabled: true, Focusable: true } element
+            || ReferenceEquals(element, _shortcutHelpCloseButton)
+            || !element.Focus())
         {
-            element.Focus();
-        }
-        else
-        {
+            // Focus() can still refuse (element leaving the tree);
+            // never leave focus nowhere, where Enter confirms.
             _annoCanvas.Focus();
         }
     }

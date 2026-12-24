@@ -116,7 +116,10 @@ public sealed partial class ScrollCaptureController
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(captureRect.Height);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTiles);
         _overlayHwnd = overlayHwnd;
-        _scrollIntervalMs = scrollIntervalMs;
+
+        // Settings clamp to 50..1000, but a hand-edited snapshot must not
+        // turn the loop into a wheel-spamming busy loop (or stall it).
+        _scrollIntervalMs = Math.Clamp(scrollIntervalMs, 10, 5000);
         _stepsPerTick = stepsPerTick;
         _scrollUp = scrollUp;
         _maxTiles = maxTiles;
@@ -375,7 +378,11 @@ public sealed partial class ScrollCaptureController
                 int contributed;
                 if (_tiles.Count == 0)
                 {
+                    // First retained tile arrived after a failed first
+                    // capture: resolve the height cap now, or it stays
+                    // int.MaxValue for the whole session.
                     contributed = bmp.Height;
+                    maxHeight = ScrollStitcher.ResolveMaxStitchedHeight(bmp.Width);
                 }
                 else
                 {
@@ -640,8 +647,8 @@ public sealed partial class ScrollCaptureController
     /// <summary>Half-open hit test in physical pixels (right/bottom edge excluded).</summary>
     internal static bool IsPointInside(Int32Rect rect, int x, int y)
         => rect.Width > 0 && rect.Height > 0
-            && x >= rect.X && x < rect.X + rect.Width
-            && y >= rect.Y && y < rect.Y + rect.Height;
+            && x >= rect.X && (long)x < (long)rect.X + rect.Width
+            && y >= rect.Y && (long)y < (long)rect.Y + rect.Height;
 
     /// <summary>
     /// Scroll-up sessions capture newest content on top; reverse so the stitcher

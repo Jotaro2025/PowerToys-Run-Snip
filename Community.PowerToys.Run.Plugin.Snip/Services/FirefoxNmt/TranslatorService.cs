@@ -212,12 +212,42 @@ public sealed class TranslatorService : IDisposable, IAsyncDisposable
         }
     }
 
-    private static string NormalizeLang(string lang) => lang.ToLowerInvariant() switch
+    /// <summary>
+    /// Canonicalizes a language code to the registry's BCP-47 casing
+    /// (<c>EN</c>/<c> en </c> → <c>en</c>, <c>pt-br</c> → <c>pt-BR</c>,
+    /// <c>zh-hans</c> → <c>zh-Hans</c>) so record lookup and directory
+    /// names agree regardless of how the caller spelled it. Null/blank
+    /// becomes empty (no pair matches; callers report unsupported).
+    /// </summary>
+    internal static string NormalizeLang(string? lang)
     {
-        "zh" or "zh-cn" or "zh-sg" or "zh-hans" or "cmn" or "chinese" => "zh-Hans",
-        "zh-tw" or "zh-hk" or "zh-hant" => "zh-Hant",
-        _ => lang
-    };
+        if (string.IsNullOrWhiteSpace(lang))
+            return string.Empty;
+
+        string trimmed = lang.Trim();
+        switch (trimmed.ToLowerInvariant())
+        {
+            case "zh" or "zh-cn" or "zh-sg" or "zh-hans" or "cmn" or "chinese":
+                return "zh-Hans";
+            case "zh-tw" or "zh-hk" or "zh-hant":
+                return "zh-Hant";
+        }
+
+        string[] parts = trimmed.Split('-');
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string part = parts[i];
+            parts[i] = i == 0
+                ? part.ToLowerInvariant()
+                : part.Length == 4 && part.All(char.IsAsciiLetter)
+                    ? char.ToUpperInvariant(part[0]) + part[1..].ToLowerInvariant() // script
+                    : part.Length == 2 && part.All(char.IsAsciiLetter)
+                        ? part.ToUpperInvariant() // region
+                        : part.ToLowerInvariant();
+        }
+
+        return string.Join("-", parts);
+    }
 
     /// <summary>
     /// Non-blocking: marks the service retired and schedules asynchronous

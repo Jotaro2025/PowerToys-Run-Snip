@@ -558,6 +558,14 @@ public sealed partial class AnnotationCanvas
             return;
         }
 
+        // Bail before mutating any captured style / toolbar sync when
+        // there is nowhere to host the editor.
+        var parent = Parent as Panel;
+        if (parent == null)
+        {
+            return;
+        }
+
         // Editing existing text starts at that annotation's size (and syncs
         // the toolbar display) and with its own stroke/background; new
         // text uses the current toolbar style. Capturing the existing
@@ -586,6 +594,13 @@ public sealed partial class AnnotationCanvas
             MinWidth = 60,
             MaxWidth = Math.Max(60, ActualWidth - origin.X - 4),
 
+            // Cap the height at the canvas bottom (like MaxWidth on
+            // the right): an uncapped multi-line editor grew past the
+            // overlay and the caret line left the screen. The text
+            // box scrolls internally to the caret; the committed
+            // annotation keeps every line.
+            MaxHeight = Math.Max(fontSize + 10, ActualHeight - origin.Y + 2),
+
             // Same typeface the annotation renders with, so editor
             // metrics match the exported text instead of inheriting
             // whatever font the overlay window happens to carry.
@@ -611,8 +626,11 @@ public sealed partial class AnnotationCanvas
             AcceptsReturn = true,
 
             // Bound pasted text: an unbounded paste (100k chars) would
-            // freeze FormattedText layout on every render/export.
-            MaxLength = 4000,
+            // freeze FormattedText layout on every render/export. An
+            // existing annotation longer than the cap (created before
+            // it existed) keeps its full length instead of being
+            // truncated by opening the editor.
+            MaxLength = Math.Max(4000, initialText?.Length ?? 0),
             TextWrapping = TextWrapping.NoWrap,
             FocusVisualStyle = null,
             Style = CreateInlineTextBoxStyle(),
@@ -631,14 +649,6 @@ public sealed partial class AnnotationCanvas
         // Place the TextBox on the parent Canvas at the annotation coordinates.
         // The canvas is positioned at (Left, Top) inside the parent Canvas, so
         // that offset must be added to reach the correct screen position.
-        var parent = Parent as Panel;
-        if (parent == null)
-        {
-            _inlineTextBox = null;
-            _inlineTextIndex = -1;
-            return;
-        }
-
         double parentX = Canvas.GetLeft(this);
         double parentY = Canvas.GetTop(this);
         _inlineTextBox.Tag = origin;
@@ -661,23 +671,28 @@ public sealed partial class AnnotationCanvas
         // text box directly, plus Ctrl+= / Ctrl+- font sizing, which the
         // window gate deliberately leaves to the editor while typing.
         if (e.Key == Key.Enter
+            && !e.IsRepeat
             && (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Alt | ModifierKeys.Windows)) == 0)
         {
             CommitInlineText(restoreFocus: true);
             e.Handled = true;
         }
-        else if (e.Key == Key.Escape)
+        else if (e.Key == Key.Escape && !e.IsRepeat && Keyboard.Modifiers == ModifierKeys.None)
         {
             CancelInlineText(restoreFocus: true);
             e.Handled = true;
         }
         else if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control
+            && (Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) == 0
             && e.Key is Key.OemPlus or Key.Add)
         {
+            // Font sizing repeats while held, like the window-level
+            // Ctrl+= / Ctrl+- stepping.
             AdjustFontSize(1);
             e.Handled = true;
         }
         else if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control
+            && (Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) == 0
             && e.Key is Key.OemMinus or Key.Subtract)
         {
             AdjustFontSize(-1);

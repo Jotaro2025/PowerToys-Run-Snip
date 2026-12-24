@@ -96,16 +96,22 @@ public class GifRecordingSessionTests
 
         session.Dispose(); // cancel / close path: no StopAndEncodeAsync call
 
-        // Read after Dispose so a capture already in flight (counted at
-        // entry) is included; once Completion finishes the loop has
-        // exited, so the count must match exactly — no further frames.
+        // At most one capture may still land after Dispose: the loop
+        // checks the token before capturing, so a capture whose check
+        // raced Dispose can increment the counter after this read.
+        // Exact equality here flakes on that window; the real invariant
+        // is that the count stops growing once Completion finishes.
         int countAtDispose = Volatile.Read(ref capture.CaptureCount);
         await session.Completion.WaitAsync(TimeSpan.FromSeconds(15));
         int countAfter = Volatile.Read(ref capture.CaptureCount);
-        Assert.AreEqual(
-            countAtDispose,
-            countAfter,
+        Assert.IsTrue(
+            countAfter <= countAtDispose + 1,
             $"capture loop kept running after Dispose: {countAtDispose} -> {countAfter}");
+        await Task.Delay(200);
+        Assert.AreEqual(
+            countAfter,
+            Volatile.Read(ref capture.CaptureCount),
+            "captures continued after the loop completed");
         Assert.IsFalse(session.IsRunning);
     }
 

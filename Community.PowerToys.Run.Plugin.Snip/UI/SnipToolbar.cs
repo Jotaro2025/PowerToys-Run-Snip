@@ -8,6 +8,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
@@ -173,6 +174,11 @@ public sealed class SnipToolbar : Border
             Margin = new Thickness(1, 0, 1, 0),
             Padding = new Thickness(6, 0, 6, 0),
             Child = _aspectChipText,
+
+            // A cycle button, not a toggle: its name already carries
+            // the current ratio, and a Toggle pattern would announce
+            // a misleading on/off state (and Toggle() would cycle).
+            IsToggle = false,
         };
         _aspectChip.Click += (sender, e) =>
             SetAspectRatio(SelectionGeometry.Next(AspectRatio));
@@ -387,12 +393,15 @@ public sealed class SnipToolbar : Border
     /// the chip or the custom-ratio prompt can never open.
     /// </summary>
     internal bool IsAspectChipSource(object? source)
+        => source is DependencyObject element && IsWithin(element, _aspectChip);
+
+    private static bool IsWithin(DependencyObject element, DependencyObject ancestor)
     {
-        for (var current = source as DependencyObject;
+        for (var current = element;
              current != null;
              current = VisualTreeHelper.GetParent(current))
         {
-            if (ReferenceEquals(current, _aspectChip))
+            if (ReferenceEquals(current, ancestor))
             {
                 return true;
             }
@@ -525,10 +534,13 @@ public sealed class SnipToolbar : Border
 
         // Honor the step magnitude (callers pass ±1 today, but the
         // parameter promises more); one event for the whole move.
+        // The loop must run the full clamped count: capping it at
+        // 2×presets made CycleStrokeWidth(9) move 8 steps (no net
+        // change) instead of 9 (one preset on).
         steps = Math.Clamp(steps, -16, 16);
         double next = CurrentStrokeWidth;
         int direction = steps > 0 ? 1 : -1;
-        for (int i = 0, count = Math.Min(Math.Abs(steps), _widthPresets.Count * 2); i < count; i++)
+        for (int i = 0, count = Math.Abs(steps); i < count; i++)
         {
             if (direction > 0)
             {
@@ -698,9 +710,26 @@ public sealed class SnipToolbar : Border
     /// <summary>Hide annotation tools while scroll capture is running; toggle scroll tip.</summary>
     public void SetScrollCaptureActive(bool active, bool scrollUp = false)
     {
+        // Collapsing the group that holds keyboard focus drops focus
+        // nowhere (the next Enter then finishes the capture instead
+        // of activating anything deliberate); park it on the active
+        // scroll button, whose Space stops the capture.
+        bool focusWillHide = active
+            && Keyboard.FocusedElement is DependencyObject focused
+            && _hiddenDuringScroll.Any(hidden => IsWithin(focused, hidden));
+
         foreach (var c in _hiddenDuringScroll)
         {
             c.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        if (focusWillHide)
+        {
+            var target = scrollUp ? _scrollUpButton : _scrollButton;
+            if (target == null || !target.Focus())
+            {
+                _confirmButton.Focus();
+            }
         }
 
         if (_scrollButton != null)
@@ -817,11 +846,15 @@ public sealed class SnipToolbar : Border
     private void RebuildColorChips()
     {
         // Rebuilding drops the focused chip from the tree (recent-color
-        // refresh after picking a custom color); remember to restore
-        // focus so keyboard users are not dumped back to nowhere.
-        bool hadKeyboardFocus = _colorPanel.Children
+        // refresh after picking a custom color); remember which chip
+        // had focus so it can be restored to its replacement — always
+        // landing on the custom-color chip yanked keyboard users away
+        // from the color/background chip they were actually on.
+        var focusedChip = _colorPanel.Children
             .OfType<ToolbarChip>()
-            .Any(chip => chip.IsKeyboardFocused);
+            .FirstOrDefault(chip => chip.IsKeyboardFocused);
+        bool focusWasTextBackground = focusedChip != null && ReferenceEquals(focusedChip, _textBackgroundChip);
+        Color? focusWasColor = focusedChip?.Tag is Color tag ? tag : null;
         _colorPanel.Children.Clear();
         _colorChips.Clear();
 
@@ -854,6 +887,9 @@ public sealed class SnipToolbar : Border
             CornerRadius = new CornerRadius(9),
             Margin = new Thickness(3, 0, 1, 0),
             ToolTip = Properties.Resources.tip_custom_color,
+
+            // Opens the picker; not an on/off state (see aspect chip).
+            IsToggle = false,
             Child = new TextBlock
             {
                 Text = "+",
@@ -892,9 +928,14 @@ public sealed class SnipToolbar : Border
         _colorPanel.Children.Add(_textBackgroundChip);
         UpdateTextBackgroundChip();
         UpdateColorChips();
-        if (hadKeyboardFocus)
+        if (focusedChip != null)
         {
-            _customColorChip.Focus();
+            var restore = focusWasTextBackground
+                ? _textBackgroundChip
+                : focusWasColor is Color color && _colorChips.TryGetValue(color, out var sameColor)
+                    ? sameColor
+                    : _customColorChip;
+            restore.Focus();
         }
     }
 

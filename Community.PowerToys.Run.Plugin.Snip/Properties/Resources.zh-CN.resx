@@ -757,7 +757,7 @@
     <value>Firefox NMT（推荐 · 本地极速离线）</value>
   </data>
   <data name="settings_fnmt_subtitle" xml:space="preserve">
-    <value>基于 Mozilla Bergamot / Marian ONNX 的轻量级本地推理引擎，离线推理速度远快于 Hy-MT2；首次翻译自动按语言对下载并转换模型，非英语对自动通过英语中转。</value>
+    <value>基于 Mozilla Bergamot / Marian ONNX 的轻量级本地推理引擎，本地离线推理；首次翻译自动按语言对下载并转换模型，非英语对自动通过英语中转。</value>
   </data>
   <data name="settings_fnmt_open_dir" xml:space="preserve">
     <value>打开目录</value>
@@ -1210,7 +1210,7 @@ T — 图片翻译      P — 钉住图片
 G — 滚动截屏       Shift+G — 向上滚动截屏
 Shift+R — 录制 GIF     Shift+T — 文字背景
 R — 循环宽高比锁定（拖拽时 Shift：1:1；右键 chip 输入自定义）
-方向键 — 微调选区 1px（Ctrl：10px，Shift：改大小）
+方向键 — 微调选区 1px（Ctrl：10px，Shift：改大小，Ctrl+Shift：改大小 10px）
 C / Shift+C — 复制放大镜取色值（十六进制 / RGB）
 文字编辑：Enter / Ctrl+Enter 提交，Shift+Enter 换行，Esc 取消编辑
 Tab / 方向键 — 在工具栏按钮间移动；Enter / 空格激活

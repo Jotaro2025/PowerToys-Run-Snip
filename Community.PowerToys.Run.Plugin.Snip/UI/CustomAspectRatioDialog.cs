@@ -27,8 +27,18 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed class CustomAspectRatioDialog : Window
 {
-    private static readonly Brush HintBrush = new SolidColorBrush(Color.FromRgb(170, 170, 178));
-    private static readonly Brush InvalidBrush = new SolidColorBrush(Color.FromRgb(255, 120, 120));
+    // Frozen: static brushes are created on whichever thread first
+    // touches the type and then used on the snip STA; an unfrozen
+    // Freezable cannot cross dispatchers.
+    private static readonly Brush HintBrush = CreateFrozenBrush(Color.FromRgb(170, 170, 178));
+    private static readonly Brush InvalidBrush = CreateFrozenBrush(Color.FromRgb(255, 120, 120));
+
+    private static Brush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
 
     private readonly TextBox _input;
     private readonly TextBlock _hint;
@@ -81,6 +91,10 @@ public sealed class CustomAspectRatioDialog : Window
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 8, 0, 0),
         };
+
+        // Announce the invalid-input hint; the red text alone is
+        // invisible to a screen-reader user pressing Enter.
+        AutomationProperties.SetLiveSetting(_hint, AutomationLiveSetting.Polite);
 
         _okButton = new Button
         {
@@ -147,11 +161,12 @@ public sealed class CustomAspectRatioDialog : Window
 
         // Below the chip, clamped inside the owner (the overlay spans
         // the virtual desktop, so its bounds are the usable area).
-        double left = anchor.X - (Width / 2);
+        double width = ActualWidth > 0 ? ActualWidth : Width;
+        double left = anchor.X - (width / 2);
         double top = anchor.Y + 24;
         if (Owner != null)
         {
-            left = Math.Clamp(left, Owner.Left + 8, Math.Max(Owner.Left + 8, Owner.Left + Owner.Width - Width - 8));
+            left = Math.Clamp(left, Owner.Left + 8, Math.Max(Owner.Left + 8, Owner.Left + Owner.Width - width - 8));
             top = Math.Clamp(top, Owner.Top + 8, Math.Max(Owner.Top + 8, Owner.Top + Owner.Height - ActualHeight - 8));
         }
 
@@ -163,7 +178,16 @@ public sealed class CustomAspectRatioDialog : Window
     {
         if (e.Key == Key.Enter)
         {
-            Accept();
+            // Plain/Ctrl+Enter accepts once: a held Shift+Enter on the
+            // aspect chip opened this dialog and its auto-repeats then
+            // accepted the pre-filled label before the user saw it,
+            // and Shift+Enter is not an accept chord here either.
+            if (!e.IsRepeat
+                && (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Alt | ModifierKeys.Windows)) == 0)
+            {
+                Accept();
+            }
+
             e.Handled = true;
         }
     }

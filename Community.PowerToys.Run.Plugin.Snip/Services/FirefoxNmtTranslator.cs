@@ -56,9 +56,6 @@ public sealed partial class FirefoxNmtTranslator : ITranslator, IDisposable, IAs
     /// <summary>UTC time the last <see cref="TranslateAsync"/> call finished (or construction time).</summary>
     public DateTime LastUsedUtc => new(Interlocked.Read(ref _lastUsedUtcTicks), DateTimeKind.Utc);
 
-    /// <summary>Resolved model cache directory.</summary>
-    public string ModelDirectory => _modelDir;
-
     /// <summary>Resolves the effective model directory (defaults to <c>%LocalAppData%\firefoxnmt\models</c>).</summary>
     public static string ResolveModelDir(string? configuredDir)
         => string.IsNullOrWhiteSpace(configuredDir)

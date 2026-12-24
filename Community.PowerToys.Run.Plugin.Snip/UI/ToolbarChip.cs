@@ -18,6 +18,8 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed class ToolbarChip : ToolbarControlBase
 {
+    private static readonly Brush FocusBrush = CreateFocusBrush();
+
     private Brush? _chromeBackground;
     private Brush? _chromeBorderBrush;
     private Thickness _chromeBorderThickness;
@@ -42,7 +44,7 @@ public sealed class ToolbarChip : ToolbarControlBase
         Background = _chromeBackground;
         if (IsKeyboardFocusedVisual)
         {
-            BorderBrush = new SolidColorBrush(Color.FromRgb(72, 210, 110));
+            BorderBrush = FocusBrush;
             BorderThickness = new Thickness(2);
         }
         else
@@ -50,5 +52,12 @@ public sealed class ToolbarChip : ToolbarControlBase
             BorderBrush = _chromeBorderBrush;
             BorderThickness = _chromeBorderThickness;
         }
+    }
+
+    private static Brush CreateFocusBrush()
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(72, 210, 110));
+        brush.Freeze();
+        return brush;
     }
 }

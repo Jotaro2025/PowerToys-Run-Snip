@@ -48,7 +48,9 @@ internal static class EditorShortcuts
     /// is suppressed at the window level and inserted by the text box;
     /// plain Enter and Ctrl+Enter (the commit chord users bring from
     /// other multi-line editors) commit. Alt/Windows+Enter stay with the
-    /// system/text box instead of committing.
+    /// system/text box instead of committing, and only a plain Esc
+    /// cancels: Ctrl+Esc is the Windows Start menu and Alt+Esc switches
+    /// windows, so neither may also discard the edit behind them.
     /// </summary>
     internal static EditorKeyGate GateFor(Key key, ModifierKeys modifiers, bool isInlineTextEditing, bool focusIsTextBox)
     {
@@ -63,7 +65,7 @@ internal static class EditorShortcuts
             return EditorKeyGate.CommitInlineText;
         }
 
-        if (isInlineTextEditing && key == Key.Escape)
+        if (isInlineTextEditing && key == Key.Escape && modifiers == ModifierKeys.None)
         {
             return EditorKeyGate.CancelInlineText;
         }

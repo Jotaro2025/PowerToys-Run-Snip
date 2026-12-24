@@ -314,7 +314,9 @@ public class ScrollCaptureControllerTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        return completion.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        // Outer ceiling must exceed the inner 15s waits, or it fires
+        // first and masks which step actually hung.
+        return completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
     private sealed class GatedCapture : ICaptureService

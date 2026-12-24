@@ -48,28 +48,44 @@ public class MainTests
     [TestCleanup]
     public void Cleanup()
     {
-        // Dispose the instance CreateMain built so its hotkey/lifetime
-        // registrations do not leak into the next test.
-        createdMain?.Dispose();
-        createdMain = null;
-        CultureInfo.CurrentCulture = originalCulture;
-        CultureInfo.CurrentUICulture = originalUiCulture;
-        if (Main.HistorySettingsPathOverrideForTests is string path && File.Exists(path))
+        try
         {
-            try
-            {
-                File.Delete(path);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // A background settings flush may still hold the file on a
-                // loaded runner; a leftover temp file must not fail cleanup
-                // (and with it the test that just passed).
-            }
+            // Dispose the instance CreateMain built so its hotkey/lifetime
+            // registrations do not leak into the next test.
+            createdMain?.Dispose();
         }
+        finally
+        {
+            // Static/culture restore must survive a Dispose failure,
+            // or every later class inherits the test overrides.
+            createdMain = null;
+            if (originalCulture != null)
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+            }
 
-        Main.HistorySettingsPathOverrideForTests = null;
-        Main.DisableHotkeyRegistrationForTests = false;
+            if (originalUiCulture != null)
+            {
+                CultureInfo.CurrentUICulture = originalUiCulture;
+            }
+
+            if (Main.HistorySettingsPathOverrideForTests is string path && File.Exists(path))
+            {
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A background settings flush may still hold the file on a
+                    // loaded runner; a leftover temp file must not fail cleanup
+                    // (and with it the test that just passed).
+                }
+            }
+
+            Main.HistorySettingsPathOverrideForTests = null;
+            Main.DisableHotkeyRegistrationForTests = false;
+        }
     }
 
     private Main CreateMain()

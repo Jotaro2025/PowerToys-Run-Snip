@@ -141,8 +141,14 @@ public static class UpdateChecker
                     {
                         // Resource is "… {0} … {1} …"; avoid CA1863
                         // CompositeFormat ceremony for a one-shot notify.
+                        // Display the normalized parsed version, not the
+                        // raw tag (which could carry control characters
+                        // after a '-' suffix into the notification).
+                        string remoteDisplay = TryParseVersion(remote, out var parsed)
+                            ? parsed!.ToString(3)
+                            : remote;
                         string template = Properties.Resources.msg_update_available;
-                        string title = template.Replace("{0}", remote, StringComparison.Ordinal)
+                        string title = template.Replace("{0}", remoteDisplay, StringComparison.Ordinal)
                             .Replace("{1}", local, StringComparison.Ordinal);
                         notify(title, "https://github.com/Jotaro2025/PowerToys-Run-Snip/releases");
                     }
@@ -197,7 +203,20 @@ public static class UpdateChecker
             s = s[..dash];
         }
 
-        return Version.TryParse(s, out version);
+        if (!Version.TryParse(s, out var parsed))
+        {
+            return false;
+        }
+
+        // Normalize missing components to 0: Version(1, 8) compares as
+        // *less than* Version(1, 8, 0) (build = -1), so a "v1.8" tag
+        // would never count as equal to an installed 1.8.0.
+        version = new Version(
+            parsed.Major,
+            parsed.Minor,
+            Math.Max(0, parsed.Build),
+            Math.Max(0, parsed.Revision));
+        return true;
     }
 
     internal static string? ReadInstalledVersion()
@@ -250,8 +269,29 @@ public static class UpdateChecker
                 return null;
             }
 
+            // Cap the body: a release payload is a few KB; an unbounded
+            // parse of a hostile/broken endpoint response is not.
+            if (resp.Content.Headers.ContentLength is long declared && declared > 1024 * 1024)
+            {
+                return null;
+            }
+
             await using var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            using var doc = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
+            using var capped = new MemoryStream();
+            byte[] buffer = new byte[81920];
+            int read;
+            while ((read = await stream.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+            {
+                if (capped.Length + read > 1024 * 1024)
+                {
+                    return null;
+                }
+
+                capped.Write(buffer, 0, read);
+            }
+
+            capped.Position = 0;
+            using var doc = await JsonDocument.ParseAsync(capped).ConfigureAwait(false);
             if (doc.RootElement.TryGetProperty("tag_name", out var tag))
             {
                 return tag.GetString();

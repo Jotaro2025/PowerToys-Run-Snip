@@ -11,6 +11,8 @@
 | `ComposeStitchBenchmarks.StitchTiles` | 终态拼接合成（8 tile × 1280×720） |
 | `LightInpaintBenchmarks.TryInpaintRect` | OCR 擦除 inpaint（32/96/160 方框） |
 | `PixelMagnifierBenchmarks.FillZoomedGrid` | 放大镜网格填充（1920/2560/3840 源宽） |
+| `GifEncoderBenchmarks.EncodeGif` | 内置 GIF89a 编码（640×480，1/8 帧） |
+| `HdrToneMapperBenchmarks.Convert1080p` | HDR FP16 scRGB → SDR BGRA8 色调映射（1920×1080） |
 
 ## 运行
 

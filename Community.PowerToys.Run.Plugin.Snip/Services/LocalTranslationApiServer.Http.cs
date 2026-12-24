@@ -8,6 +8,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
@@ -98,9 +99,16 @@ internal sealed partial class LocalTranslationApiServer
 
             if (size == 0)
             {
-                // Consume optional trailers up to the terminating empty line.
-                while (true)
+                // Consume optional trailers up to the terminating empty
+                // line, bounded in count so an endless trailer stream
+                // cannot hold the connection until the request timeout.
+                for (int trailers = 0; ; trailers++)
                 {
+                    if (trailers > 64)
+                    {
+                        return (null, 400);
+                    }
+
                     string? trailer = await reader.ReadLineAsync(8192, cancellationToken).ConfigureAwait(false);
                     if (trailer == null)
                     {
@@ -197,7 +205,34 @@ internal sealed partial class LocalTranslationApiServer
                     return (null, null, null, null, [], false);
                 }
 
-                headers[line[..colon].Trim()] = line[(colon + 1)..].Trim();
+                string name = line[..colon].Trim();
+                string value = line[(colon + 1)..].Trim();
+
+                // Header names are tokens; values must not carry control
+                // characters (a smuggled CR/LF cannot appear here — the
+                // block was split on CRLF — but other controls can).
+                if (name.Length == 0
+                    || name.Any(c => c <= ' ' || c >= 0x7F || "()<>@,;:\\\"/[]?={}".Contains(c))
+                    || value.Any(c => (c < ' ' && c != '\t') || c == 0x7F))
+                {
+                    return (null, null, null, null, [], false);
+                }
+
+                // Duplicates of the headers that decide auth, framing or
+                // routing are ambiguous (first-vs-last reader splits are
+                // the classic request-smuggling shape); reject instead of
+                // silently taking the last. Other duplicates keep the
+                // historical last-wins behavior.
+                if (headers.ContainsKey(name)
+                    && (name.Equals("authorization", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("content-length", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("transfer-encoding", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("host", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return (null, null, null, null, [], false);
+                }
+
+                headers[name] = value;
             }
 
             int prefixLength = Math.Max(0, used - (headerEnd + 4));

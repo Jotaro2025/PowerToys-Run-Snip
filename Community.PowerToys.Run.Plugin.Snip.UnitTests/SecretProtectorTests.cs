@@ -28,12 +28,18 @@ public class SecretProtectorTests
     }
 
     [TestMethod]
-    public void ProtectIsIdempotentAndKeepsEmpty()
+    public void ProtectAlwaysEncryptsAndKeepsEmpty()
     {
-        string stored = SecretProtector.Protect("abc");
-        Assert.AreEqual(stored, SecretProtector.Protect(stored));
         Assert.AreEqual(string.Empty, SecretProtector.Protect(string.Empty));
         Assert.AreEqual(string.Empty, SecretProtector.Protect(null));
+
+        // A user token that literally starts with the storage prefix is
+        // plaintext input, not a stored value: it must be encrypted, not
+        // stored verbatim (plaintext at rest + undecryptable next load).
+        const string prefixToken = SecretProtector.Prefix + "user-chosen-token";
+        string stored = SecretProtector.Protect(prefixToken);
+        Assert.AreNotEqual(prefixToken, stored);
+        Assert.AreEqual(prefixToken, SecretProtector.Unprotect(stored));
     }
 
     [TestMethod]
@@ -71,6 +77,14 @@ public class SecretProtectorTests
             string text = File.ReadAllText(path);
             Assert.IsFalse(text.Contains("sk-roundtrip", StringComparison.Ordinal), "Plaintext key must be gone from settings.json.");
 
+            // The last-good backup must not keep the pre-migration file
+            // (with the plaintext token) around either.
+            string backup = SnipSettingsPersister.BackupPath(path);
+            Assert.IsTrue(File.Exists(backup));
+            Assert.IsFalse(
+                File.ReadAllText(backup).Contains("sk-roundtrip", StringComparison.Ordinal),
+                "Plaintext key must be gone from the settings backup too.");
+
             var stored = JsonNode.Parse(text)!["plugins"]![0]!["AdditionalOptions"]!.AsArray()
                 .First(o => (string)o!["Key"] == "LocalApiToken")!["TextValue"]!.GetValue<string>();
             Assert.AreEqual("sk-roundtrip", SecretProtector.Unprotect(stored));
@@ -78,6 +92,7 @@ public class SecretProtectorTests
         finally
         {
             File.Delete(path);
+            File.Delete(SnipSettingsPersister.BackupPath(path));
         }
     }
 }

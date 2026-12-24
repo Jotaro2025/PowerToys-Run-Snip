@@ -4,7 +4,7 @@
 
 ## 安装
 
-1. 在 Snip 设置 → 图片翻译 → 本地翻译 API：
+1. 在 Snip 设置 → 翻译 → 本地翻译 API：
    - 勾选启用；
    - 翻译引擎必须是 **Firefox NMT**；
    - 复制 **Bearer Token**。

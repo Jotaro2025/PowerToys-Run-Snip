@@ -37,12 +37,16 @@ internal static class SecretProtector
         => !string.IsNullOrEmpty(stored) && !IsProtected(stored);
 
     /// <summary>
-    /// Returns the storage form of <paramref name="plain"/>. Empty stays empty; an already
-    /// protected value is returned unchanged (idempotent).
+    /// Returns the storage form of <paramref name="plain"/>. Empty stays
+    /// empty. The input is always treated as plaintext and encrypted —
+    /// even when it happens to start with <see cref="Prefix"/>: a user
+    /// token that literally begins with "dpapi:v1:" must not be stored
+    /// verbatim (plaintext at rest, and undecryptable on the next load).
+    /// Callers therefore pass the known plaintext, never a stored value.
     /// </summary>
     public static string Protect(string plain)
     {
-        if (string.IsNullOrEmpty(plain) || IsProtected(plain))
+        if (string.IsNullOrEmpty(plain))
         {
             return plain ?? string.Empty;
         }
@@ -106,7 +110,8 @@ internal static class SecretProtector
                 CryptographicOperations.ZeroMemory(data);
             }
         }
-        catch (Exception ex) when (ex is CryptographicException || ex is FormatException)
+        catch (Exception ex) when (ex is CryptographicException || ex is FormatException
+            || ex is PlatformNotSupportedException)
         {
             Log.Warn(
                 $"Snip: stored secret could not be decrypted (settings from another machine or user?); keeping the stored value untouched until it is re-entered. {ex.Message}",
@@ -129,7 +134,7 @@ internal static class SecretProtector
             stored = Protect(plain);
             return true;
         }
-        catch (CryptographicException ex)
+        catch (Exception ex) when (ex is CryptographicException or PlatformNotSupportedException)
         {
             Log.Warn(
                 $"Snip: secret could not be DPAPI-encrypted; leaving the previously stored value untouched. {ex.Message}",

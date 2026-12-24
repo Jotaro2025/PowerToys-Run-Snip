@@ -488,6 +488,21 @@ public sealed partial class SnipWindow
             return;
         }
 
+        // Held Enter/Esc must act once, not cascade through the layers
+        // they dismiss: Enter held to commit inline text (or close
+        // help, or activate a toolbar button) repeated into confirming
+        // the whole image, and Esc held to cancel the edit/help
+        // repeated into cancelling the session. Shift+Enter repeats
+        // still reach the text box as newlines.
+        if (e.IsRepeat
+            && (e.Key == Key.Escape
+                || (e.Key == Key.Enter
+                    && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)))
+        {
+            e.Handled = true;
+            return;
+        }
+
         // P0 gate: this tunnel handler runs before the inline text box, so
         // without this check Enter confirmed the whole image, Esc cancelled
         // the session, Delete deleted the selected annotation and
@@ -523,7 +538,10 @@ public sealed partial class SnipWindow
         // everything else is swallowed so Enter cannot confirm underneath.
         if (IsShortcutHelpOpen)
         {
-            if (e.Key is Key.Escape or Key.Enter or Key.F1 or Key.Space
+            // Plain close keys only: Ctrl+Enter / Ctrl+Space / Shift+Esc
+            // are not "close help" chords and stay swallowed.
+            if ((Keyboard.Modifiers == ModifierKeys.None
+                    && e.Key is Key.Escape or Key.Enter or Key.F1 or Key.Space)
                 || EditorShortcuts.Resolve(e.Key, Keyboard.Modifiers).Kind == EditorShortcutKind.Help)
             {
                 HideShortcutHelp();
@@ -533,7 +551,7 @@ public sealed partial class SnipWindow
             return;
         }
 
-        if (e.Key == Key.Escape && _gifSession != null)
+        if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None && _gifSession != null)
         {
             SafeFireAndForget.Run(
                 () => StopAndSaveGifAsync(),
@@ -543,9 +561,22 @@ public sealed partial class SnipWindow
             return;
         }
 
+        // Scroll/GIF capture owns the session: its Enter/Esc meanings
+        // below replace confirm/cancel, and the historical annotation
+        // keys further down (Delete, arrow nudge, R, C, Ctrl+Z/Y/C/S)
+        // must not mutate the selection/annotations mid-capture. Tab /
+        // Space / arrows on a focused toolbar control still work —
+        // those never reach the guarded branches. With tiles pending
+        // (capture stopped, awaiting stitch) annotation keys work
+        // again, but selection-changing keys (nudge, R) stay blocked:
+        // the tiles were captured for the current selection.
+        bool captureRunning = _gifSession != null
+            || _scrollController is { IsActive: true };
+        bool scrollTilesPending = _scrollController is { HasTiles: true, IsActive: false };
+
         if (_scrollController is { IsActive: true } or { HasTiles: true })
         {
-            if (e.Key == Key.Enter)
+            if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
             {
                 SafeFireAndForget.Run(
                     () => FinishScrollCaptureAndConfirmAsync(),
@@ -555,7 +586,7 @@ public sealed partial class SnipWindow
                 return;
             }
 
-            if (e.Key == Key.Escape)
+            if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
             {
                 if (_scrollController.IsActive)
                 {
@@ -579,14 +610,18 @@ public sealed partial class SnipWindow
             }
         }
 
-        if (e.Key == Key.Escape)
+        if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
         {
             Cancel();
             e.Handled = true;
             return;
         }
 
-        if (e.Key == Key.Enter)
+        // Plain Enter only: Shift/Ctrl+Enter are the inline editor's
+        // newline/commit chords and the aspect chip's secondary
+        // activation, never a whole-image confirm.
+        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None
+            && !captureRunning && !scrollTilesPending)
         {
             // A keyboard-focused toolbar button activates on Enter (its
             // own KeyDown); confirming the image here would make every
@@ -604,7 +639,11 @@ public sealed partial class SnipWindow
             return;
         }
 
-        if (e.Key == Key.Delete && !IsInteractiveControlFocus(Keyboard.FocusedElement))
+        if (e.Key == Key.Delete
+            && Keyboard.Modifiers == ModifierKeys.None
+            && !e.IsRepeat
+            && !captureRunning
+            && !IsInteractiveControlFocus(Keyboard.FocusedElement))
         {
             _annoCanvas.DeleteSelected();
             e.Handled = true;
@@ -618,6 +657,7 @@ public sealed partial class SnipWindow
         // deliberately does not apply. Not while typing text, dragging, or
         // scroll-capturing (handled above).
         if (_hasSelection && !_dragCreating && !_dragMovingHandle
+            && !captureRunning && !scrollTilesPending
             && e.Key is Key.Left or Key.Right or Key.Up or Key.Down
             && (Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) == 0
             && !IsInteractiveControlFocus(Keyboard.FocusedElement))
@@ -640,8 +680,11 @@ public sealed partial class SnipWindow
         }
 
         // R cycles the aspect-ratio lock (also before a selection exists, so
-        // the ratio can be chosen before dragging). Not while typing text.
+        // the ratio can be chosen before dragging). Not while typing text,
+        // and not on key repeat (holding R spun through the ratios).
         if (e.Key == Key.R
+            && !e.IsRepeat
+            && !captureRunning && !scrollTilesPending
             && Keyboard.Modifiers == ModifierKeys.None
             && Keyboard.FocusedElement is not System.Windows.Controls.TextBox)
         {
@@ -656,6 +699,8 @@ public sealed partial class SnipWindow
         }
 
         if (e.Key == Key.C
+            && !e.IsRepeat
+            && !captureRunning
             && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) == 0
             && Keyboard.FocusedElement is not System.Windows.Controls.TextBox
             && _magnifier.HasSampledPixel)
@@ -666,9 +711,13 @@ public sealed partial class SnipWindow
             return;
         }
 
-        if ((Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control
+        if (!captureRunning
+            && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control
             && (Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) == 0)
         {
+            // Undo/redo repeat while held (stepping through history);
+            // copy/save act once. Ctrl+Shift+C/S are not copy/save —
+            // Shift only has meaning on the redo chord.
             if (e.Key == Key.Z && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             {
                 // Refused while an annotation drag is in flight (the
@@ -690,7 +739,9 @@ public sealed partial class SnipWindow
 
                 e.Handled = true;
             }
-            else if (e.Key == Key.C)
+            else if (e.Key == Key.C
+                && !e.IsRepeat
+                && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             {
                 SafeFireAndForget.Run(
                     () => DoCopyAsync(),
@@ -698,7 +749,9 @@ public sealed partial class SnipWindow
                     typeof(SnipWindow));
                 e.Handled = true;
             }
-            else if (e.Key == Key.S)
+            else if (e.Key == Key.S
+                && !e.IsRepeat
+                && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             {
                 SafeFireAndForget.Run(
                     () => DoSaveAsync(),
@@ -743,6 +796,22 @@ public sealed partial class SnipWindow
             || _gifSession != null)
         {
             return false;
+        }
+
+        // Only stepping shortcuts repeat while held. Everything else
+        // acts once per press: holding O/Q/T/P relaunched OCR/QR/
+        // translate/pin, holding G/Shift+R toggled scroll/GIF capture,
+        // holding ?/F1 flickered help, holding 0 cycled the mosaic
+        // effect, and holding Shift+T flipped the text background at
+        // key-repeat rate.
+        if (e.IsRepeat
+            && shortcut.Kind is not (EditorShortcutKind.FontSizeSmaller
+                or EditorShortcutKind.FontSizeLarger
+                or EditorShortcutKind.StrokeWidthPrevious
+                or EditorShortcutKind.StrokeWidthNext))
+        {
+            e.Handled = true;
+            return true;
         }
 
         switch (shortcut.Kind)
