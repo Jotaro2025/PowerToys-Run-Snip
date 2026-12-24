@@ -8,7 +8,11 @@ on:
     paths:
       - "installer/**"
       - "build/build-installer.ps1"
+      - "build/PowerToysRefs/**"
       - "scripts/pack-release.ps1"
+      - "StyleCop.json"
+      - "GlobalSuppressions.cs"
+      - ".editorconfig"
       - "Community.PowerToys.Run.Plugin.Snip/**"
       - "Community.PowerToys.Run.Plugin.Snip.UnitTests/**"
       - ".github/workflows/installer.yml"
@@ -28,18 +32,18 @@ jobs:
       INNO_VERSION: "6.7.1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
 
       - name: Cache NuGet
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
           restore-keys: |
             ${{ runner.os }}-nuget-
 
@@ -57,6 +61,7 @@ jobs:
           dotnet test Community.PowerToys.Run.Plugin.Snip.UnitTests/Community.PowerToys.Run.Plugin.Snip.UnitTests.csproj
           -c Release
           -warnaserror
+          -p:RestoreLockedMode=true
           -p:TreatWarningsAsErrors=true
           -p:EnforceCodeStyleInBuild=true
           -p:EnableWindowsTargeting=true
@@ -66,7 +71,7 @@ jobs:
 
       - name: Upload release test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-test-results
           path: TestResults/*.trx
@@ -94,7 +99,7 @@ jobs:
           }
           "iscc=$iscc" >> $env:GITHUB_OUTPUT
 
-      - name: Build installers (x64 + arm64, slim + full)
+      - name: Build installers (x64 + arm64)
         shell: pwsh
         run: ./build/build-installer.ps1 -PowerToysInstallDir "${{ env.PT_REFS }}" -IsccPath "${{ steps.inno.outputs.iscc }}"
 
@@ -104,7 +109,7 @@ jobs:
         run: ./scripts/pack-release.ps1 -PowerToysInstallDir "${{ env.PT_REFS }}" -Configuration Release
 
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Snip-Installers-${{ github.sha }}
           path: artifacts/installer/Snip-Setup-*.exe
@@ -112,7 +117,7 @@ jobs:
           retention-days: 30
 
       - name: Upload zips
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Snip-Zips-${{ github.sha }}
           path: artifacts/Snip-*.zip
@@ -125,24 +130,42 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Snip-Installers-${{ github.sha }}
           path: dist
 
       - name: Download zips
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Snip-Zips-${{ github.sha }}
           path: dist
 
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          LC_ALL=C sha256sum Snip-Setup-*.exe Snip-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/Snip-Setup-*.exe
+            dist/Snip-*.zip
+
       - name: Attach to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: |
             dist/Snip-Setup-*.exe
             dist/Snip-*.zip
+            dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           generate_release_notes: true
