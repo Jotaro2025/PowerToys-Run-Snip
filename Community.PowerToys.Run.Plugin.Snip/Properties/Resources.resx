@@ -1273,4 +1273,16 @@ Tab / Arrow keys — Move between toolbar buttons; Enter / Space activates
   <data name="settings_section_gif" xml:space="preserve">
     <value>GIF recording</value>
   </data>
+  <data name="tip_more_capture" xml:space="preserve">
+    <value>More capture &amp; tools</value>
+  </data>
+  <data name="mosaic_short_pixelate" xml:space="preserve">
+    <value>Pixelate</value>
+  </data>
+  <data name="mosaic_short_blur" xml:space="preserve">
+    <value>Blur</value>
+  </data>
+  <data name="mosaic_short_redact" xml:space="preserve">
+    <value>Solid</value>
+  </data>
 </root>

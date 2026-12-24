@@ -476,6 +476,10 @@ public sealed partial class SnipWindow
         Cursor = id == ToolIds.Select
             ? Cursors.Arrow
             : Cursors.Cross;
+        if (_toolbar.Visibility == Visibility.Visible)
+        {
+            PositionToolbar();
+        }
     }
 
     private void OnKeyDown(object sender, KeyEventArgs e)

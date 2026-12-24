@@ -2907,5 +2907,41 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to More capture &amp; tools.
+        /// </summary>
+        public static string tip_more_capture {
+            get {
+                return ResourceManager.GetString("tip_more_capture", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Pixelate.
+        /// </summary>
+        public static string mosaic_short_pixelate {
+            get {
+                return ResourceManager.GetString("mosaic_short_pixelate", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Blur.
+        /// </summary>
+        public static string mosaic_short_blur {
+            get {
+                return ResourceManager.GetString("mosaic_short_blur", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Solid.
+        /// </summary>
+        public static string mosaic_short_redact {
+            get {
+                return ResourceManager.GetString("mosaic_short_redact", resourceCulture);
+            }
+        }
+
     }
 }

@@ -53,4 +53,8 @@ public static class ToolIcons
     public const string ScrollCaptureUp =
         "M7,7 L17,7 L17,20 L7,20 Z M7,11 L17,11 M7,14 L17,14 M7,17 L15,17 " +
         "M5,5 L19,5 M12,7 L12,2 M8,5 L12,2 L16,5";
+
+    // Overflow / more capture menu (three horizontal dots).
+    public const string MoreHorizontal =
+        "M5,12 A1.5,1.5 0 1 0 5.01,12 M12,12 A1.5,1.5 0 1 0 12.01,12 M19,12 A1.5,1.5 0 1 0 19.01,12";
 }

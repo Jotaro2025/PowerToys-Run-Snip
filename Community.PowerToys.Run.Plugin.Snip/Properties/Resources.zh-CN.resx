@@ -1273,4 +1273,16 @@ Tab / 方向键 — 在工具栏按钮间移动；Enter / 空格激活
   <data name="settings_section_gif" xml:space="preserve">
     <value>GIF 录制</value>
   </data>
+  <data name="tip_more_capture" xml:space="preserve">
+    <value>更多捕获与工具</value>
+  </data>
+  <data name="mosaic_short_pixelate" xml:space="preserve">
+    <value>像素化</value>
+  </data>
+  <data name="mosaic_short_blur" xml:space="preserve">
+    <value>高斯模糊</value>
+  </data>
+  <data name="mosaic_short_redact" xml:space="preserve">
+    <value>纯色涂抹</value>
+  </data>
 </root>

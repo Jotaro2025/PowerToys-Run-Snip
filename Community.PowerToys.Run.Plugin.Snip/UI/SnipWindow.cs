@@ -416,7 +416,9 @@ public sealed partial class SnipWindow : Window
         };
         _selectionSizeLabel = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(210, 22, 24, 28)),
+            Background = new SolidColorBrush(Color.FromArgb(232, 26, 26, 30)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 3, 8, 3),
             IsHitTestVisible = false,
@@ -614,10 +616,10 @@ public sealed partial class SnipWindow : Window
         if (showSelection)
         {
             x = Math.Clamp(_selection.X, 0, Math.Max(0, _logicalSize.Width - size.Width));
-            y = _selection.Y - size.Height - 6;
+            y = _selection.Y - size.Height - 12;
             if (y < 0)
             {
-                y = Math.Min(_selection.Bottom + 6, Math.Max(0, _logicalSize.Height - size.Height));
+                y = Math.Min(_selection.Bottom + 12, Math.Max(0, _logicalSize.Height - size.Height));
             }
         }
         else

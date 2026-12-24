@@ -8,6 +8,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -19,11 +20,21 @@ using Community.PowerToys.Run.Plugin.Snip.Services;
 namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 /// <summary>
-/// Floating annotation toolbar with grouped tools, color/width pickers, and actions.
+/// Compact Fluent 2 floating annotation toolbar (Option 2): 6 primary
+/// annotation slots with grouped popovers, compact smart/capture controls
+/// with an overflow menu, right-anchored Confirm action, and a contextual
+/// secondary attribute bar that collapses when the Select tool is active.
 /// </summary>
 public sealed class SnipToolbar : Border
 {
-    private static readonly Color Accent = Color.FromRgb(72, 210, 110);
+    private static readonly Color Accent = Color.FromRgb(76, 194, 255);
+    private static readonly Color BarBackground = Color.FromArgb(242, 30, 30, 34);
+    private static readonly Color BarBorder = Color.FromArgb(38, 255, 255, 255);
+    private static readonly Color SeparatorColor = Color.FromArgb(36, 255, 255, 255);
+    private static readonly Color TextPrimary = Color.FromRgb(230, 230, 235);
+    private static readonly Color TextMuted = Color.FromRgb(185, 185, 192);
+    private static readonly Color ActiveFill = Color.FromArgb(52, 76, 194, 255);
+    private static readonly Color ActiveBorder = Color.FromArgb(175, 76, 194, 255);
 
     private static readonly Color[] Palette =
     {
@@ -36,16 +47,18 @@ public sealed class SnipToolbar : Border
         Color.FromRgb(0, 0, 0),
     };
 
-    private readonly Dictionary<string, ToolbarButton> _toolButtons = new();
+    private readonly ToolbarButton _selectButton;
+    private readonly ToolbarButton _shapeSlot;
+    private readonly ToolbarButton _arrowButton;
+    private readonly ToolbarButton _penSlot;
+    private readonly ToolbarButton _textButton;
+    private readonly ToolbarButton _markSlot;
+    private readonly ToolbarButton _moreCaptureButton;
     private readonly ToolbarButton _undoButton;
     private readonly ToolbarButton _redoButton;
-    private readonly Dictionary<Color, ToolbarChip> _colorChips = new();
-    private readonly Dictionary<double, ToolbarChip> _widthChips = new();
-    private readonly List<double> _widthPresets = [2, 3, 5, 8];
-    private readonly List<UIElement> _hiddenDuringScroll = new();
     private readonly ToolbarButton? _scrollButton;
-    private readonly ToolbarButton? _recordButton;
     private readonly ToolbarButton? _scrollUpButton;
+    private readonly ToolbarButton? _recordButton;
     private readonly ToolbarButton _cancelButton;
     private readonly ToolbarButton _confirmButton;
     private readonly ToolbarButton? _saveButton;
@@ -53,16 +66,40 @@ public sealed class SnipToolbar : Border
     private readonly ToolbarChip _aspectChip;
     private readonly TextBlock _aspectChipText;
     private readonly WrapPanel _root;
-    private StackPanel _colorPanel = null!;
+    private readonly Border _primaryBar;
+    private readonly Border _secondaryBar;
+    private readonly StackPanel _colorPanel;
+    private readonly StackPanel _mosaicModePanel;
+    private readonly StackPanel _widthPanel;
+    private readonly StackPanel _fontPanel;
+    private readonly Border _secondarySep;
+    private readonly Dictionary<Color, ToolbarChip> _colorChips = new();
+    private readonly Dictionary<double, ToolbarChip> _widthChips = new();
+    private readonly Dictionary<MosaicEffectKind, ToolbarChip> _mosaicChips = new();
+    private readonly List<double> _widthPresets = [2, 3, 5, 8];
+    private readonly List<UIElement> _hiddenDuringScroll = new();
+    private readonly List<Popup> _popovers = new();
+    private readonly Popup _shapePopup;
+    private readonly Popup _penPopup;
+    private readonly Popup _markPopup;
+    private readonly Popup _moreCapturePopup;
+    private readonly Dictionary<string, Border> _popupItemBorders = new();
+
     private ToolbarChip _customColorChip = null!;
     private Brush _customColorChipBackground = null!;
     private ToolbarChip _textBackgroundChip = null!;
     private TextBlock _textBackgroundChipText = null!;
     private List<Color> _recentColors = new();
+    private string _lastShapeTool = ToolIds.Rect;
+    private string _lastPenTool = ToolIds.Pen;
+    private string _lastMarkTool = ToolIds.Step;
     private string _tipCancelDefault = string.Empty;
     private string _tipDoneDefault = string.Empty;
     private string _tipSaveDefault = string.Empty;
+    private bool _scrollActive;
     private bool _scrollTilesPending;
+    private bool _gifRecording;
+    private bool _gifSaving;
     private Size _lastConstrainedViewport;
 
     public SnipToolbar(EditRequest request)
@@ -76,92 +113,94 @@ public sealed class SnipToolbar : Border
         _recentColors = new List<Color>(request.RecentColors);
         TextBackgroundEnabled = request.TextBackgroundEnabled;
 
-        Background = new SolidColorBrush(Color.FromArgb(248, 26, 26, 29));
-        CornerRadius = new CornerRadius(12);
-        Padding = new Thickness(8, 6, 8, 6);
-        BorderBrush = new SolidColorBrush(Color.FromArgb(40, 200, 200, 210));
-        BorderThickness = new Thickness(0.5);
+        SyncLastGroupTool(ActiveTool);
 
-        // WrapPanel (not a single-row StackPanel): the full toolbar is
-        // ~1100 DIP wide, wider than a small / high-DPI-scaled monitor.
-        // ConstrainToViewport caps the width so groups wrap to extra rows
-        // instead of running off-screen with Confirm/Cancel unreachable.
-        var root = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        _root = root;
-        Child = root;
+        Background = Brushes.Transparent;
+        BorderThickness = new Thickness(0);
+        Padding = new Thickness(0);
 
-        var toolGroup = CreateGroup(out var tools);
-        AddTool(tools, ToolIds.Select, ToolIcons.Select, Properties.Resources.tip_select);
-        AddTool(tools, ToolIds.Rect, ToolIcons.Rect, Properties.Resources.tip_rect);
-        AddTool(tools, ToolIds.Ellipse, ToolIcons.Ellipse, Properties.Resources.tip_ellipse);
-        AddTool(tools, ToolIds.Arrow, ToolIcons.Arrow, Properties.Resources.tip_arrow);
-        AddTool(tools, ToolIds.Line, ToolIcons.Line, Properties.Resources.tip_line);
-        AddTool(tools, ToolIds.Pen, ToolIcons.Pen, Properties.Resources.tip_pen);
-        AddTool(tools, ToolIds.Text, ToolIcons.Text, Properties.Resources.tip_text);
-        AddTool(tools, ToolIds.Highlight, ToolIcons.Highlight, Properties.Resources.tip_highlight);
-        AddTool(tools, ToolIds.Step, ToolIcons.Step, Properties.Resources.tip_step);
-        AddTool(tools, ToolIds.Mosaic, ToolIcons.Mosaic, Properties.Resources.tip_mosaic);
-        root.Children.Add(toolGroup);
-        _hiddenDuringScroll.Add(toolGroup);
+        var layoutRoot = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        Child = layoutRoot;
+
+        // Primary bar (~620px): 3 flat groups separated by subtle vertical hairlines.
+        _root = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _primaryBar = new Border
+        {
+            Background = new SolidColorBrush(BarBackground),
+            BorderBrush = new SolidColorBrush(BarBorder),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(7, 5, 7, 5),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = _root,
+        };
+        layoutRoot.Children.Add(_primaryBar);
+
+        // --- Group 1: 6 primary annotation slots (covers all 10 tools) ---
+        var toolRow = CreateInlineRow();
+        _selectButton = AddToolIcon(toolRow, ToolIcons.Select, Properties.Resources.tip_select, true);
+        _selectButton.Click += (sender, e) => SetActiveTool(ToolIds.Select);
+
+        _shapeSlot = AddToolIcon(toolRow, ToolIconFor(_lastShapeTool), ToolTipFor(_lastShapeTool), true);
+        _shapeSlot.HasDropdown = true;
+        _shapePopup = BuildToolPopup(
+            _shapeSlot,
+            [
+                (ToolIds.Rect, ToolIcons.Rect, Properties.Resources.tip_rect),
+                (ToolIds.Ellipse, ToolIcons.Ellipse, Properties.Resources.tip_ellipse),
+                (ToolIds.Line, ToolIcons.Line, Properties.Resources.tip_line),
+            ]);
+        _shapeSlot.Click += (sender, e) => HandleGroupSlotClick(_shapePopup, IsShapeTool(ActiveTool), _lastShapeTool);
+
+        _arrowButton = AddToolIcon(toolRow, ToolIcons.Arrow, Properties.Resources.tip_arrow, true);
+        _arrowButton.Click += (sender, e) => SetActiveTool(ToolIds.Arrow);
+
+        _penSlot = AddToolIcon(toolRow, ToolIconFor(_lastPenTool), ToolTipFor(_lastPenTool), true);
+        _penSlot.HasDropdown = true;
+        _penPopup = BuildToolPopup(
+            _penSlot,
+            [
+                (ToolIds.Pen, ToolIcons.Pen, Properties.Resources.tip_pen),
+                (ToolIds.Highlight, ToolIcons.Highlight, Properties.Resources.tip_highlight),
+            ]);
+        _penSlot.Click += (sender, e) => HandleGroupSlotClick(_penPopup, IsPenTool(ActiveTool), _lastPenTool);
+
+        _textButton = AddToolIcon(toolRow, ToolIcons.Text, Properties.Resources.tip_text, true);
+        _textButton.Click += (sender, e) => SetActiveTool(ToolIds.Text);
+
+        _markSlot = AddToolIcon(toolRow, ToolIconFor(_lastMarkTool), ToolTipFor(_lastMarkTool), true);
+        _markSlot.HasDropdown = true;
+        _markPopup = BuildToolPopup(
+            _markSlot,
+            [
+                (ToolIds.Step, ToolIcons.Step, Properties.Resources.tip_step),
+                (ToolIds.Mosaic, ToolIcons.Mosaic, ToolTipFor(ToolIds.Mosaic)),
+            ]);
+        _markSlot.Click += (sender, e) => HandleGroupSlotClick(_markPopup, IsMarkTool(ActiveTool), _lastMarkTool);
+
+        _root.Children.Add(toolRow);
+        _hiddenDuringScroll.Add(toolRow);
 
         var sepTools = Separator();
-        root.Children.Add(sepTools);
+        _root.Children.Add(sepTools);
         _hiddenDuringScroll.Add(sepTools);
 
-        var colorGroup = CreateGroup(out var colors);
-        _colorPanel = colors;
-        RebuildColorChips();
-        root.Children.Add(colorGroup);
-        _hiddenDuringScroll.Add(colorGroup);
+        // --- Group 2: Smart & Capture ---
+        var smartRow = CreateInlineRow();
 
-        var sepColors = Separator();
-        root.Children.Add(sepColors);
-        _hiddenDuringScroll.Add(sepColors);
-
-        var widthGroup = CreateGroup(out var widths);
-        AddWidthChips(widths);
-        root.Children.Add(widthGroup);
-        _hiddenDuringScroll.Add(widthGroup);
-
-        var sepWidths = Separator();
-        root.Children.Add(sepWidths);
-        _hiddenDuringScroll.Add(sepWidths);
-
-        // Text font size: A- / value / A+ stepping through the presets.
-        // The size is captured onto each text annotation (and restyles a
-        // selected one), so editor and export agree. Ctrl+= / Ctrl+- do
-        // the same from the keyboard, including while typing.
-        var fontGroup = CreateGroup(out var fontPanel);
-        var fontSmaller = AddIcon(fontPanel, ToolIcons.Minus, Properties.Resources.tip_font_smaller);
-        fontSmaller.Click += (sender, e) => FontSizeStepClicked?.Invoke(this, -1);
-        _fontSizeText = new TextBlock
-        {
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(210, 210, 214)),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(2, 0, 2, 0),
-            MinWidth = 34,
-            TextAlignment = TextAlignment.Center,
-        };
-        fontPanel.Children.Add(_fontSizeText);
-        var fontLarger = AddIcon(fontPanel, ToolIcons.Plus, Properties.Resources.tip_font_larger);
-        fontLarger.Click += (sender, e) => FontSizeStepClicked?.Invoke(this, 1);
-        root.Children.Add(fontGroup);
-        _hiddenDuringScroll.Add(fontGroup);
-
-        var sepFont = Separator();
-        root.Children.Add(sepFont);
-        _hiddenDuringScroll.Add(sepFont);
-
-        // Aspect-ratio lock chip: click (or Enter/Space when focused)
-        // cycles Free / 16:9 / 4:3 / 1:1 / custom. Text (not an icon)
-        // so the current ratio is readable at a glance.
         _aspectChipText = new TextBlock
         {
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(210, 210, 214)),
+            Foreground = new SolidColorBrush(TextPrimary),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
@@ -169,100 +208,54 @@ public sealed class SnipToolbar : Border
         _aspectChip = new ToolbarChip
         {
             MinWidth = 40,
-            Height = 28,
+            Height = 26,
             CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(1, 0, 1, 0),
+            Margin = new Thickness(1, 0, 2, 0),
             Padding = new Thickness(6, 0, 6, 0),
             Child = _aspectChipText,
-
-            // A cycle button, not a toggle: its name already carries
-            // the current ratio, and a Toggle pattern would announce
-            // a misleading on/off state (and Toggle() would cycle).
             IsToggle = false,
         };
         _aspectChip.Click += (sender, e) =>
             SetAspectRatio(SelectionGeometry.Next(AspectRatio));
-
-        // Right-click (or Shift+Enter when focused, for keyboard users)
-        // enters a custom width:height instead of cycling.
         _aspectChip.SecondaryClick += (sender, e) => PromptCustomAspectRatio();
         _aspectChip.MouseRightButtonDown += (sender, e) =>
         {
             PromptCustomAspectRatio();
             e.Handled = true;
         };
-        var aspectGroup = CreateGroup(out var aspectPanel);
-        aspectPanel.Children.Add(_aspectChip);
-        root.Children.Add(aspectGroup);
-        _hiddenDuringScroll.Add(aspectGroup);
+        smartRow.Children.Add(_aspectChip);
+        _hiddenDuringScroll.Add(_aspectChip);
 
-        var sepAspect = Separator();
-        root.Children.Add(sepAspect);
-        _hiddenDuringScroll.Add(sepAspect);
-
-        var actionGroup = CreateGroup(out var actions);
-        _undoButton = AddIcon(actions, ToolIcons.Undo, Properties.Resources.tip_undo);
-        _undoButton.IsEnabled = false;
-        _undoButton.Opacity = 0.38;
-        _undoButton.Click += (sender, e) => UndoClicked?.Invoke(this, EventArgs.Empty);
-        _hiddenDuringScroll.Add(_undoButton);
-
-        _redoButton = AddIcon(actions, ToolIcons.Redo, Properties.Resources.tip_redo);
-        _redoButton.IsEnabled = false;
-        _redoButton.Opacity = 0.38;
-        _redoButton.Click += (sender, e) => RedoClicked?.Invoke(this, EventArgs.Empty);
-        _hiddenDuringScroll.Add(_redoButton);
-
-        var ocrBtn = AddIcon(actions, ToolIcons.Ocr, Properties.Resources.tip_ocr);
+        var ocrBtn = AddToolIcon(smartRow, ToolIcons.Ocr, Properties.Resources.tip_ocr, false);
         ocrBtn.Click += (sender, e) => ExtractTextClicked?.Invoke(this, EventArgs.Empty);
         _hiddenDuringScroll.Add(ocrBtn);
-        var qrBtn = AddIcon(actions, ToolIcons.QrCode, Properties.Resources.toolbar_scan_qr);
-        qrBtn.Click += (sender, e) => ScanQrClicked?.Invoke(this, EventArgs.Empty);
-        _hiddenDuringScroll.Add(qrBtn);
-        var trBtn = AddIcon(actions, ToolIcons.Translate, Properties.Resources.tip_translate);
+
+        var trBtn = AddToolIcon(smartRow, ToolIcons.Translate, Properties.Resources.tip_translate, false);
         trBtn.Click += (sender, e) => TranslateImageClicked?.Invoke(this, EventArgs.Empty);
         _hiddenDuringScroll.Add(trBtn);
-        var pinBtn = AddIcon(actions, ToolIcons.Pin, Properties.Resources.tip_pin);
+
+        var pinBtn = AddToolIcon(smartRow, ToolIcons.Pin, Properties.Resources.tip_pin, false);
         pinBtn.Click += (sender, e) => PinClicked?.Invoke(this, EventArgs.Empty);
         _hiddenDuringScroll.Add(pinBtn);
-        var helpBtn = AddIcon(actions, ToolIcons.Help, Properties.Resources.tip_help);
-        helpBtn.Click += (sender, e) => HelpClicked?.Invoke(this, EventArgs.Empty);
-        _hiddenDuringScroll.Add(helpBtn);
 
-        _tipSaveDefault = Properties.Resources.tip_save;
-        if (ShowSaveButton)
-        {
-            _saveButton = AddIcon(actions, ToolIcons.Save, _tipSaveDefault);
-            _saveButton.Click += (sender, e) => SaveClicked?.Invoke(this, EventArgs.Empty);
-        }
-        else
-        {
-            _saveButton = null;
-        }
+        _moreCaptureButton = AddToolIcon(smartRow, ToolIcons.MoreHorizontal, Properties.Resources.tip_more_capture, false);
+        _moreCaptureButton.HasDropdown = true;
+        _moreCapturePopup = BuildMoreCapturePopup(_moreCaptureButton);
+        _moreCaptureButton.Click += (sender, e) => TogglePopup(_moreCapturePopup);
+        smartRow.Children.Remove(_moreCaptureButton);
+        smartRow.Children.Add(_moreCaptureButton);
+        _hiddenDuringScroll.Add(_moreCaptureButton);
 
-        _tipCancelDefault = Properties.Resources.tip_cancel;
-        _cancelButton = AddIcon(actions, ToolIcons.Cancel, _tipCancelDefault);
-        _cancelButton.Click += (sender, e) => CancelClicked?.Invoke(this, EventArgs.Empty);
-
-        _tipDoneDefault = Properties.Resources.tip_done;
-        _confirmButton = AddIcon(actions, ToolIcons.Done, _tipDoneDefault);
-        _confirmButton.IsAccent = true;
-        _confirmButton.Click += (sender, e) => ConfirmClicked?.Invoke(this, EventArgs.Empty);
-        root.Children.Add(actionGroup);
-
+        // Active-session stop buttons surface inline only while scrolling/recording.
         if (EnableScrollCapture)
         {
-            var sepScroll = Separator();
-            root.Children.Add(sepScroll);
-
-            var scrollGroup = CreateGroup(out var scrollActions);
-            _scrollButton = AddIcon(scrollActions, ToolIcons.ScrollCapture, Properties.Resources.tip_scroll);
-            _scrollButton.IsToggle = true;
+            _scrollButton = AddToolIcon(smartRow, ToolIcons.ScrollCapture, Properties.Resources.tip_scroll, true);
+            _scrollButton.Visibility = Visibility.Collapsed;
             _scrollButton.Click += (sender, e) => ScrollCaptureClicked?.Invoke(this, EventArgs.Empty);
-            _scrollUpButton = AddIcon(scrollActions, ToolIcons.ScrollCaptureUp, Properties.Resources.tip_scroll_up);
-            _scrollUpButton.IsToggle = true;
+
+            _scrollUpButton = AddToolIcon(smartRow, ToolIcons.ScrollCaptureUp, Properties.Resources.tip_scroll_up, true);
+            _scrollUpButton.Visibility = Visibility.Collapsed;
             _scrollUpButton.Click += (sender, e) => ScrollUpCaptureClicked?.Invoke(this, EventArgs.Empty);
-            root.Children.Add(scrollGroup);
         }
         else
         {
@@ -272,22 +265,115 @@ public sealed class SnipToolbar : Border
 
         if (request.EnableGifRecording)
         {
-            var recordGroup = CreateGroup(out var recordActions);
-            _recordButton = AddIcon(recordActions, ToolIcons.Record, Properties.Resources.tip_record_gif);
-            _recordButton.IsToggle = true;
+            _recordButton = AddToolIcon(smartRow, ToolIcons.Record, Properties.Resources.tip_record_gif, true);
+            _recordButton.Visibility = Visibility.Collapsed;
             _recordButton.Click += (sender, e) => RecordGifClicked?.Invoke(this, EventArgs.Empty);
-            root.Children.Add(recordGroup);
         }
         else
         {
             _recordButton = null;
         }
 
+        _root.Children.Add(smartRow);
+
+        var sepActions = Separator();
+        _root.Children.Add(sepActions);
+
+        // --- Group 3: History & Terminal Actions (Confirm always far right) ---
+        var actionRow = CreateInlineRow();
+
+        _undoButton = AddToolIcon(actionRow, ToolIcons.Undo, Properties.Resources.tip_undo, false);
+        _undoButton.IsEnabled = false;
+        _undoButton.Opacity = 0.38;
+        _undoButton.Click += (sender, e) => UndoClicked?.Invoke(this, EventArgs.Empty);
+        _hiddenDuringScroll.Add(_undoButton);
+
+        _redoButton = AddToolIcon(actionRow, ToolIcons.Redo, Properties.Resources.tip_redo, false);
+        _redoButton.IsEnabled = false;
+        _redoButton.Opacity = 0.38;
+        _redoButton.Click += (sender, e) => RedoClicked?.Invoke(this, EventArgs.Empty);
+        _hiddenDuringScroll.Add(_redoButton);
+
+        _tipSaveDefault = Properties.Resources.tip_save;
+        if (ShowSaveButton)
+        {
+            _saveButton = AddToolIcon(actionRow, ToolIcons.Save, _tipSaveDefault, false);
+            _saveButton.Click += (sender, e) => SaveClicked?.Invoke(this, EventArgs.Empty);
+        }
+        else
+        {
+            _saveButton = null;
+        }
+
+        _tipCancelDefault = Properties.Resources.tip_cancel;
+        _cancelButton = AddToolIcon(actionRow, ToolIcons.Cancel, _tipCancelDefault, false);
+        _cancelButton.Click += (sender, e) => CancelClicked?.Invoke(this, EventArgs.Empty);
+
+        _tipDoneDefault = Properties.Resources.tip_done;
+        _confirmButton = AddToolIcon(actionRow, ToolIcons.Done, _tipDoneDefault, false);
+        _confirmButton.IsAccent = true;
+        _confirmButton.Margin = new Thickness(3, 0, 0, 0);
+        _confirmButton.Click += (sender, e) => ConfirmClicked?.Invoke(this, EventArgs.Empty);
+
+        _root.Children.Add(actionRow);
+
+        // --- Row 2: Contextual secondary attribute bar ---
+        var secondaryRow = CreateInlineRow();
+
+        _colorPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        RebuildColorChips();
+        secondaryRow.Children.Add(_colorPanel);
+
+        _mosaicModePanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        BuildMosaicModeChips(_mosaicModePanel);
+        secondaryRow.Children.Add(_mosaicModePanel);
+
+        _secondarySep = Separator();
+        _secondarySep.Margin = new Thickness(6, 0, 6, 0);
+        secondaryRow.Children.Add(_secondarySep);
+
+        _widthPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        AddWidthChips(_widthPanel);
+        secondaryRow.Children.Add(_widthPanel);
+
+        _fontPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var fontSmaller = AddToolIcon(_fontPanel, ToolIcons.Minus, Properties.Resources.tip_font_smaller, false);
+        fontSmaller.Click += (sender, e) => FontSizeStepClicked?.Invoke(this, -1);
+        _fontSizeText = new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(TextPrimary),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 2, 0),
+            MinWidth = 34,
+            TextAlignment = TextAlignment.Center,
+        };
+        _fontPanel.Children.Add(_fontSizeText);
+        var fontLarger = AddToolIcon(_fontPanel, ToolIcons.Plus, Properties.Resources.tip_font_larger, false);
+        fontLarger.Click += (sender, e) => FontSizeStepClicked?.Invoke(this, 1);
+        secondaryRow.Children.Add(_fontPanel);
+
+        _secondaryBar = new Border
+        {
+            Background = new SolidColorBrush(BarBackground),
+            BorderBrush = new SolidColorBrush(BarBorder),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(0, 6, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = secondaryRow,
+        };
+        layoutRoot.Children.Add(_secondaryBar);
+
         UpdateActiveTool();
         UpdateMosaicToolTip();
+        UpdateMosaicChips();
         UpdateColorChips();
         UpdateWidthChips();
         UpdateAspectChip();
+        UpdateSecondaryBarVisibility();
         SetFontSize(TextFontSizes.Default);
     }
 
@@ -350,6 +436,37 @@ public sealed class SnipToolbar : Border
     /// <summary>Effective lock ratio value; 0 when free.</summary>
     public double AspectRatioValue => SelectionGeometry.Ratio(AspectRatio, CustomAspectRatio);
 
+    public string ActiveTool { get; private set; }
+
+    public bool ShowSaveButton { get; }
+
+    public bool EnableScrollCapture { get; }
+
+    /// <summary>Whether GIF recording is offered (overflow menu + Shift+R).</summary>
+    public bool EnableGifRecording { get; }
+
+    public Color CurrentStroke { get; private set; }
+
+    /// <summary>Whether new text annotations get a rounded background (toolbar chip).</summary>
+    public bool TextBackgroundEnabled { get; private set; }
+
+    public double CurrentStrokeWidth { get; private set; }
+
+    /// <summary>Font size shown between the A- / A+ buttons (display only; the canvas owns the value).</summary>
+    public double CurrentFontSize { get; private set; } = TextFontSizes.Default;
+
+    public MosaicEffectKind CurrentMosaicEffect { get; private set; } = MosaicEffectKind.Pixelate;
+
+    internal Visibility SecondaryBarVisibility => _secondaryBar.Visibility;
+
+    internal Visibility ColorPanelVisibility => _colorPanel.Visibility;
+
+    internal Visibility WidthPanelVisibility => _widthPanel.Visibility;
+
+    internal Visibility FontPanelVisibility => _fontPanel.Visibility;
+
+    internal Visibility MosaicPanelVisibility => _mosaicModePanel.Visibility;
+
     /// <summary>Display label for a mode ("Free" is localized; ratios are not).</summary>
     public static string AspectRatioLabel(AspectRatioMode mode) => mode switch
     {
@@ -395,94 +512,14 @@ public sealed class SnipToolbar : Border
     internal bool IsAspectChipSource(object? source)
         => source is DependencyObject element && IsWithin(element, _aspectChip);
 
-    private static bool IsWithin(DependencyObject element, DependencyObject ancestor)
-    {
-        for (var current = element;
-             current != null;
-             current = VisualTreeHelper.GetParent(current))
-        {
-            if (ReferenceEquals(current, ancestor))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private void PromptCustomAspectRatio()
-    {
-        var owner = Window.GetWindow(this);
-
-        // Anchor the dialog at the chip: CenterOwner on a fullscreen
-        // multi-monitor overlay lands on a bezel or the wrong monitor.
-        Point? anchor = null;
-        if (owner != null)
-        {
-            var chipCenter = _aspectChip.TranslatePoint(
-                new Point(_aspectChip.ActualWidth / 2, _aspectChip.ActualHeight / 2),
-                owner);
-            anchor = new Point(owner.Left + chipCenter.X, owner.Top + chipCenter.Y);
-        }
-
-        var dialog = new CustomAspectRatioDialog(CustomAspectRatioLabel, anchor)
-        {
-            Owner = owner,
-        };
-        if (dialog.ShowDialog() == true)
-        {
-            SetCustomAspectRatio(dialog.Ratio, dialog.RatioLabel);
-        }
-    }
-
-    private void UpdateAspectChip()
-    {
-        string label = CurrentAspectRatioLabel;
-        _aspectChipText.Text = label;
-        _aspectChip.ToolTip = Properties.Resources.tip_aspect_ratio
-            .Replace("{0}", label, StringComparison.Ordinal);
-        AutomationProperties.SetName(_aspectChip, (string)_aspectChip.ToolTip);
-        bool locked = AspectRatio != AspectRatioMode.Free;
-        _aspectChip.IsChecked = locked;
-        _aspectChip.SetChrome(
-            locked
-                ? new SolidColorBrush(Color.FromArgb(52, 72, 210, 110))
-                : Brushes.Transparent,
-            new SolidColorBrush(locked
-                ? Color.FromArgb(160, 72, 210, 110)
-                : Color.FromArgb(48, 255, 255, 255)),
-            new Thickness(1));
-        _aspectChipText.Foreground = new SolidColorBrush(locked
-            ? Color.FromRgb(230, 255, 236)
-            : Color.FromRgb(210, 210, 214));
-    }
-
-    public string ActiveTool { get; private set; }
-
-    public bool ShowSaveButton { get; }
-
-    public bool EnableScrollCapture { get; }
-
-    /// <summary>Whether GIF recording is offered (record button + Shift+R).</summary>
-    public bool EnableGifRecording { get; }
-
-    public Color CurrentStroke { get; private set; }
-
-    /// <summary>Whether new text annotations get a rounded background (toolbar chip).</summary>
-    public bool TextBackgroundEnabled { get; private set; }
-
     /// <summary>Refreshes the recent-color chips (most recent first).</summary>
     public void SetRecentColors(IReadOnlyList<Color> colors)
     {
         _recentColors = new List<Color>(colors);
         RebuildColorChips();
         UpdateColorChips();
+        UpdateSecondaryBarVisibility();
     }
-
-    public double CurrentStrokeWidth { get; private set; }
-
-    /// <summary>Font size shown between the A- / A+ buttons (display only; the canvas owns the value).</summary>
-    public double CurrentFontSize { get; private set; } = TextFontSizes.Default;
 
     /// <summary>Updates the font-size display (canvas is the source of truth).</summary>
     public void SetFontSize(double size)
@@ -520,6 +557,20 @@ public sealed class SnipToolbar : Border
         TextBackgroundToggled?.Invoke(this, TextBackgroundEnabled);
     }
 
+    /// <summary>Sets the mosaic effect mode and notifies listeners.</summary>
+    public void SetMosaicEffect(MosaicEffectKind effect)
+    {
+        if (CurrentMosaicEffect == effect)
+        {
+            return;
+        }
+
+        CurrentMosaicEffect = effect;
+        UpdateMosaicToolTip();
+        UpdateMosaicChips();
+        MosaicEffectChanged?.Invoke(this, effect);
+    }
+
     /// <summary>
     /// Cycles the stroke width through the presets ([ / ] keys), wrapping
     /// at the ends; a non-preset current width steps to the nearest
@@ -532,11 +583,6 @@ public sealed class SnipToolbar : Border
             return;
         }
 
-        // Honor the step magnitude (callers pass ±1 today, but the
-        // parameter promises more); one event for the whole move.
-        // The loop must run the full clamped count: capping it at
-        // 2×presets made CycleStrokeWidth(9) move 8 steps (no net
-        // change) instead of 9 (one preset on).
         steps = Math.Clamp(steps, -16, 16);
         double next = CurrentStrokeWidth;
         int direction = steps > 0 ? 1 : -1;
@@ -577,23 +623,14 @@ public sealed class SnipToolbar : Border
         StrokeWidthChanged?.Invoke(this, next);
     }
 
-    public MosaicEffectKind CurrentMosaicEffect { get; private set; } = MosaicEffectKind.Pixelate;
-
     /// <summary>
     /// Fits the toolbar into <paramref name="viewport"/> (the monitor area
     /// in DIP): groups wrap to additional rows at the viewport width, and
     /// if even the wrapped toolbar is taller than the viewport (or a
     /// single group is wider than it), the whole toolbar scales down.
-    /// Call before measuring/positioning. An invalid viewport resets to
-    /// the natural single-row size.
     /// </summary>
     internal void ConstrainToViewport(Size viewport)
     {
-        // Selection drags call this on every mouse move with the same
-        // viewport and unchanged toolbar content; re-measuring dozens of
-        // buttons per frame is pure waste. Any content change that could
-        // alter the desired size (visibility, text, children) invalidates
-        // measure through WPF layout, which re-arms this path automatically.
         if (viewport == _lastConstrainedViewport && IsMeasureValid)
         {
             return;
@@ -613,9 +650,8 @@ public sealed class SnipToolbar : Border
         double availableWidth = Math.Max(160, viewport.Width - 16);
         double availableHeight = Math.Max(80, viewport.Height - 16);
 
-        // Minus this Border's horizontal padding/border, so the wrapped
-        // toolbar's total width stays inside the available width.
-        _root.MaxWidth = Math.Max(144, availableWidth - 17);
+        // Minus _primaryBar horizontal padding/border, so the wrapped bar stays inside.
+        _root.MaxWidth = Math.Max(144, availableWidth - 16);
         InvalidateMeasure();
         Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double scale = ComputeFitScale(DesiredSize, new Size(availableWidth, availableHeight));
@@ -629,9 +665,7 @@ public sealed class SnipToolbar : Border
 
     /// <summary>
     /// Uniform scale that fits <paramref name="desired"/> inside
-    /// <paramref name="available"/>, never above 1 and never below 0.35
-    /// (below that the buttons stop being usable targets; a slight
-    /// overflow on a postage-stamp viewport beats an unreadable toolbar).
+    /// <paramref name="available"/>, never above 1 and never below 0.35.
     /// </summary>
     internal static double ComputeFitScale(Size desired, Size available)
     {
@@ -656,64 +690,58 @@ public sealed class SnipToolbar : Border
 
     internal void SetGifState(bool recording, bool saving)
     {
+        _gifRecording = recording;
+        _gifSaving = saving;
         if (_recordButton == null)
         {
             return;
         }
 
+        bool showInline = recording || saving;
+        _recordButton.Visibility = showInline ? Visibility.Visible : Visibility.Collapsed;
         _recordButton.IsEnabled = !saving;
         _recordButton.IsAccent = recording;
         _recordButton.IsChecked = recording;
         _recordButton.ToolTip = saving
             ? Properties.Resources.gif_encoding
             : recording ? Properties.Resources.gif_recording_stop : Properties.Resources.tip_record_gif;
+        InvalidateLayoutCache();
     }
 
     public void SetActiveTool(string id)
     {
+        CloseAllPopovers();
         if (ActiveTool == id)
         {
             if (id == ToolIds.Mosaic)
             {
-                CurrentMosaicEffect = CurrentMosaicEffect switch
+                var next = CurrentMosaicEffect switch
                 {
                     MosaicEffectKind.Pixelate => MosaicEffectKind.GaussianBlur,
                     MosaicEffectKind.GaussianBlur => MosaicEffectKind.SolidRedact,
                     _ => MosaicEffectKind.Pixelate,
                 };
-                UpdateMosaicToolTip();
-                MosaicEffectChanged?.Invoke(this, CurrentMosaicEffect);
+                SetMosaicEffect(next);
             }
 
             return;
         }
 
         ActiveTool = id;
+        SyncLastGroupTool(id);
         UpdateActiveTool();
         UpdateMosaicToolTip();
+        UpdateSecondaryBarVisibility();
+        InvalidateLayoutCache();
         ToolChanged?.Invoke(this, id);
     }
 
-    private void UpdateMosaicToolTip()
-    {
-        if (_toolButtons.TryGetValue(ToolIds.Mosaic, out var button))
-        {
-            button.ToolTip = CurrentMosaicEffect switch
-            {
-                MosaicEffectKind.GaussianBlur => Properties.Resources.mosaic_effect_blur,
-                MosaicEffectKind.SolidRedact => Properties.Resources.mosaic_effect_redact,
-                _ => Properties.Resources.mosaic_effect_pixelate,
-            };
-        }
-    }
-
-    /// <summary>Hide annotation tools while scroll capture is running; toggle scroll tip.</summary>
+    /// <summary>Hide annotation tools while scroll capture is running; toggle scroll stop controls.</summary>
     public void SetScrollCaptureActive(bool active, bool scrollUp = false)
     {
-        // Collapsing the group that holds keyboard focus drops focus
-        // nowhere (the next Enter then finishes the capture instead
-        // of activating anything deliberate); park it on the active
-        // scroll button, whose Space stops the capture.
+        CloseAllPopovers();
+        _scrollActive = active;
+
         bool focusWillHide = active
             && Keyboard.FocusedElement is DependencyObject focused
             && _hiddenDuringScroll.Any(hidden => IsWithin(focused, hidden));
@@ -723,17 +751,9 @@ public sealed class SnipToolbar : Border
             c.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        if (focusWillHide)
-        {
-            var target = scrollUp ? _scrollUpButton : _scrollButton;
-            if (target == null || !target.Focus())
-            {
-                _confirmButton.Focus();
-            }
-        }
-
         if (_scrollButton != null)
         {
+            _scrollButton.Visibility = active && !scrollUp ? Visibility.Visible : Visibility.Collapsed;
             _scrollButton.IsActive = active && !scrollUp;
             _scrollButton.ToolTip = active
                 ? Properties.Resources.tip_scroll_stop
@@ -742,10 +762,20 @@ public sealed class SnipToolbar : Border
 
         if (_scrollUpButton != null)
         {
+            _scrollUpButton.Visibility = active && scrollUp ? Visibility.Visible : Visibility.Collapsed;
             _scrollUpButton.IsActive = active && scrollUp;
             _scrollUpButton.ToolTip = active
                 ? Properties.Resources.tip_scroll_stop
                 : Properties.Resources.tip_scroll_up;
+        }
+
+        if (focusWillHide)
+        {
+            var target = scrollUp ? _scrollUpButton : _scrollButton;
+            if (target == null || !target.Focus())
+            {
+                _confirmButton.Focus();
+            }
         }
 
         if (active)
@@ -766,6 +796,9 @@ public sealed class SnipToolbar : Border
                 _saveButton.ToolTip = _tipSaveDefault;
             }
         }
+
+        UpdateSecondaryBarVisibility();
+        InvalidateLayoutCache();
     }
 
     /// <summary>
@@ -794,49 +827,469 @@ public sealed class SnipToolbar : Border
         }
     }
 
-    private static Border CreateGroup(out StackPanel inner)
+    private static bool IsShapeTool(string id)
+        => id is ToolIds.Rect or ToolIds.Ellipse or ToolIds.Line;
+
+    private static bool IsPenTool(string id)
+        => id is ToolIds.Pen or ToolIds.Highlight;
+
+    private static bool IsMarkTool(string id)
+        => id is ToolIds.Step or ToolIds.Mosaic;
+
+    private static bool IsWithin(DependencyObject element, DependencyObject ancestor)
     {
-        inner = new StackPanel { Orientation = Orientation.Horizontal };
-        return new Border
+        for (var current = element;
+             current != null;
+             current = VisualTreeHelper.GetParent(current))
         {
-            Background = new SolidColorBrush(Color.FromArgb(255, 20, 20, 22)),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(3, 2, 3, 2),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(30, 200, 200, 210)),
-            BorderThickness = new Thickness(0.5),
-            Child = inner,
-        };
+            if (ReferenceEquals(current, ancestor))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
+
+    private static StackPanel CreateInlineRow() => new()
+    {
+        Orientation = Orientation.Horizontal,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     private static Border Separator() => new()
     {
         Width = 1,
-        Height = 22,
-        Margin = new Thickness(2, 0, 2, 0),
+        Height = 18,
+        Margin = new Thickness(6, 0, 6, 0),
         VerticalAlignment = VerticalAlignment.Center,
-        Background = new SolidColorBrush(Color.FromArgb(40, 200, 200, 210)),
+        Background = new SolidColorBrush(SeparatorColor),
     };
 
-    private void AddTool(Panel panel, string id, string geom, string tip)
+    private static ToolbarButton AddToolIcon(Panel panel, string geom, string tip, bool isToggle)
     {
-        var b = new ToolbarButton();
-        b.IsToggle = true;
-        b.Geometry = geom;
-        b.ToolTip = tip;
-        b.Margin = new Thickness(1, 0, 1, 0);
-        b.Click += (sender, e) => SetActiveTool(id);
-        _toolButtons[id] = b;
-        panel.Children.Add(b);
-    }
-
-    private ToolbarButton AddIcon(Panel panel, string geom, string tip)
-    {
-        var b = new ToolbarButton();
-        b.Geometry = geom;
-        b.ToolTip = tip;
-        b.Margin = new Thickness(1, 0, 1, 0);
+        var b = new ToolbarButton
+        {
+            IsToggle = isToggle,
+            Geometry = geom,
+            ToolTip = tip,
+            Margin = new Thickness(1, 0, 1, 0),
+        };
         panel.Children.Add(b);
         return b;
+    }
+
+    private static string ToolIconFor(string id) => id switch
+    {
+        ToolIds.Ellipse => ToolIcons.Ellipse,
+        ToolIds.Line => ToolIcons.Line,
+        ToolIds.Highlight => ToolIcons.Highlight,
+        ToolIds.Mosaic => ToolIcons.Mosaic,
+        ToolIds.Step => ToolIcons.Step,
+        ToolIds.Pen => ToolIcons.Pen,
+        _ => ToolIcons.Rect,
+    };
+
+    private string ToolTipFor(string id) => id switch
+    {
+        ToolIds.Ellipse => Properties.Resources.tip_ellipse,
+        ToolIds.Line => Properties.Resources.tip_line,
+        ToolIds.Highlight => Properties.Resources.tip_highlight,
+        ToolIds.Step => Properties.Resources.tip_step,
+        ToolIds.Pen => Properties.Resources.tip_pen,
+        ToolIds.Mosaic => MosaicEffectTip(CurrentMosaicEffect),
+        _ => Properties.Resources.tip_rect,
+    };
+
+    private static string MosaicEffectTip(MosaicEffectKind effect) => effect switch
+    {
+        MosaicEffectKind.GaussianBlur => Properties.Resources.mosaic_effect_blur,
+        MosaicEffectKind.SolidRedact => Properties.Resources.mosaic_effect_redact,
+        _ => Properties.Resources.mosaic_effect_pixelate,
+    };
+
+    private static string MosaicEffectShortLabel(MosaicEffectKind effect) => effect switch
+    {
+        MosaicEffectKind.GaussianBlur => Properties.Resources.mosaic_short_blur,
+        MosaicEffectKind.SolidRedact => Properties.Resources.mosaic_short_redact,
+        _ => Properties.Resources.mosaic_short_pixelate,
+    };
+
+    private void SyncLastGroupTool(string id)
+    {
+        if (IsShapeTool(id))
+        {
+            _lastShapeTool = id;
+        }
+        else if (IsPenTool(id))
+        {
+            _lastPenTool = id;
+        }
+        else if (IsMarkTool(id))
+        {
+            _lastMarkTool = id;
+        }
+    }
+
+    private void InvalidateLayoutCache()
+    {
+        _lastConstrainedViewport = default;
+        InvalidateMeasure();
+    }
+
+    private void HandleGroupSlotClick(Popup popup, bool isGroupActive, string lastToolId)
+    {
+        if (!isGroupActive)
+        {
+            SetActiveTool(lastToolId);
+            TogglePopup(popup);
+        }
+        else
+        {
+            TogglePopup(popup);
+        }
+    }
+
+    private void TogglePopup(Popup target)
+    {
+        bool willOpen = !target.IsOpen;
+        CloseAllPopovers();
+        if (willOpen)
+        {
+            UpdatePopupHighlights();
+            target.IsOpen = true;
+        }
+    }
+
+    private void CloseAllPopovers()
+    {
+        foreach (var popup in _popovers)
+        {
+            popup.IsOpen = false;
+        }
+    }
+
+    private Popup CreateDarkPopup(UIElement target, StackPanel itemsPanel)
+    {
+        var border = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(248, 30, 30, 34)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(4),
+            Child = itemsPanel,
+        };
+        var popup = new Popup
+        {
+            PlacementTarget = target,
+            Placement = PlacementMode.Bottom,
+            VerticalOffset = 6,
+            StaysOpen = false,
+            AllowsTransparency = true,
+            PopupAnimation = PopupAnimation.Fade,
+            Child = border,
+        };
+        _popovers.Add(popup);
+        return popup;
+    }
+
+    private Popup BuildToolPopup(UIElement target, (string Id, string Icon, string Label)[] items)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Vertical, MinWidth = 148 };
+        foreach (var item in items)
+        {
+            var row = CreatePopupMenuItem(item.Icon, item.Label, () => SetActiveTool(item.Id));
+            _popupItemBorders[item.Id] = row;
+            panel.Children.Add(row);
+        }
+
+        return CreateDarkPopup(target, panel);
+    }
+
+    private Popup BuildMoreCapturePopup(UIElement target)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Vertical, MinWidth = 180 };
+        panel.Children.Add(CreatePopupMenuItem(
+            ToolIcons.QrCode,
+            Properties.Resources.toolbar_scan_qr,
+            () =>
+            {
+                CloseAllPopovers();
+                ScanQrClicked?.Invoke(this, EventArgs.Empty);
+            }));
+
+        if (EnableScrollCapture)
+        {
+            panel.Children.Add(CreatePopupMenuItem(
+                ToolIcons.ScrollCapture,
+                Properties.Resources.tip_scroll,
+                () =>
+                {
+                    CloseAllPopovers();
+                    ScrollCaptureClicked?.Invoke(this, EventArgs.Empty);
+                }));
+            panel.Children.Add(CreatePopupMenuItem(
+                ToolIcons.ScrollCaptureUp,
+                Properties.Resources.tip_scroll_up,
+                () =>
+                {
+                    CloseAllPopovers();
+                    ScrollUpCaptureClicked?.Invoke(this, EventArgs.Empty);
+                }));
+        }
+
+        if (EnableGifRecording)
+        {
+            panel.Children.Add(CreatePopupMenuItem(
+                ToolIcons.Record,
+                Properties.Resources.tip_record_gif,
+                () =>
+                {
+                    CloseAllPopovers();
+                    RecordGifClicked?.Invoke(this, EventArgs.Empty);
+                }));
+        }
+
+        panel.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(6, 4, 6, 4),
+            Background = new SolidColorBrush(SeparatorColor),
+        });
+        panel.Children.Add(CreatePopupMenuItem(
+            ToolIcons.Help,
+            Properties.Resources.tip_help,
+            () =>
+            {
+                CloseAllPopovers();
+                HelpClicked?.Invoke(this, EventArgs.Empty);
+            }));
+
+        return CreateDarkPopup(target, panel);
+    }
+
+    private static Border CreatePopupMenuItem(string iconGeom, string label, Action onClick)
+    {
+        var icon = new System.Windows.Shapes.Path
+        {
+            Data = System.Windows.Media.Geometry.Parse(iconGeom),
+            Width = 14,
+            Height = 14,
+            Stretch = Stretch.Uniform,
+            Stroke = new SolidColorBrush(TextPrimary),
+            StrokeThickness = 1.5,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+            IsHitTestVisible = false,
+        };
+        var text = new TextBlock
+        {
+            Text = label,
+            Foreground = new SolidColorBrush(TextPrimary),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(icon);
+        content.Children.Add(text);
+
+        var row = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 6, 10, 6),
+            Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(1),
+            Cursor = Cursors.Hand,
+            Child = content,
+        };
+        row.MouseEnter += (sender, e) =>
+        {
+            if (row.Tag as string != "active")
+            {
+                row.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
+            }
+        };
+        row.MouseLeave += (sender, e) =>
+        {
+            if (row.Tag as string != "active")
+            {
+                row.Background = Brushes.Transparent;
+            }
+        };
+        row.MouseLeftButtonUp += (sender, e) =>
+        {
+            onClick();
+            e.Handled = true;
+        };
+        return row;
+    }
+
+    private void UpdatePopupHighlights()
+    {
+        foreach (var (id, border) in _popupItemBorders)
+        {
+            bool active = id == ActiveTool;
+            border.Tag = active ? "active" : null;
+            border.Background = active ? new SolidColorBrush(ActiveFill) : Brushes.Transparent;
+            border.BorderBrush = active ? new SolidColorBrush(ActiveBorder) : Brushes.Transparent;
+        }
+    }
+
+    private void PromptCustomAspectRatio()
+    {
+        CloseAllPopovers();
+        var owner = Window.GetWindow(this);
+        Point? anchor = null;
+        if (owner != null)
+        {
+            var chipCenter = _aspectChip.TranslatePoint(
+                new Point(_aspectChip.ActualWidth / 2, _aspectChip.ActualHeight / 2),
+                owner);
+            anchor = new Point(owner.Left + chipCenter.X, owner.Top + chipCenter.Y);
+        }
+
+        var dialog = new CustomAspectRatioDialog(CustomAspectRatioLabel, anchor)
+        {
+            Owner = owner,
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            SetCustomAspectRatio(dialog.Ratio, dialog.RatioLabel);
+        }
+    }
+
+    private void UpdateAspectChip()
+    {
+        string label = CurrentAspectRatioLabel;
+        _aspectChipText.Text = label;
+        _aspectChip.ToolTip = Properties.Resources.tip_aspect_ratio
+            .Replace("{0}", label, StringComparison.Ordinal);
+        AutomationProperties.SetName(_aspectChip, (string)_aspectChip.ToolTip);
+        bool locked = AspectRatio != AspectRatioMode.Free;
+        _aspectChip.IsChecked = locked;
+        _aspectChip.SetChrome(
+            locked ? new SolidColorBrush(ActiveFill) : Brushes.Transparent,
+            new SolidColorBrush(locked ? ActiveBorder : Color.FromArgb(48, 255, 255, 255)),
+            new Thickness(1));
+        _aspectChipText.Foreground = new SolidColorBrush(locked
+            ? Color.FromRgb(230, 247, 255)
+            : TextPrimary);
+    }
+
+    private void UpdateMosaicToolTip()
+    {
+        string mosaicTip = MosaicEffectTip(CurrentMosaicEffect);
+        if (_lastMarkTool == ToolIds.Mosaic)
+        {
+            _markSlot.ToolTip = mosaicTip;
+        }
+
+        if (_popupItemBorders.TryGetValue(ToolIds.Mosaic, out var row)
+            && row.Child is StackPanel panel
+            && panel.Children.Count > 1
+            && panel.Children[1] is TextBlock label)
+        {
+            label.Text = mosaicTip;
+        }
+    }
+
+    private void BuildMosaicModeChips(StackPanel panel)
+    {
+        MosaicEffectKind[] kinds =
+        [
+            MosaicEffectKind.Pixelate,
+            MosaicEffectKind.GaussianBlur,
+            MosaicEffectKind.SolidRedact,
+        ];
+        foreach (var kind in kinds)
+        {
+            var text = new TextBlock
+            {
+                Text = MosaicEffectShortLabel(kind),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+            };
+            var chip = new ToolbarChip
+            {
+                Height = 24,
+                CornerRadius = new CornerRadius(6),
+                Margin = new Thickness(1, 0, 1, 0),
+                Padding = new Thickness(8, 0, 8, 0),
+                Child = text,
+                Tag = kind,
+                ToolTip = MosaicEffectTip(kind),
+            };
+            AutomationProperties.SetName(chip, MosaicEffectTip(kind));
+            chip.Click += (sender, e) => SetMosaicEffect(kind);
+            _mosaicChips[kind] = chip;
+            panel.Children.Add(chip);
+        }
+    }
+
+    private void UpdateMosaicChips()
+    {
+        foreach (var (kind, chip) in _mosaicChips)
+        {
+            bool active = kind == CurrentMosaicEffect;
+            chip.IsChecked = active;
+            chip.SetChrome(
+                active ? new SolidColorBrush(ActiveFill) : Brushes.Transparent,
+                new SolidColorBrush(active ? ActiveBorder : Color.FromArgb(40, 255, 255, 255)),
+                new Thickness(1));
+            if (chip.Child is TextBlock text)
+            {
+                text.Foreground = new SolidColorBrush(active
+                    ? Color.FromRgb(230, 247, 255)
+                    : TextMuted);
+            }
+        }
+    }
+
+    private void UpdateSecondaryBarVisibility()
+    {
+        if (_scrollActive || _gifRecording || _gifSaving || ActiveTool == ToolIds.Select)
+        {
+            _secondaryBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _secondaryBar.Visibility = Visibility.Visible;
+        if (ActiveTool == ToolIds.Text)
+        {
+            _colorPanel.Visibility = Visibility.Visible;
+            _textBackgroundChip.Visibility = Visibility.Visible;
+            _mosaicModePanel.Visibility = Visibility.Collapsed;
+            _secondarySep.Visibility = Visibility.Visible;
+            _widthPanel.Visibility = Visibility.Collapsed;
+            _fontPanel.Visibility = Visibility.Visible;
+        }
+        else if (ActiveTool == ToolIds.Mosaic)
+        {
+            _colorPanel.Visibility = Visibility.Collapsed;
+            _textBackgroundChip.Visibility = Visibility.Collapsed;
+            _mosaicModePanel.Visibility = Visibility.Visible;
+            _secondarySep.Visibility = Visibility.Visible;
+            _widthPanel.Visibility = Visibility.Visible;
+            _fontPanel.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            _colorPanel.Visibility = Visibility.Visible;
+            _textBackgroundChip.Visibility = Visibility.Collapsed;
+            _mosaicModePanel.Visibility = Visibility.Collapsed;
+            _secondarySep.Visibility = Visibility.Visible;
+            _widthPanel.Visibility = Visibility.Visible;
+            _fontPanel.Visibility = Visibility.Collapsed;
+        }
     }
 
     /// <summary>
@@ -845,11 +1298,6 @@ public sealed class SnipToolbar : Border
     /// </summary>
     private void RebuildColorChips()
     {
-        // Rebuilding drops the focused chip from the tree (recent-color
-        // refresh after picking a custom color); remember which chip
-        // had focus so it can be restored to its replacement — always
-        // landing on the custom-color chip yanked keyboard users away
-        // from the color/background chip they were actually on.
         var focusedChip = _colorPanel.Children
             .OfType<ToolbarChip>()
             .FirstOrDefault(chip => chip.IsKeyboardFocused);
@@ -887,8 +1335,6 @@ public sealed class SnipToolbar : Border
             CornerRadius = new CornerRadius(9),
             Margin = new Thickness(3, 0, 1, 0),
             ToolTip = Properties.Resources.tip_custom_color,
-
-            // Opens the picker; not an on/off state (see aspect chip).
             IsToggle = false,
             Child = new TextBlock
             {
@@ -985,6 +1431,7 @@ public sealed class SnipToolbar : Border
 
     private void OpenColorPicker()
     {
+        CloseAllPopovers();
         var picker = new ColorPickerWindow(CurrentStroke, _recentColors, Palette)
         {
             Owner = Window.GetWindow(this),
@@ -1007,16 +1454,12 @@ public sealed class SnipToolbar : Border
 
         _textBackgroundChip.IsChecked = TextBackgroundEnabled;
         _textBackgroundChip.SetChrome(
-            TextBackgroundEnabled
-                ? new SolidColorBrush(Color.FromArgb(200, 30, 30, 34))
-                : Brushes.Transparent,
-            new SolidColorBrush(TextBackgroundEnabled
-                ? Color.FromArgb(200, 72, 210, 110)
-                : Color.FromArgb(48, 255, 255, 255)),
+            TextBackgroundEnabled ? new SolidColorBrush(ActiveFill) : Brushes.Transparent,
+            new SolidColorBrush(TextBackgroundEnabled ? ActiveBorder : Color.FromArgb(48, 255, 255, 255)),
             new Thickness(1));
         _textBackgroundChipText.Foreground = new SolidColorBrush(TextBackgroundEnabled
-            ? Colors.White
-            : Color.FromRgb(170, 170, 176));
+            ? Color.FromRgb(230, 247, 255)
+            : TextMuted);
     }
 
     private void AddWidthChips(StackPanel row)
@@ -1073,10 +1516,20 @@ public sealed class SnipToolbar : Border
 
     private void UpdateActiveTool()
     {
-        foreach (var (k, b) in _toolButtons)
-        {
-            b.IsActive = k == ActiveTool;
-        }
+        _shapeSlot.Geometry = ToolIconFor(_lastShapeTool);
+        _shapeSlot.ToolTip = ToolTipFor(_lastShapeTool);
+        _penSlot.Geometry = ToolIconFor(_lastPenTool);
+        _penSlot.ToolTip = ToolTipFor(_lastPenTool);
+        _markSlot.Geometry = ToolIconFor(_lastMarkTool);
+        _markSlot.ToolTip = ToolTipFor(_lastMarkTool);
+
+        _selectButton.IsActive = ActiveTool == ToolIds.Select;
+        _shapeSlot.IsActive = IsShapeTool(ActiveTool);
+        _arrowButton.IsActive = ActiveTool == ToolIds.Arrow;
+        _penSlot.IsActive = IsPenTool(ActiveTool);
+        _textButton.IsActive = ActiveTool == ToolIds.Text;
+        _markSlot.IsActive = IsMarkTool(ActiveTool);
+        UpdatePopupHighlights();
     }
 
     private void UpdateColorChips()
@@ -1122,12 +1575,8 @@ public sealed class SnipToolbar : Border
         var active = Math.Abs(w - CurrentStrokeWidth) < 0.01;
         chip.IsChecked = active;
         chip.SetChrome(
-            active
-                ? new SolidColorBrush(Color.FromArgb(52, 72, 210, 110))
-                : Brushes.Transparent,
-            new SolidColorBrush(active
-                ? Color.FromArgb(160, 72, 210, 110)
-                : Color.FromArgb(48, 255, 255, 255)),
+            active ? new SolidColorBrush(ActiveFill) : Brushes.Transparent,
+            new SolidColorBrush(active ? ActiveBorder : Color.FromArgb(48, 255, 255, 255)),
             new Thickness(1));
     }
 }

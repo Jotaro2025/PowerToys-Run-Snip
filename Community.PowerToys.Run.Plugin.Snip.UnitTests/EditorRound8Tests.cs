@@ -299,4 +299,71 @@ public class EditorRound8Tests
             throw failure;
         }
     }
+
+    [TestMethod]
+    public void ToolbarSecondaryBarSwitchesContextByActiveTool()
+    {
+        RunOnSta(() =>
+        {
+            var toolbar = new SnipToolbar(new EditRequest { InitialTool = ToolIds.Select });
+            Assert.AreEqual(Visibility.Collapsed, toolbar.SecondaryBarVisibility);
+
+            toolbar.SetActiveTool(ToolIds.Rect);
+            Assert.AreEqual(ToolIds.Rect, toolbar.ActiveTool);
+            Assert.AreEqual(Visibility.Visible, toolbar.SecondaryBarVisibility);
+            Assert.AreEqual(Visibility.Visible, toolbar.ColorPanelVisibility);
+            Assert.AreEqual(Visibility.Visible, toolbar.WidthPanelVisibility);
+            Assert.AreEqual(Visibility.Collapsed, toolbar.FontPanelVisibility);
+            Assert.AreEqual(Visibility.Collapsed, toolbar.MosaicPanelVisibility);
+
+            toolbar.SetActiveTool(ToolIds.Ellipse);
+            Assert.AreEqual(ToolIds.Ellipse, toolbar.ActiveTool);
+            Assert.AreEqual(Visibility.Visible, toolbar.ColorPanelVisibility);
+            Assert.AreEqual(Visibility.Visible, toolbar.WidthPanelVisibility);
+
+            toolbar.SetActiveTool(ToolIds.Highlight);
+            Assert.AreEqual(ToolIds.Highlight, toolbar.ActiveTool);
+            Assert.AreEqual(Visibility.Visible, toolbar.ColorPanelVisibility);
+            Assert.AreEqual(Visibility.Visible, toolbar.WidthPanelVisibility);
+
+            toolbar.SetActiveTool(ToolIds.Text);
+            Assert.AreEqual(Visibility.Visible, toolbar.SecondaryBarVisibility);
+            Assert.AreEqual(Visibility.Visible, toolbar.ColorPanelVisibility);
+            Assert.AreEqual(Visibility.Collapsed, toolbar.WidthPanelVisibility);
+            Assert.AreEqual(Visibility.Visible, toolbar.FontPanelVisibility);
+            Assert.AreEqual(Visibility.Collapsed, toolbar.MosaicPanelVisibility);
+
+            toolbar.SetActiveTool(ToolIds.Mosaic);
+            Assert.AreEqual(Visibility.Visible, toolbar.SecondaryBarVisibility);
+            Assert.AreEqual(Visibility.Collapsed, toolbar.ColorPanelVisibility);
+            Assert.AreEqual(Visibility.Visible, toolbar.WidthPanelVisibility);
+            Assert.AreEqual(Visibility.Collapsed, toolbar.FontPanelVisibility);
+            Assert.AreEqual(Visibility.Visible, toolbar.MosaicPanelVisibility);
+
+            toolbar.SetActiveTool(ToolIds.Select);
+            Assert.AreEqual(Visibility.Collapsed, toolbar.SecondaryBarVisibility);
+        });
+    }
+
+    [TestMethod]
+    public void ToolbarSetMosaicEffectUpdatesStateAndRaisesEvent()
+    {
+        RunOnSta(() =>
+        {
+            var toolbar = new SnipToolbar(new EditRequest { InitialTool = ToolIds.Mosaic });
+            var raised = new List<MosaicEffectKind>();
+            toolbar.MosaicEffectChanged += (_, kind) => raised.Add(kind);
+
+            toolbar.SetMosaicEffect(MosaicEffectKind.GaussianBlur);
+            Assert.AreEqual(MosaicEffectKind.GaussianBlur, toolbar.CurrentMosaicEffect);
+
+            toolbar.SetMosaicEffect(MosaicEffectKind.GaussianBlur);
+            toolbar.SetMosaicEffect(MosaicEffectKind.SolidRedact);
+            Assert.AreEqual(MosaicEffectKind.SolidRedact, toolbar.CurrentMosaicEffect);
+
+            CollectionAssert.AreEqual(
+                new[] { MosaicEffectKind.GaussianBlur, MosaicEffectKind.SolidRedact },
+                raised);
+        });
+    }
 }

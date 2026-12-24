@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for more information.
 
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
@@ -15,12 +16,15 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed class ToolbarButton : ToolbarControlBase
 {
-    private static readonly Color Accent = Color.FromRgb(72, 210, 110);
-    private static readonly Color AccentDark = Color.FromRgb(48, 175, 85);
+    private static readonly Color Accent = Color.FromRgb(76, 194, 255);
+    private static readonly Color AccentHover = Color.FromRgb(96, 205, 255);
+    private static readonly Color AccentPressed = Color.FromRgb(59, 180, 242);
+    private static readonly Color AccentIcon = Color.FromRgb(0, 27, 46);
     private static readonly Color IconDefault = Color.FromRgb(210, 210, 214);
-    private static readonly Color IconActive = Color.FromRgb(230, 255, 236);
+    private static readonly Color IconActive = Color.FromRgb(230, 247, 255);
 
     private readonly Path _icon;
+    private readonly Path _chevron;
 
     public ToolbarButton()
     {
@@ -46,7 +50,28 @@ public sealed class ToolbarButton : ToolbarControlBase
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
         };
-        Child = _icon;
+
+        _chevron = new Path
+        {
+            Data = System.Windows.Media.Geometry.Parse("M0,0 L2.5,2.5 L5,0"),
+            Width = 5,
+            Height = 3,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, -2, -2),
+            StrokeThickness = 1.2,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+
+        var grid = new Grid();
+        grid.Children.Add(_icon);
+        grid.Children.Add(_chevron);
+        Child = grid;
         UpdateChrome();
     }
 
@@ -82,6 +107,17 @@ public sealed class ToolbarButton : ToolbarControlBase
         }
     }
 
+    /// <summary>Shows a subtle bottom-right chevron when the button opens a grouped menu.</summary>
+    public bool HasDropdown
+    {
+        get => field;
+        set
+        {
+            field = value;
+            UpdateDropdownIndicator();
+        }
+    }
+
     private void RebuildIcon()
     {
         if (_icon == null)
@@ -95,6 +131,17 @@ public sealed class ToolbarButton : ToolbarControlBase
         UpdateChrome();
     }
 
+    private void UpdateDropdownIndicator()
+    {
+        if (_chevron == null)
+        {
+            return;
+        }
+
+        _chevron.Visibility = HasDropdown ? Visibility.Visible : Visibility.Collapsed;
+        _chevron.Stroke = _icon?.Stroke;
+    }
+
     protected override void UpdateChrome()
     {
         if (_icon == null)
@@ -104,18 +151,19 @@ public sealed class ToolbarButton : ToolbarControlBase
 
         if (IsAccent)
         {
-            Background = new SolidColorBrush(IsPressedVisual ? AccentDark : Accent);
+            Background = new SolidColorBrush(IsPressedVisual ? AccentPressed : (IsHovered ? AccentHover : Accent));
             BorderBrush = IsKeyboardFocusedVisual ? Brushes.White : Brushes.Transparent;
             BorderThickness = new Thickness(IsKeyboardFocusedVisual ? 1.5 : 0);
-            _icon.Stroke = Brushes.White;
+            _icon.Stroke = new SolidColorBrush(AccentIcon);
             _icon.Fill = null;
+            UpdateDropdownIndicator();
             return;
         }
 
         if (IsActive)
         {
-            Background = new SolidColorBrush(Color.FromArgb(48, 72, 210, 110));
-            BorderBrush = new SolidColorBrush(Color.FromArgb(150, 72, 210, 110));
+            Background = new SolidColorBrush(Color.FromArgb(52, 76, 194, 255));
+            BorderBrush = new SolidColorBrush(Color.FromArgb(175, 76, 194, 255));
             BorderThickness = new Thickness(1);
             _icon.Stroke = new SolidColorBrush(IconActive);
         }
@@ -150,5 +198,6 @@ public sealed class ToolbarButton : ToolbarControlBase
         }
 
         _icon.Fill = null;
+        UpdateDropdownIndicator();
     }
 }

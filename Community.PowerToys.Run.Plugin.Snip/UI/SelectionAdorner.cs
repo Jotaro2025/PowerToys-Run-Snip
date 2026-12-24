@@ -57,7 +57,7 @@ public sealed class SelectionAdorner
 
     private const double HandleSize = 10;
 
-    private static readonly Color Chrome = Color.FromRgb(80, 220, 100);
+    private static readonly Color Chrome = Color.FromRgb(76, 194, 255);
 
     private readonly Canvas _host;
 
@@ -69,11 +69,7 @@ public sealed class SelectionAdorner
     private readonly Border _glowOuter;
     private readonly Border _glowInner;
     private readonly Border _border;
-    private readonly Border _labelHost;
-    private readonly TextBlock _sizeLabel;
     private readonly Dictionary<HandleKind, Rectangle> _handles = new();
-    private string _labelText = string.Empty;
-    private Size _labelSize;
 
     public SelectionAdorner(Canvas host)
     {
@@ -81,7 +77,7 @@ public sealed class SelectionAdorner
 
         _glowOuter = new Border
         {
-            BorderBrush = new SolidColorBrush(Color.FromArgb(70, Chrome.R, Chrome.G, Chrome.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(45, Chrome.R, Chrome.G, Chrome.B)),
             BorderThickness = new Thickness(5),
             Background = Brushes.Transparent,
             IsHitTestVisible = false,
@@ -91,7 +87,7 @@ public sealed class SelectionAdorner
 
         _glowInner = new Border
         {
-            BorderBrush = new SolidColorBrush(Color.FromArgb(110, Chrome.R, Chrome.G, Chrome.B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(80, Chrome.R, Chrome.G, Chrome.B)),
             BorderThickness = new Thickness(3),
             Background = Brushes.Transparent,
             IsHitTestVisible = false,
@@ -109,28 +105,14 @@ public sealed class SelectionAdorner
         _host.Children.Add(_border);
         Panel.SetZIndex(_border, 15);
 
-        _sizeLabel = new TextBlock
-        {
-            Foreground = Brushes.White,
-            FontSize = 11,
-        };
-        _labelHost = new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(200, 0, 0, 0)),
-            CornerRadius = new CornerRadius(2),
-            Padding = new Thickness(4, 1, 4, 1),
-            Child = _sizeLabel,
-            IsHitTestVisible = false,
-        };
-        _host.Children.Add(_labelHost);
-        Panel.SetZIndex(_labelHost, 15);
-
         foreach (HandleKind k in Enum.GetValues(typeof(HandleKind)))
         {
             var h = new Rectangle
             {
                 Width = HandleSize,
                 Height = HandleSize,
+                RadiusX = 2.5,
+                RadiusY = 2.5,
                 Fill = Brushes.White,
                 Stroke = new SolidColorBrush(Chrome),
                 StrokeThickness = 1.5,
@@ -191,7 +173,6 @@ public sealed class SelectionAdorner
         _border.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         _glowOuter.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         _glowInner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        _labelHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         foreach (var h in _handles.Values)
         {
             h.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
@@ -217,28 +198,6 @@ public sealed class SelectionAdorner
         _glowInner.Height = s.Height + 6;
         Canvas.SetLeft(_glowInner, s.X - 3);
         Canvas.SetTop(_glowInner, s.Y - 3);
-
-        // Dragging within the same integer size (or moving the selection)
-        // leaves the label text unchanged: reuse the measured size instead
-        // of re-measuring the label host on every mouse move.
-        string labelText = $"{(int)s.Width} x {(int)s.Height}";
-        if (!string.Equals(labelText, _labelText, StringComparison.Ordinal))
-        {
-            _labelText = labelText;
-            _sizeLabel.Text = labelText;
-            _labelHost.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            _labelSize = _labelHost.DesiredSize;
-        }
-
-        var ls = _labelSize;
-        double labelY = s.Y - ls.Height - 2;
-        if (labelY < 0)
-        {
-            labelY = s.Bottom + 2;
-        }
-
-        Canvas.SetLeft(_labelHost, s.X);
-        Canvas.SetTop(_labelHost, labelY);
 
         // Handles sit outside the selection rect so they don't block drawing.
         var c = AnnotationEditor.Center(s);

@@ -99,9 +99,9 @@ public sealed class ScrollStopStripWindow : Window
         Content = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(235, 18, 18, 22)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(200, 100, 180, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(180, 76, 194, 255)),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(12),
             Padding = new Thickness(14, 10, 14, 10),
             Effect = new System.Windows.Media.Effects.DropShadowEffect
             {
