@@ -44,10 +44,62 @@ public sealed partial class SnipSettingsWindow
         });
         _uiLanguage.SelectionChanged += OnUiLanguageSelectionChanged;
 
+        _copyAfter = CreateToggle(Properties.Resources.opt_copy_label);
+        _notifyOnCopy = CreateToggle(Properties.Resources.opt_notify_copy_label);
+        _autoSave = CreateToggle(Properties.Resources.opt_autosave_label);
+        _delayMs = NumberBox();
+        _checkForUpdates = CreateToggle(Properties.Resources.opt_check_updates_label);
+        _verboseScrollLogging = CreateToggle(Properties.Resources.opt_verbose_scroll_label);
+
+        return TabPage(
+            SectionHeader(Properties.Resources.settings_section_interface),
+            SettingsCard(
+                SettingsRow("\uE774", Properties.Resources.opt_ui_lang_label, _uiLanguage, Properties.Resources.opt_ui_lang_desc)),
+            SectionHeader(Properties.Resources.settings_section_capture),
+            SettingsCard(
+                SettingsRow("\uE8C8", Properties.Resources.opt_copy_label, _copyAfter)),
+            SettingsCard(
+                SettingsRow("\uE7E7", Properties.Resources.opt_notify_copy_label, _notifyOnCopy, Properties.Resources.opt_notify_copy_desc)),
+            SettingsCard(
+                SettingsRow("\uE74E", Properties.Resources.opt_autosave_label, _autoSave)),
+            SettingsCard(
+                SettingsRow("\uE823", Properties.Resources.opt_delay_label, _delayMs, Properties.Resources.opt_delay_desc)),
+            SectionHeader(Properties.Resources.settings_section_about),
+            SettingsCard(
+                SettingsRow("\uE895", Properties.Resources.opt_check_updates_label, _checkForUpdates, Properties.Resources.opt_check_updates_desc)),
+            SettingsCard(
+                SettingsRow("\uE9D9", Properties.Resources.opt_verbose_scroll_label, _verboseScrollLogging, Properties.Resources.opt_verbose_scroll_desc)));
+    }
+
+    private UIElement BuildExportTab()
+    {
         _saveDir = CreateTextBox();
         _fileNameTemplate = CreateTextBox();
         _fileNameTemplate.TextChanged += (_, _) => UpdateFileNamePreview();
-        _fileNamePreview = Hint(string.Empty);
+        _fileNamePreview = new TextBlock
+        {
+            Foreground = _theme.TextSecondary,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var previewPill = new Border
+        {
+            Background = _theme.SubCardBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(30, 8, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Child = _fileNamePreview,
+        };
+
+        var templateChips = BuildTemplatePlaceholderChips();
+        var templateControl = new StackPanel();
+        templateControl.Children.Add(_fileNameTemplate);
+        templateControl.Children.Add(templateChips);
+
         _jpegQuality = NumberBox();
         _defaultSaveFormat = CreateCombo();
         foreach (var format in Enum.GetValues<ImageFileFormat>())
@@ -61,50 +113,20 @@ public sealed partial class SnipSettingsWindow
 
         _defaultSaveFormat.SelectionChanged += (_, _) => UpdateFileNamePreview();
         _openFolderAfterSave = CreateToggle(Properties.Resources.opt_open_folder_after_save_label);
+
         _gifIntervalMs = NumberBox();
         _gifMaxDimension = NumberBox();
         _gifMaxFrames = NumberBox();
-        _textBackground = CreateToggle(Properties.Resources.opt_text_bg_label);
-        _textBackgroundColor = CreateTextBox();
-        _textBackgroundColor.Width = 120;
-        _textBackgroundColor.HorizontalAlignment = HorizontalAlignment.Right;
-        _textBackgroundOpacity = NumberBox();
-        _beautify = CreateToggle(Properties.Resources.opt_beautify_label);
-        _beautifyPadding = NumberBox();
-        _beautifyRadius = NumberBox();
-        _beautifyShadow = CreateToggle(Properties.Resources.opt_beautify_shadow_label);
-        _beautifyBackground = CreateTextBox();
-        _beautifyBackground.Width = 120;
-        _beautifyBackground.HorizontalAlignment = HorizontalAlignment.Right;
-        _copyAfter = CreateToggle(Properties.Resources.opt_copy_label);
-        _notifyOnCopy = CreateToggle(Properties.Resources.opt_notify_copy_label);
-        _checkForUpdates = CreateToggle(Properties.Resources.opt_check_updates_label);
-        _verboseScrollLogging = CreateToggle(Properties.Resources.opt_verbose_scroll_label);
-        _autoSave = CreateToggle(Properties.Resources.opt_autosave_label);
-        _historyEnabled = CreateToggle(Properties.Resources.opt_history_label);
-        _historyStatus = Hint(string.Empty);
-        _delayMs = NumberBox();
         _scrollIntervalMs = NumberBox();
         _scrollMaxTiles = NumberBox();
 
-        _ocrBackend = CreateCombo();
-        _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_auto, Tag = OcrBackendKind.Auto });
-        _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_cpu, Tag = OcrBackendKind.Cpu });
-        _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_vulkan, Tag = OcrBackendKind.Vulkan });
-
-        _prewarmOcr = CreateToggle(Properties.Resources.opt_prewarm_ocr_label);
-
         return TabPage(
-            SectionHeader(Properties.Resources.settings_section_interface),
-            SettingsCard(
-                SettingsRow("\uE774", Properties.Resources.opt_ui_lang_label, _uiLanguage, Properties.Resources.opt_ui_lang_desc)),
-            SectionHeader(Properties.Resources.settings_section_capture),
-            SettingsCard(
-                Field(Properties.Resources.opt_save_dir_label, BuildSaveDirectoryRow(), Properties.Resources.opt_save_dir_desc)),
             SectionHeader(Properties.Resources.settings_section_export),
             SettingsCard(
-                Field(Properties.Resources.opt_filename_template_label, _fileNameTemplate, Properties.Resources.opt_filename_template_desc),
-                _fileNamePreview),
+                IconField("\uE8B7", Properties.Resources.opt_save_dir_label, BuildSaveDirectoryRow(), Properties.Resources.opt_save_dir_desc)),
+            SettingsCard(
+                IconField("\uE8A5", Properties.Resources.opt_filename_template_label, templateControl, Properties.Resources.opt_filename_template_desc),
+                previewPill),
             SettingsCard(
                 SettingsRow("\uE91B", Properties.Resources.opt_default_save_format_label, _defaultSaveFormat, Properties.Resources.opt_default_save_format_desc)),
             SettingsCard(
@@ -118,6 +140,52 @@ public sealed partial class SnipSettingsWindow
                 SettingsRow("\uE91B", Properties.Resources.opt_gif_max_dimension_label, _gifMaxDimension, Properties.Resources.opt_gif_max_dimension_desc)),
             SettingsCard(
                 SettingsRow("\uE74C", Properties.Resources.opt_gif_max_frames_label, _gifMaxFrames, Properties.Resources.opt_gif_max_frames_desc)),
+            SectionHeader(Properties.Resources.settings_section_scroll),
+            SettingsCard(
+                SettingsRow("\uE916", Properties.Resources.opt_scroll_interval_label, _scrollIntervalMs, Properties.Resources.opt_scroll_interval_desc)),
+            SettingsCard(
+                SettingsRow("\uE74C", Properties.Resources.opt_scroll_maxtiles_label, _scrollMaxTiles, Properties.Resources.opt_scroll_maxtiles_desc)));
+    }
+
+    private WrapPanel BuildTemplatePlaceholderChips()
+    {
+        var wrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        string[] tokens = ["{date}", "{time}", "{datetime}", "{ms}", "{width}", "{height}", "{seq}"];
+        foreach (string token in tokens)
+        {
+            var chip = SecondaryButton(token);
+            chip.FontSize = 11.5;
+            chip.Padding = new Thickness(8, 3, 8, 3);
+            chip.MinHeight = 24;
+            chip.Margin = new Thickness(0, 0, 6, 4);
+            chip.Click += (_, _) => InsertTemplatePlaceholder(token);
+            wrap.Children.Add(chip);
+        }
+
+        return wrap;
+    }
+
+    private UIElement BuildAnnotationTab()
+    {
+        _beautify = CreateToggle(Properties.Resources.opt_beautify_label);
+        _beautifyPadding = NumberBox();
+        _beautifyRadius = NumberBox();
+        _beautifyShadow = CreateToggle(Properties.Resources.opt_beautify_shadow_label);
+        _beautifyBackground = CreateTextBox();
+        _beautifyBackground.Width = 120;
+        _beautifyBackground.HorizontalAlignment = HorizontalAlignment.Right;
+
+        _textBackground = CreateToggle(Properties.Resources.opt_text_bg_label);
+        _textBackgroundColor = CreateTextBox();
+        _textBackgroundColor.Width = 120;
+        _textBackgroundColor.HorizontalAlignment = HorizontalAlignment.Right;
+        _textBackgroundOpacity = NumberBox();
+
+        _historyEnabled = CreateToggle(Properties.Resources.opt_history_label);
+        _historyStatus = Hint(string.Empty);
+
+        return TabPage(
+            SectionHeader(Properties.Resources.settings_section_beautify),
             SettingsCard(
                 SettingsRow("\uE790", Properties.Resources.opt_beautify_label, _beautify, Properties.Resources.opt_beautify_desc)),
             SettingsCard(
@@ -135,31 +203,10 @@ public sealed partial class SnipSettingsWindow
                 SettingsRow("\uE790", Properties.Resources.opt_text_bg_color_label, _textBackgroundColor)),
             SettingsCard(
                 SettingsRow("\uE91B", Properties.Resources.opt_text_bg_opacity_label, _textBackgroundOpacity)),
-            SettingsCard(
-                SettingsRow("\uE8C8", Properties.Resources.opt_copy_label, _copyAfter)),
-            SettingsCard(
-                SettingsRow("\uE7E7", Properties.Resources.opt_notify_copy_label, _notifyOnCopy, Properties.Resources.opt_notify_copy_desc)),
-            SettingsCard(
-                SettingsRow("\uE74E", Properties.Resources.opt_autosave_label, _autoSave)),
+            SectionHeader(Properties.Resources.settings_section_history),
             SettingsCard(
                 SettingsRow("\uE81C", Properties.Resources.opt_history_label, _historyEnabled, Properties.Resources.opt_history_desc),
-                new StackPanel { Margin = new Thickness(30, 8, 0, 0), Children = { BuildHistoryRow(), _historyStatus } }),
-            SettingsCard(
-                SettingsRow("\uE823", Properties.Resources.opt_delay_label, _delayMs, Properties.Resources.opt_delay_desc)),
-            SectionHeader(Properties.Resources.settings_section_scroll),
-            SettingsCard(
-                SettingsRow("\uE916", Properties.Resources.opt_scroll_interval_label, _scrollIntervalMs, Properties.Resources.opt_scroll_interval_desc)),
-            SettingsCard(
-                SettingsRow("\uE74C", Properties.Resources.opt_scroll_maxtiles_label, _scrollMaxTiles, Properties.Resources.opt_scroll_maxtiles_desc)),
-            SectionHeader(Properties.Resources.settings_section_ocr),
-            SettingsCard(
-                SettingsRow("\uE7F4", Properties.Resources.opt_ocr_backend_label, _ocrBackend, Properties.Resources.opt_ocr_backend_desc)),
-            SettingsCard(
-                SettingsRow("\uE945", Properties.Resources.opt_prewarm_ocr_label, _prewarmOcr, Properties.Resources.opt_prewarm_ocr_desc)),
-            SettingsCard(
-                SettingsRow("\uE895", Properties.Resources.opt_check_updates_label, _checkForUpdates, Properties.Resources.opt_check_updates_desc)),
-            SettingsCard(
-                SettingsRow("\uE9D9", Properties.Resources.opt_verbose_scroll_label, _verboseScrollLogging, Properties.Resources.opt_verbose_scroll_desc)));
+                new StackPanel { Margin = new Thickness(30, 8, 0, 0), Children = { BuildHistoryRow(), _historyStatus } }));
     }
 
     private UIElement BuildSaveDirectoryRow()
@@ -177,15 +224,19 @@ public sealed partial class SnipSettingsWindow
     private UIElement BuildHotkeyTab()
     {
         _hotkeyBoxes.Clear();
-        var children = new List<UIElement>
+        var items = new List<UIElement>
         {
-            WithBottomGap(Hint(Properties.Resources.settings_hotkey_hint)),
+            SectionHeader(Properties.Resources.settings_section_hotkey),
+            SettingsCard(Hint(Properties.Resources.settings_hotkey_hint)),
         };
+
         foreach (var action in HotkeyBindings.All)
         {
             var box = CreateTextBox(readOnly: true);
+            box.Width = 176;
             box.Tag = action;
             box.PreviewKeyDown += OnHotkeyPreviewKeyDown;
+            System.Windows.Automation.AutomationProperties.SetName(box, HotkeyBindings.Label(action));
             _hotkeyBoxes[action] = box;
 
             var clear = SecondaryButton(Properties.Resources.settings_hotkey_clear);
@@ -197,10 +248,20 @@ public sealed partial class SnipSettingsWindow
                 UpdateHotkeyStatus();
             };
 
-            var row = new DockPanel();
+            var row = new DockPanel { HorizontalAlignment = HorizontalAlignment.Right };
             row.Children.Add(clear);
             row.Children.Add(box);
-            children.Add(Field(HotkeyBindings.Label(action), row));
+            string glyph = action switch
+            {
+                HotkeyAction.Region => "\uF407",
+                HotkeyAction.FullScreen => "\uE740",
+                HotkeyAction.ActiveWindow => "\uE737",
+                HotkeyAction.History => "\uE81C",
+                HotkeyAction.ClipboardEdit => "\uE77F",
+                HotkeyAction.RepeatLastSelection => "\uE72C",
+                _ => "\uE765",
+            };
+            items.Add(SettingsCard(SettingsRow(glyph, HotkeyBindings.Label(action), row)));
         }
 
         _hotkeyStatus = new TextBlock
@@ -208,14 +269,14 @@ public sealed partial class SnipSettingsWindow
             Foreground = _theme.TextSecondary,
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 6, 0, 10),
+            Margin = new Thickness(4, 4, 4, 6),
         };
-        children.Add(_hotkeyStatus);
-        children.Add(Hint(Properties.Resources.opt_hotkey_desc));
+        items.Add(_hotkeyStatus);
+        var desc = Hint(Properties.Resources.opt_hotkey_desc);
+        desc.Margin = new Thickness(4, 0, 4, 0);
+        items.Add(desc);
 
-        return TabPage(
-            SectionHeader(Properties.Resources.settings_section_hotkey),
-            SettingsCard(children.ToArray()));
+        return TabPage(items.ToArray());
     }
 
     private static TextBlock WithBottomGap(TextBlock block)
@@ -226,6 +287,12 @@ public sealed partial class SnipSettingsWindow
 
     private UIElement BuildTranslateTab()
     {
+        _ocrBackend = CreateCombo();
+        _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_auto, Tag = OcrBackendKind.Auto });
+        _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_cpu, Tag = OcrBackendKind.Cpu });
+        _ocrBackend.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_ocr_backend_vulkan, Tag = OcrBackendKind.Vulkan });
+        _prewarmOcr = CreateToggle(Properties.Resources.opt_prewarm_ocr_label);
+
         _provider = CreateCombo();
         _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_firefox_nmt, Tag = TranslatorProvider.FirefoxNmt });
         _provider.Items.Add(new ComboBoxItem { Content = Properties.Resources.opt_tr_provider_off, Tag = TranslatorProvider.Off });
@@ -265,6 +332,11 @@ public sealed partial class SnipSettingsWindow
         _localApiStatus = Hint(string.Empty);
 
         return TabPage(
+            SectionHeader(Properties.Resources.settings_section_ocr),
+            SettingsCard(
+                SettingsRow("\uE7F4", Properties.Resources.opt_ocr_backend_label, _ocrBackend, Properties.Resources.opt_ocr_backend_desc)),
+            SettingsCard(
+                SettingsRow("\uE945", Properties.Resources.opt_prewarm_ocr_label, _prewarmOcr, Properties.Resources.opt_prewarm_ocr_desc)),
             SectionHeader(Properties.Resources.settings_section_translate),
             SettingsCard(
                 SettingsRow("\uE8C1", StripEnginePrefix(Properties.Resources.opt_tr_provider_label, "翻译", "Translate"), _provider, Properties.Resources.settings_tr_fold_hint)),

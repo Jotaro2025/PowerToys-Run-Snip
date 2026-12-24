@@ -23,12 +23,12 @@ using Wox.Plugin.Logger;
 namespace Community.PowerToys.Run.Plugin.Snip.UI;
 
 /// <summary>
-/// Dedicated Snip settings window (General / Hotkey / Translate / About).
-/// Code-built WPF to match other plugin dialogs; Translate tab folds engine fields.
+/// Dedicated Snip settings window (General / Save &amp; Export / Annotate &amp; Beautify /
+/// Hotkey / OCR &amp; Translate / About). Code-built WPF to match other plugin dialogs.
 /// </summary>
 public sealed partial class SnipSettingsWindow : Window
 {
-    private const int TranslatePageIndex = 2;
+    private const int TranslatePageIndex = 4;
     private const string GitHubUrl = "https://github.com/Jotaro2025/PowerToys-Run-Snip";
 
     // Latest applied snapshot (initially the one the window opened with).
@@ -130,10 +130,10 @@ public sealed partial class SnipSettingsWindow : Window
         _currentSettings = currentSettings;
         _draft = settings.Clone();
 
-        Width = 780;
-        MinWidth = 660;
-        Height = 680;
-        MinHeight = 520;
+        Width = 840;
+        MinWidth = 700;
+        Height = 700;
+        MinHeight = 540;
         ResizeMode = ResizeMode.CanResizeWithGrip;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = false;
@@ -292,13 +292,17 @@ public sealed partial class SnipSettingsWindow : Window
         _pageTitles =
         [
             Properties.Resources.settings_tab_general,
+            Properties.Resources.settings_tab_export,
+            Properties.Resources.settings_tab_annotation,
             Properties.Resources.settings_tab_hotkey,
-            Properties.Resources.settings_tab_translate,
+            Properties.Resources.settings_tab_ocr_translate,
             Properties.Resources.settings_tab_about,
         ];
         _pages =
         [
             BuildGeneralTab(),
+            BuildExportTab(),
+            BuildAnnotationTab(),
             BuildHotkeyTab(),
             BuildTranslateTab(),
             BuildAboutTab(),
@@ -397,7 +401,7 @@ public sealed partial class SnipSettingsWindow : Window
         headerRow.Children.Add(titleStack);
         rail.Children.Add(headerRow);
 
-        string[] glyphs = ["\uE713", "\uE765", "\uE8C1", "\uE946"];
+        string[] glyphs = ["\uE713", "\uE74E", "\uE70F", "\uE765", "\uE8C1", "\uE946"];
         _navButtons = new Border[_pageTitles.Length];
         _navIndicators = new Border[_pageTitles.Length];
         _navLabels = new TextBlock[_pageTitles.Length];
@@ -643,6 +647,75 @@ public sealed partial class SnipSettingsWindow : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
+    }
+
+    internal int PageCount => _pages.Length;
+
+    internal string FileNameTemplateText => _fileNameTemplate?.Text ?? string.Empty;
+
+    internal void InsertTemplatePlaceholder(string token)
+    {
+        if (_fileNameTemplate == null || string.IsNullOrEmpty(token))
+        {
+            return;
+        }
+
+        string current = _fileNameTemplate.Text ?? string.Empty;
+        int caret = Math.Clamp(_fileNameTemplate.CaretIndex, 0, current.Length);
+        int selLen = Math.Clamp(_fileNameTemplate.SelectionLength, 0, current.Length - caret);
+        string updated = current.Remove(caret, selLen).Insert(caret, token);
+        _fileNameTemplate.Text = updated;
+        _fileNameTemplate.CaretIndex = caret + token.Length;
+        _fileNameTemplate.Focus();
+    }
+
+    private UIElement IconField(string glyph, string title, UIElement control, string? description = null)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var icon = new TextBlock
+        {
+            Text = glyph,
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 16,
+            Foreground = _theme.TextPrimary,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 2, 0, 0),
+        };
+        Grid.SetColumn(icon, 0);
+        grid.Children.Add(icon);
+
+        var body = new StackPanel();
+        var titleBlock = Label(title);
+        body.Children.Add(titleBlock);
+        if (!string.IsNullOrEmpty(description))
+        {
+            var desc = Hint(description);
+            desc.Margin = new Thickness(0, 0, 0, 8);
+            body.Children.Add(desc);
+        }
+
+        System.Windows.Automation.AutomationProperties.SetLabeledBy(control, titleBlock);
+        if (string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(control)))
+        {
+            System.Windows.Automation.AutomationProperties.SetName(control, title);
+        }
+
+        if (FindFirstEditor(control) is { } editor && !ReferenceEquals(editor, control))
+        {
+            System.Windows.Automation.AutomationProperties.SetLabeledBy(editor, titleBlock);
+            if (string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(editor)))
+            {
+                System.Windows.Automation.AutomationProperties.SetName(editor, title);
+            }
+        }
+
+        body.Children.Add(control);
+        Grid.SetColumn(body, 1);
+        grid.Children.Add(body);
+        return grid;
     }
 
     private Border SettingsCard(params UIElement[] children) => _theme.CreateSettingsCard(children);

@@ -366,4 +366,25 @@ public class EditorRound8Tests
                 raised);
         });
     }
+
+    [TestMethod]
+    public void SettingsWindowBuildsSixTabsAndInsertsTemplatePlaceholder()
+    {
+        RunOnSta(() =>
+        {
+            var window = new SnipSettingsWindow(new SnipSettings());
+            try
+            {
+                Assert.AreEqual(6, window.PageCount);
+
+                window.InsertTemplatePlaceholder("{date}");
+                window.InsertTemplatePlaceholder("_{seq}");
+                StringAssert.Contains(window.FileNameTemplateText, "{date}_{seq}");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
 }

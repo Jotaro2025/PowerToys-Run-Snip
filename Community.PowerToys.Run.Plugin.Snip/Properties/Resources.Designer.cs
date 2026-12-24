@@ -2943,5 +2943,50 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Save &amp; export.
+        /// </summary>
+        public static string settings_tab_export {
+            get {
+                return ResourceManager.GetString("settings_tab_export", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Annotate &amp; beautify.
+        /// </summary>
+        public static string settings_tab_annotation {
+            get {
+                return ResourceManager.GetString("settings_tab_annotation", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to OCR &amp; translate.
+        /// </summary>
+        public static string settings_tab_ocr_translate {
+            get {
+                return ResourceManager.GetString("settings_tab_ocr_translate", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Export beautification.
+        /// </summary>
+        public static string settings_section_beautify {
+            get {
+                return ResourceManager.GetString("settings_section_beautify", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Screenshot history.
+        /// </summary>
+        public static string settings_section_history {
+            get {
+                return ResourceManager.GetString("settings_section_history", resourceCulture);
+            }
+        }
+
     }
 }

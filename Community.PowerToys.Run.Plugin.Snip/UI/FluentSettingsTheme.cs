@@ -21,6 +21,7 @@ internal sealed class FluentSettingsTheme
 {
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaWindowCornerPreference = 33;
+    private const int DwmwaCaptionColor = 35;
     private const int DwmwcpRound = 2;
 
     // Control templates are identical for every control of a kind under one
@@ -245,6 +246,12 @@ internal sealed class FluentSettingsTheme
             _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
             int corner = DwmwcpRound;
             _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref corner, sizeof(int));
+            if (!IsHighContrast)
+            {
+                Color c = CanvasBg.Color;
+                int captionColor = c.R | (c.G << 8) | (c.B << 16);
+                _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaCaptionColor, ref captionColor, sizeof(int));
+            }
         }
 
         if (new WindowInteropHelper(window).Handle != IntPtr.Zero)

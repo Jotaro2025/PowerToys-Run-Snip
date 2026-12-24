@@ -1285,4 +1285,19 @@ Tab / Arrow keys — Move between toolbar buttons; Enter / Space activates
   <data name="mosaic_short_redact" xml:space="preserve">
     <value>Solid</value>
   </data>
+  <data name="settings_tab_export" xml:space="preserve">
+    <value>Save &amp; export</value>
+  </data>
+  <data name="settings_tab_annotation" xml:space="preserve">
+    <value>Annotate &amp; beautify</value>
+  </data>
+  <data name="settings_tab_ocr_translate" xml:space="preserve">
+    <value>OCR &amp; translate</value>
+  </data>
+  <data name="settings_section_beautify" xml:space="preserve">
+    <value>Export beautification</value>
+  </data>
+  <data name="settings_section_history" xml:space="preserve">
+    <value>Screenshot history</value>
+  </data>
 </root>

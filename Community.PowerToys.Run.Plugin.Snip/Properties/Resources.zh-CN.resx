@@ -1285,4 +1285,19 @@ Tab / 方向键 — 在工具栏按钮间移动；Enter / 空格激活
   <data name="mosaic_short_redact" xml:space="preserve">
     <value>纯色涂抹</value>
   </data>
+  <data name="settings_tab_export" xml:space="preserve">
+    <value>保存与导出</value>
+  </data>
+  <data name="settings_tab_annotation" xml:space="preserve">
+    <value>标注与美化</value>
+  </data>
+  <data name="settings_tab_ocr_translate" xml:space="preserve">
+    <value>OCR 与翻译</value>
+  </data>
+  <data name="settings_section_beautify" xml:space="preserve">
+    <value>导出美化</value>
+  </data>
+  <data name="settings_section_history" xml:space="preserve">
+    <value>截图历史</value>
+  </data>
 </root>
