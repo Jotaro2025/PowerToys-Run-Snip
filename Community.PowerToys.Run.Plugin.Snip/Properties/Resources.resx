@@ -1211,6 +1211,8 @@ G — Scroll capture       Shift+G — Scroll capture upward
 Shift+R — Record GIF     Shift+T — Text background
 R — Cycle aspect-ratio lock (Shift while dragging: 1:1; right-click chip: custom ratio)
 Arrow keys — Nudge selection 1px (Ctrl: 10px, Shift: resize, Ctrl+Shift: resize 10px)
+Ctrl+R / Ctrl+Shift+R — Rotate 90° CW / CCW
+Ctrl+H / Ctrl+Shift+H — Flip horizontal / vertical
 C / Shift+C — Copy magnifier color (hex / RGB)
 Text editing: Enter / Ctrl+Enter commits, Shift+Enter adds a line, Esc cancels the edit
 Tab / Arrow keys — Move between toolbar buttons; Enter / Space activates
@@ -1299,5 +1301,101 @@ Tab / Arrow keys — Move between toolbar buttons; Enter / Space activates
   </data>
   <data name="settings_section_history" xml:space="preserve">
     <value>Screenshot history</value>
+  </data>
+  <data name="toolbar_rotate_cw" xml:space="preserve">
+    <value>Rotate 90° right (Ctrl+R)</value>
+  </data>
+  <data name="toolbar_rotate_ccw" xml:space="preserve">
+    <value>Rotate 90° left (Ctrl+Shift+R)</value>
+  </data>
+  <data name="toolbar_flip_h" xml:space="preserve">
+    <value>Flip horizontal (Ctrl+H)</value>
+  </data>
+  <data name="toolbar_flip_v" xml:space="preserve">
+    <value>Flip vertical (Ctrl+Shift+H)</value>
+  </data>
+  <data name="opt_beautify_shadow_intensity_label" xml:space="preserve">
+    <value>Shadow intensity (%)</value>
+  </data>
+  <data name="opt_beautify_shadow_intensity_desc" xml:space="preserve">
+    <value>Drop shadow strength and blur scale (0–100%). Default 50.</value>
+  </data>
+  <data name="opt_beautify_preset_label" xml:space="preserve">
+    <value>Background preset</value>
+  </data>
+  <data name="opt_beautify_preset_desc" xml:space="preserve">
+    <value>Choose solid/transparent background color or a built-in gradient backdrop.</value>
+  </data>
+  <data name="beautify_preset_solid" xml:space="preserve">
+    <value>Solid color / Transparent</value>
+  </data>
+  <data name="beautify_preset_ocean" xml:space="preserve">
+    <value>Ocean gradient</value>
+  </data>
+  <data name="beautify_preset_sunset" xml:space="preserve">
+    <value>Sunset gradient</value>
+  </data>
+  <data name="beautify_preset_aurora" xml:space="preserve">
+    <value>Aurora gradient</value>
+  </data>
+  <data name="beautify_preset_lavender" xml:space="preserve">
+    <value>Lavender gradient</value>
+  </data>
+  <data name="beautify_preset_graphite" xml:space="preserve">
+    <value>Graphite gradient</value>
+  </data>
+  <data name="opt_history_retention_label" xml:space="preserve">
+    <value>Retention days (0 = never expire)</value>
+  </data>
+  <data name="opt_history_retention_desc" xml:space="preserve">
+    <value>Automatically remove unstarred entries older than this many days (0–3650). Starred entries are always kept.</value>
+  </data>
+  <data name="history_filter_starred" xml:space="preserve">
+    <value>★ Starred</value>
+  </data>
+  <data name="history_action_star" xml:space="preserve">
+    <value>☆ Star</value>
+  </data>
+  <data name="history_action_unstar" xml:space="preserve">
+    <value>★ Unstar</value>
+  </data>
+  <data name="pin_menu_ocr" xml:space="preserve">
+    <value>Extract text (O)</value>
+  </data>
+  <data name="pin_menu_translate" xml:space="preserve">
+    <value>Translate image (T)</value>
+  </data>
+  <data name="pin_menu_edit" xml:space="preserve">
+    <value>Annotate / Edit (E)</value>
+  </data>
+  <data name="pin_menu_opacity" xml:space="preserve">
+    <value>Opacity</value>
+  </data>
+  <data name="pin_menu_hide_others" xml:space="preserve">
+    <value>Hide other pins</value>
+  </data>
+  <data name="pin_menu_hide_all" xml:space="preserve">
+    <value>Hide all pins (H)</value>
+  </data>
+  <data name="pin_menu_restore_all" xml:space="preserve">
+    <value>Restore hidden pins ({0})</value>
+  </data>
+  <data name="pin_restore_pill" xml:space="preserve">
+    <value>📌 {0} pinned · Click to restore</value>
+  </data>
+  <data name="pin_opacity_badge" xml:space="preserve">
+    <value>Opacity {0}%</value>
+  </data>
+  <data name="cmd_pins_hide_title" xml:space="preserve">
+    <value>Hide all pinned images</value>
+  </data>
+  <data name="cmd_pins_hide_subtitle" xml:space="preserve">
+    <value>Temporarily hide all floating Snip pin windows</value>
+  </data>
+  <data name="cmd_pins_restore_title" xml:space="preserve">
+    <value>Restore pinned images</value>
+  </data>
+  <data name="cmd_pins_restore_subtitle" xml:space="preserve">
+    <value>Show {0} hidden Snip pin window(s)</value>
   </data>
 </root>

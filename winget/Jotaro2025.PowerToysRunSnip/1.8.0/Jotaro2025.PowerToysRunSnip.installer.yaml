@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: Jotaro2025.PowerToysRunSnip
+PackageVersion: 1.8.0
+Platform:
+  - Windows.Desktop
+MinimumOSVersion: 10.0.19041.0
+InstallerType: inno
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+InstallerSwitches:
+  Custom: /CLOSEPOWERTOYS
+UpgradeBehavior: install
+Dependencies:
+  PackageDependencies:
+    - PackageIdentifier: Microsoft.PowerToys
+      MinimumVersion: 0.100.0
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Jotaro2025/PowerToys-Run-Snip/releases/download/v1.8.0/Snip-Setup-1.8.0-x64.exe
+    InstallerSha256: 529C1FA4E21889ECC6B4ED56A1A17C4C4E98F3D84F2ADA3A96AFB2BE9E42F694
+    ProductCode: "{6E8C1B5A-3F2D-4C7E-9A41-5D0B7E2C9F10}_is1"
+  - Architecture: arm64
+    InstallerUrl: https://github.com/Jotaro2025/PowerToys-Run-Snip/releases/download/v1.8.0/Snip-Setup-1.8.0-arm64.exe
+    InstallerSha256: 6D88D706A0990DC4E546A261C2607FED83928678588FFC6DD24769DCD429C1CD
+    ProductCode: "{B2D47F93-81C6-4A0E-B5F3-7C9E1A2D6084}_is1"
+ManifestType: installer
+ManifestVersion: 1.6.0

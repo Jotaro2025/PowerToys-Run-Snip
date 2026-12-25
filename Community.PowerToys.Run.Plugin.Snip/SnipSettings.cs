@@ -83,6 +83,12 @@ public sealed class SnipSettings
     /// </summary>
     public bool HistoryEnabled { get; set; }
 
+    /// <summary>
+    /// Auto-expire unpinned screenshot history entries older than this many
+    /// days (0-3650; 0 = never expire). Pinned/starred entries are exempt.
+    /// </summary>
+    public int HistoryRetentionDays { get; set; }
+
     /// <summary>Delay before the capture starts, giving PowerToys Run time to hide.</summary>
     public int CaptureDelayMs { get; set; } = 150;
 
@@ -260,6 +266,12 @@ public sealed class SnipSettings
     /// <summary>Beautify drop shadow under the image.</summary>
     public bool BeautifyShadow { get; set; } = true;
 
+    /// <summary>Beautify drop shadow intensity (0-100 percent). Default 50.</summary>
+    public int BeautifyShadowIntensity { get; set; } = 50;
+
+    /// <summary>Beautify background preset (solid color/transparent or gradient).</summary>
+    public BeautifyBackgroundPreset BeautifyBackgroundPreset { get; set; } = BeautifyBackgroundPreset.Solid;
+
     /// <summary>Beautify background color <c>#RRGGBB</c>; empty = transparent.</summary>
     public string BeautifyBackgroundColorHex { get; set; } = "#FFFFFF";
 
@@ -323,6 +335,7 @@ public sealed class SnipSettings
             GifMaxDimension = GifMaxDimension,
             GifMaxFrames = GifMaxFrames,
             HistoryEnabled = HistoryEnabled,
+            HistoryRetentionDays = HistoryRetentionDays,
             CaptureDelayMs = CaptureDelayMs,
             ScrollIntervalMs = ScrollIntervalMs,
             ScrollMaxTiles = ScrollMaxTiles,
@@ -361,6 +374,8 @@ public sealed class SnipSettings
             BeautifyPadding = BeautifyPadding,
             BeautifyCornerRadius = BeautifyCornerRadius,
             BeautifyShadow = BeautifyShadow,
+            BeautifyShadowIntensity = BeautifyShadowIntensity,
+            BeautifyBackgroundPreset = BeautifyBackgroundPreset,
             BeautifyBackgroundColorHex = BeautifyBackgroundColorHex,
             LastSelection = LastSelection,
         };
@@ -390,6 +405,7 @@ public sealed class SnipSettings
         GifMaxDimension = other.GifMaxDimension;
         GifMaxFrames = other.GifMaxFrames;
         HistoryEnabled = other.HistoryEnabled;
+        HistoryRetentionDays = other.HistoryRetentionDays;
         CaptureDelayMs = other.CaptureDelayMs;
         ScrollIntervalMs = other.ScrollIntervalMs;
         ScrollMaxTiles = other.ScrollMaxTiles;
@@ -427,6 +443,8 @@ public sealed class SnipSettings
         BeautifyPadding = other.BeautifyPadding;
         BeautifyCornerRadius = other.BeautifyCornerRadius;
         BeautifyShadow = other.BeautifyShadow;
+        BeautifyShadowIntensity = other.BeautifyShadowIntensity;
+        BeautifyBackgroundPreset = other.BeautifyBackgroundPreset;
         BeautifyBackgroundColorHex = other.BeautifyBackgroundColorHex;
     }
 }

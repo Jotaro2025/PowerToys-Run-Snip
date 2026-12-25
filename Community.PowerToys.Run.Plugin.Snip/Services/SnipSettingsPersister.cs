@@ -519,6 +519,7 @@ internal static class SnipSettingsPersister
             OptionPatch.Number("GifMaxDimension", Math.Clamp(settings.GifMaxDimension, 240, 2560)),
             OptionPatch.Number("GifMaxFrames", Math.Clamp(settings.GifMaxFrames, 10, 600)),
             OptionPatch.Bool(HistoryEnabledKey, settings.HistoryEnabled),
+            OptionPatch.Number("HistoryRetentionDays", Math.Clamp(settings.HistoryRetentionDays, 0, 3650)),
 
             // Settings-window save = explicit choice from now on: the
             // marker stops the legacy-default migration from re-deciding
@@ -566,6 +567,8 @@ internal static class SnipSettingsPersister
             OptionPatch.Number("BeautifyPadding", Math.Clamp(settings.BeautifyPadding, 0, 256)),
             OptionPatch.Number("BeautifyCornerRadius", Math.Clamp(settings.BeautifyCornerRadius, 0, 64)),
             OptionPatch.Bool("BeautifyShadow", settings.BeautifyShadow),
+            OptionPatch.Number("BeautifyShadowIntensity", Math.Clamp(settings.BeautifyShadowIntensity, 0, 100)),
+            OptionPatch.ComboBox("BeautifyBackgroundPreset", Enum.IsDefined(settings.BeautifyBackgroundPreset) ? (int)settings.BeautifyBackgroundPreset : (int)BeautifyBackgroundPreset.Solid),
             OptionPatch.Text("BeautifyBackgroundColorHex", settings.BeautifyBackgroundColorHex ?? string.Empty),
         };
 

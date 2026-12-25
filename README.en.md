@@ -141,7 +141,7 @@ Loaded with `DynamicLoading`; `Wox.Plugin` and related assemblies come from Powe
 
 ### Dedicated settings window (recommended)
 
-PowerToys Run → `snip` → **Settings**. Fluent sidebar navigation with **General / Hotkey / Translation / About** pages, an **Apply** button, live Local API start/stop with status, request metrics and endpoint listing, and a Firefox NMT language-pack manager. Saves atomically to PowerToys Run `settings.json`, kept in sync with the system settings page.
+PowerToys Run → `snip` → **Settings**. Fluent 2 sidebar navigation with **General / Save & export / Annotate & beautify / Hotkey / OCR & translate / About** pages (seamless integrated title bar and clickable file-name template chips), an **Apply** button, live export-beautify preview, live Local API start/stop with status, request metrics and endpoint listing, and a Firefox NMT language-pack manager. Saves atomically to PowerToys Run `settings.json`, kept in sync with the system settings page.
 
 ### PowerToys system settings page
 
@@ -258,9 +258,9 @@ Security: constant-time token comparison (**`Authorization: Bearer <token>` head
 
 ## Build, test & local deploy
 
-Requires the .NET 10 SDK and an installed PowerToys (for `Wox.Plugin` etc.). For CI / no full install, use repo `build/PowerToysRefs` as `-p:PowerToysInstallDir=...` (see `.github/workflows/ci.yml`; those are PowerToys 0.97.0 compile-time references — provenance, hashes, and how they relate to the ≥ 0.100 runtime requirement are in [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md)).
+Requires the .NET 10 SDK. All three projects plus `scripts/pack-release.ps1`, `build/build-installer.ps1`, and `scripts/deploy-local.ps1`'s build step now default to the checked-in `build/PowerToysRefs` compile-time references (PowerToys 0.97.0), so builds succeed with zero conflicts on both PowerToys 0.100–0.102 (.NET 10) and 0.103+ (.NET 11) machines; see [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md). Command Palette (CmdPal) evaluation is documented in [`docs/cmdpal-evaluation.md`](docs/cmdpal-evaluation.md).
 
-All three projects enable NuGet lock files (`RestorePackagesWithLockFile`), and the `packages.lock.json` next to each project is committed to pin transitive versions; after adding or upgrading a dependency, re-run `dotnet restore` and commit the updated lock files. Locally, `dotnet restore -p:RestoreLockedMode=true` enforces the lock files and fails on drift (CI does not enforce this yet; that lands with the pending workflow update).
+All three projects enable NuGet lock files (`RestorePackagesWithLockFile`), and the `packages.lock.json` next to each project is committed to pin transitive versions; after adding or upgrading a dependency, re-run `dotnet restore` and commit the updated lock files. Both CI and local builds enforce lock files via `-p:RestoreLockedMode=true`.
 
 ```powershell
 dotnet build Community.PowerToys.Run.Plugin.Snip
@@ -308,7 +308,7 @@ Requires [Inno Setup](https://jrsoftware.org/isinfo.php) **6.5+** (`choco instal
 
 The script builds `win-x64` and `win-arm64`, stages each layout, then compiles the two installers from `installer/Snip.iss` into `artifacts/installer/`. The version comes from `plugin.json` and is passed as `ISCC /DAppVersion=…`. On Linux ISCC can run under wine (pass the Windows-side path as `-IsccPath`).
 
-CI (`.github/workflows/installer.yml`) builds the two installers and the zip on Windows and uploads them as artifacts; pushing a `v*` tag also attaches them to the GitHub Release. (A `SHA256SUMS` file and a build-provenance attestation will only ship with releases once the pending workflow update is applied; the current workflow attaches just the installers and the zip.)
+CI (`.github/workflows/installer.yml`) builds the two installers and the zip on Windows and uploads them as artifacts; pushing a `v*` tag also generates `SHA256SUMS.txt`, attaches build-provenance attestations, and publishes them to the GitHub Release.
 
 Windows manual checklist: [docs/windows-e2e-checklist.md](docs/windows-e2e-checklist.md).
 

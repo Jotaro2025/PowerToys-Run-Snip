@@ -136,6 +136,11 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
             return [CreateRepeatCommand(score: 100)];
         }
 
+        if (IsPinsKeyword(search))
+        {
+            return [CreateTogglePinsCommand(score: 100)];
+        }
+
         string? openPath = ExtractInlineOpenPath(search);
         if (openPath != null)
         {
@@ -212,6 +217,39 @@ public partial class Main : IPlugin, IPluginI18n, ISettingProvider, IContextMenu
         => search.Equals("paste", StringComparison.OrdinalIgnoreCase)
             || search.Equals("clipboard", StringComparison.OrdinalIgnoreCase)
             || search.Equals("剪贴板", StringComparison.Ordinal);
+
+    private static bool IsPinsKeyword(string search)
+        => search.Equals("pins", StringComparison.OrdinalIgnoreCase)
+            || search.Equals("贴图", StringComparison.Ordinal);
+
+    private Result CreateTogglePinsCommand(int score)
+    {
+        bool hasHidden = PinImageWindow.HiddenPinCount > 0;
+        return new Result
+        {
+            Title = hasHidden
+                ? Properties.Resources.cmd_pins_restore_title
+                : Properties.Resources.cmd_pins_hide_title,
+            SubTitle = hasHidden
+                ? Properties.Resources.cmd_pins_restore_subtitle.Replace(
+                    "{0}",
+                    PinImageWindow.HiddenPinCount.ToString(System.Globalization.CultureInfo.CurrentCulture),
+                    StringComparison.Ordinal)
+                : Properties.Resources.cmd_pins_hide_subtitle,
+            IcoPath = GetIconPath("Snip"),
+            Score = score,
+            ContextData = ActionContextTag,
+            Action = _ =>
+            {
+                if (!_disposed)
+                {
+                    PinImageWindow.ToggleAllPinsVisibility();
+                }
+
+                return true;
+            },
+        };
+    }
 
     /// <summary>
     /// Extracts the path from <c>open &lt;path&gt;</c> / <c>打开 &lt;path&gt;</c>.

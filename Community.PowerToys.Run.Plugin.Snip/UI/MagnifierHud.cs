@@ -275,7 +275,7 @@ internal sealed class MagnifierHud
         try
         {
             ClipboardService.CopyText(value);
-            _hintText.Foreground = new SolidColorBrush(Color.FromRgb(72, 210, 110));
+            _hintText.Foreground = new SolidColorBrush(Color.FromRgb(76, 194, 255));
             _hintText.Text = $"{Properties.Resources.ocr_copied}: {value}";
 
             // The hint is part of the measured HUD; force a re-measure on

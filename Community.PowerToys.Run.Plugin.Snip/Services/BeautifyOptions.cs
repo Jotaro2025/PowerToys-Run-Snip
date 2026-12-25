@@ -3,12 +3,9 @@
 // See the LICENSE file in the project root for more information.
 
 using System;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
-using System.Windows.Media.Imaging;
+
+using Community.PowerToys.Run.Plugin.Snip.Models;
 
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
@@ -24,6 +21,12 @@ public sealed record BeautifyOptions
     /// <summary>Draw a soft drop shadow under the image.</summary>
     public bool Shadow { get; init; } = true;
 
+    /// <summary>Shadow strength percent (0-100). Default 50 matches the original shadow.</summary>
+    public int ShadowIntensity { get; init; } = 50;
+
+    /// <summary>Background style preset (solid/transparent or gradient).</summary>
+    public BeautifyBackgroundPreset BackgroundPreset { get; init; } = BeautifyBackgroundPreset.Solid;
+
     /// <summary>Background color behind the padding; <c>null</c> = transparent.</summary>
     public Color? Background { get; init; } = Colors.White;
 
@@ -36,6 +39,10 @@ public sealed record BeautifyOptions
             Padding = Math.Clamp(settings.BeautifyPadding, 0, 256),
             CornerRadius = Math.Clamp(settings.BeautifyCornerRadius, 0, 64),
             Shadow = settings.BeautifyShadow,
+            ShadowIntensity = Math.Clamp(settings.BeautifyShadowIntensity, 0, 100),
+            BackgroundPreset = Enum.IsDefined(settings.BeautifyBackgroundPreset)
+                ? settings.BeautifyBackgroundPreset
+                : BeautifyBackgroundPreset.Solid,
             Background = string.IsNullOrWhiteSpace(settings.BeautifyBackgroundColorHex)
                 ? null
                 : SnipSettings.ParseColorHexOrDefault(settings.BeautifyBackgroundColorHex, Colors.White),
@@ -43,5 +50,5 @@ public sealed record BeautifyOptions
     }
 
     /// <summary>True when applying these options would change nothing.</summary>
-    public bool IsNoOp => Padding <= 0 && CornerRadius <= 0 && !Shadow;
+    public bool IsNoOp => Padding <= 0 && CornerRadius <= 0 && !(Shadow && ShadowIntensity > 0);
 }

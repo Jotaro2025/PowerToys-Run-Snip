@@ -83,6 +83,7 @@ public sealed class SnipToolbar : Border
     private readonly Popup _penPopup;
     private readonly Popup _markPopup;
     private readonly Popup _moreCapturePopup;
+    private readonly List<UIElement> _liveCaptureMenuItems = new();
     private readonly Dictionary<string, Border> _popupItemBorders = new();
 
     private ToolbarChip _customColorChip = null!;
@@ -90,6 +91,7 @@ public sealed class SnipToolbar : Border
     private ToolbarChip _textBackgroundChip = null!;
     private TextBlock _textBackgroundChipText = null!;
     private List<Color> _recentColors = new();
+    private AnnotationKind? _selectedAnnotationKind;
     private string _lastShapeTool = ToolIds.Rect;
     private string _lastPenTool = ToolIds.Pen;
     private string _lastMarkTool = ToolIds.Step;
@@ -397,6 +399,9 @@ public sealed class SnipToolbar : Border
 
     public event EventHandler? HelpClicked;
 
+    /// <summary>Raised when the user requests a rotation or mirror flip from the overflow menu.</summary>
+    public event EventHandler<ImageTransformKind>? ImageTransformRequested;
+
     /// <summary>Raised by the A- / A+ buttons; argument is the preset step (-1 / +1).</summary>
     public event EventHandler<int>? FontSizeStepClicked;
 
@@ -440,10 +445,10 @@ public sealed class SnipToolbar : Border
 
     public bool ShowSaveButton { get; }
 
-    public bool EnableScrollCapture { get; }
+    public bool EnableScrollCapture { get; private set; }
 
     /// <summary>Whether GIF recording is offered (overflow menu + Shift+R).</summary>
-    public bool EnableGifRecording { get; }
+    public bool EnableGifRecording { get; private set; }
 
     public Color CurrentStroke { get; private set; }
 
@@ -568,7 +573,83 @@ public sealed class SnipToolbar : Border
         CurrentMosaicEffect = effect;
         UpdateMosaicToolTip();
         UpdateMosaicChips();
+        UpdateSecondaryBarVisibility();
         MosaicEffectChanged?.Invoke(this, effect);
+    }
+
+    /// <summary>
+    /// Synchronizes the secondary attribute bar with the currently selected
+    /// annotation (in Select mode) without firing restyle events back into
+    /// the canvas. Passing <c>null</c> collapses the secondary bar when Select
+    /// mode is active.
+    /// </summary>
+    public void SyncSelectedAnnotation(Annotation? selected)
+    {
+        _selectedAnnotationKind = selected?.Kind;
+        if (selected != null)
+        {
+            if (selected is MosaicAnnotation mosaic)
+            {
+                CurrentMosaicEffect = mosaic.Effect;
+                UpdateMosaicToolTip();
+                UpdateMosaicChips();
+                if (mosaic.Effect == MosaicEffectKind.SolidRedact)
+                {
+                    CurrentStroke = mosaic.Stroke;
+                    UpdateColorChips();
+                }
+
+                CurrentStrokeWidth = mosaic.StrokeWidth;
+                UpdateWidthChips();
+            }
+            else if (selected is TextAnnotation text)
+            {
+                CurrentStroke = text.Stroke;
+                UpdateColorChips();
+                TextBackgroundEnabled = text.BackgroundColor.HasValue;
+                UpdateTextBackgroundChip();
+                SetFontSize(text.FontSize);
+            }
+            else
+            {
+                CurrentStroke = selected.Stroke;
+                UpdateColorChips();
+                CurrentStrokeWidth = selected.StrokeWidth;
+                UpdateWidthChips();
+            }
+        }
+
+        UpdateSecondaryBarVisibility();
+        InvalidateLayoutCache();
+    }
+
+    /// <summary>
+    /// Hides live-desktop-only scroll/GIF capture items after a live capture
+    /// is promoted to centered image-edit mode (e.g. via rotate/flip).
+    /// </summary>
+    internal void DisableLiveDesktopCaptureTools()
+    {
+        EnableScrollCapture = false;
+        EnableGifRecording = false;
+        foreach (var item in _liveCaptureMenuItems)
+        {
+            item.Visibility = Visibility.Collapsed;
+        }
+
+        if (_scrollButton != null)
+        {
+            _scrollButton.Visibility = Visibility.Collapsed;
+        }
+
+        if (_scrollUpButton != null)
+        {
+            _scrollUpButton.Visibility = Visibility.Collapsed;
+        }
+
+        if (_recordButton != null)
+        {
+            _recordButton.Visibility = Visibility.Collapsed;
+        }
     }
 
     /// <summary>
@@ -733,6 +814,11 @@ public sealed class SnipToolbar : Border
         }
 
         ActiveTool = id;
+        if (id != ToolIds.Select)
+        {
+            _selectedAnnotationKind = null;
+        }
+
         SyncLastGroupTool(id);
         UpdateActiveTool();
         UpdateMosaicToolTip();
@@ -1051,35 +1137,81 @@ public sealed class SnipToolbar : Border
 
         if (EnableScrollCapture)
         {
-            panel.Children.Add(CreatePopupMenuItem(
+            var scrollDownItem = CreatePopupMenuItem(
                 ToolIcons.ScrollCapture,
                 Properties.Resources.tip_scroll,
                 () =>
                 {
                     CloseAllPopovers();
                     ScrollCaptureClicked?.Invoke(this, EventArgs.Empty);
-                }));
-            panel.Children.Add(CreatePopupMenuItem(
+                });
+            _liveCaptureMenuItems.Add(scrollDownItem);
+            panel.Children.Add(scrollDownItem);
+
+            var scrollUpItem = CreatePopupMenuItem(
                 ToolIcons.ScrollCaptureUp,
                 Properties.Resources.tip_scroll_up,
                 () =>
                 {
                     CloseAllPopovers();
                     ScrollUpCaptureClicked?.Invoke(this, EventArgs.Empty);
-                }));
+                });
+            _liveCaptureMenuItems.Add(scrollUpItem);
+            panel.Children.Add(scrollUpItem);
         }
 
         if (EnableGifRecording)
         {
-            panel.Children.Add(CreatePopupMenuItem(
+            var gifItem = CreatePopupMenuItem(
                 ToolIcons.Record,
                 Properties.Resources.tip_record_gif,
                 () =>
                 {
                     CloseAllPopovers();
                     RecordGifClicked?.Invoke(this, EventArgs.Empty);
-                }));
+                });
+            _liveCaptureMenuItems.Add(gifItem);
+            panel.Children.Add(gifItem);
         }
+
+        panel.Children.Add(new Border
+        {
+            Height = 1,
+            Margin = new Thickness(6, 4, 6, 4),
+            Background = new SolidColorBrush(SeparatorColor),
+        });
+        panel.Children.Add(CreatePopupMenuItem(
+            ToolIcons.RotateRight,
+            Properties.Resources.toolbar_rotate_cw,
+            () =>
+            {
+                CloseAllPopovers();
+                ImageTransformRequested?.Invoke(this, ImageTransformKind.RotateClockwise);
+            }));
+        panel.Children.Add(CreatePopupMenuItem(
+            ToolIcons.RotateLeft,
+            Properties.Resources.toolbar_rotate_ccw,
+            () =>
+            {
+                CloseAllPopovers();
+                ImageTransformRequested?.Invoke(this, ImageTransformKind.RotateCounterClockwise);
+            }));
+        panel.Children.Add(CreatePopupMenuItem(
+            ToolIcons.FlipHorizontal,
+            Properties.Resources.toolbar_flip_h,
+            () =>
+            {
+                CloseAllPopovers();
+                ImageTransformRequested?.Invoke(this, ImageTransformKind.FlipHorizontal);
+            }));
+        panel.Children.Add(CreatePopupMenuItem(
+            ToolIcons.FlipVertical,
+            Properties.Resources.toolbar_flip_v,
+            () =>
+            {
+                CloseAllPopovers();
+                ImageTransformRequested?.Invoke(this, ImageTransformKind.FlipVertical);
+            }));
 
         panel.Children.Add(new Border
         {
@@ -1337,10 +1469,65 @@ public sealed class SnipToolbar : Border
         bool focusInSecondary = Keyboard.FocusedElement is DependencyObject focused
             && IsWithin(focused, _secondaryBar);
 
-        if (_scrollActive || _gifRecording || _gifSaving || ActiveTool == ToolIds.Select)
+        if (_scrollActive || _gifRecording || _gifSaving)
         {
             _secondaryBar.Visibility = Visibility.Collapsed;
             if (focusInSecondary)
+            {
+                ActiveToolButton().Focus();
+            }
+
+            return;
+        }
+
+        if (ActiveTool == ToolIds.Select)
+        {
+            if (_selectedAnnotationKind == null)
+            {
+                _secondaryBar.Visibility = Visibility.Collapsed;
+                if (focusInSecondary)
+                {
+                    ActiveToolButton().Focus();
+                }
+
+                return;
+            }
+
+            _secondaryBar.Visibility = Visibility.Visible;
+            if (_selectedAnnotationKind == AnnotationKind.Text)
+            {
+                _colorPanel.Visibility = Visibility.Visible;
+                _textBackgroundChip.Visibility = Visibility.Visible;
+                _mosaicModePanel.Visibility = Visibility.Collapsed;
+                _secondarySep.Visibility = Visibility.Visible;
+                _widthPanel.Visibility = Visibility.Collapsed;
+                _fontPanel.Visibility = Visibility.Visible;
+            }
+            else if (_selectedAnnotationKind == AnnotationKind.Mosaic)
+            {
+                _colorPanel.Visibility = CurrentMosaicEffect == MosaicEffectKind.SolidRedact
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                _textBackgroundChip.Visibility = Visibility.Collapsed;
+                _mosaicModePanel.Visibility = Visibility.Visible;
+                _secondarySep.Visibility = Visibility.Visible;
+                _widthPanel.Visibility = Visibility.Visible;
+                _fontPanel.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                _colorPanel.Visibility = Visibility.Visible;
+                _textBackgroundChip.Visibility = Visibility.Collapsed;
+                _mosaicModePanel.Visibility = Visibility.Collapsed;
+                _secondarySep.Visibility = Visibility.Visible;
+                _widthPanel.Visibility = Visibility.Visible;
+                _fontPanel.Visibility = Visibility.Collapsed;
+            }
+
+            if (focusInSecondary
+                && Keyboard.FocusedElement is DependencyObject stillSelFocused
+                && IsWithin(stillSelFocused, _secondaryBar)
+                && !IsEffectivelyVisible(stillSelFocused))
             {
                 ActiveToolButton().Focus();
             }

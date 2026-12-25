@@ -16,7 +16,10 @@
          skips launching PowerToys so no headless/unreachable instance is left behind.
 
 .PARAMETER PowerToysInstallDir
-  Path to PowerToys install. Default: C:\Program Files\PowerToys
+  Path to PowerToys install (for launching PowerToys.exe). Default: C:\Program Files\PowerToys
+
+.PARAMETER PowerToysRefsDir
+  Path to compile-time PowerToys reference assemblies. Default: <repo>/build/PowerToysRefs
 
 .PARAMETER Configuration
   Build configuration. Default: Release
@@ -39,6 +42,7 @@
 [CmdletBinding()]
 param(
     [string] $PowerToysInstallDir = "C:\Program Files\PowerToys",
+    [string] $PowerToysRefsDir = "",
     [string] $Configuration = "Release",
     [string] $PluginDir = "",
     [switch] $SkipBuild,
@@ -50,6 +54,9 @@ param(
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (-not $PowerToysRefsDir) {
+    $PowerToysRefsDir = Join-Path $RepoRoot "build\PowerToysRefs"
+}
 $Project = Join-Path $RepoRoot "Community.PowerToys.Run.Plugin.Snip\Community.PowerToys.Run.Plugin.Snip.csproj"
 $PowerToysExe = Join-Path $PowerToysInstallDir "PowerToys.exe"
 
@@ -134,7 +141,7 @@ if (-not $SkipBuild) {
     & dotnet build $Project `
         -c $Configuration `
         -p:EnableWindowsTargeting=true `
-        "-p:PowerToysInstallDir=$PowerToysInstallDir" `
+        "-p:PowerToysInstallDir=$PowerToysRefsDir" `
         -v:m
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet build failed with exit code $LASTEXITCODE"
@@ -204,7 +211,8 @@ $robocopyArgs = @(
     $PluginDir,
     "/E",
     "/PURGE",
-    "/XF", "*.pdb",
+    "/XF", "*.pdb", "*.lib",
+    "/XD", "android", "ios", "linux-x64", "linux-arm64", "osx-arm64",
     "/NFL", "/NDL", "/NJH", "/NJS", "/NC", "/NS"
 )
 & robocopy @robocopyArgs

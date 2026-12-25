@@ -24,6 +24,12 @@ internal sealed class FluentSettingsTheme
     private const int DwmwaCaptionColor = 35;
     private const int DwmwcpRound = 2;
 
+    /// <summary>Unified Fluent 2 typography stack shared across all Snip windows and dialogs.</summary>
+    public static readonly FontFamily BodyFont = new("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+
+    private static readonly SolidColorBrush DarkDialogBg = Freeze("#1E1E22");
+    private static readonly SolidColorBrush DarkDialogFg = Freeze("#F5F5F7");
+
     // Control templates are identical for every control of a kind under one
     // theme, but each is built by XamlReader.Parse. Cache one per kind per
     // theme instance instead of parsing ~60 times to open the settings page;
@@ -252,6 +258,46 @@ internal sealed class FluentSettingsTheme
                 int captionColor = c.R | (c.G << 8) | (c.B << 16);
                 _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaCaptionColor, ref captionColor, sizeof(int));
             }
+        }
+
+        if (new WindowInteropHelper(window).Handle != IntPtr.Zero)
+        {
+            ApplyDwm();
+        }
+        else
+        {
+            window.SourceInitialized += (_, _) => ApplyDwm();
+        }
+    }
+
+    /// <summary>
+    /// Applies Fluent 2 dark dialog chrome (surface, typography, DWM dark mode,
+    /// rounded corners, and caption color). Safe on the dedicated snip STA.
+    /// </summary>
+    public static void ApplyDarkDialogChrome(Window window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        window.Background = DarkDialogBg;
+        window.Foreground = DarkDialogFg;
+        window.FontFamily = BodyFont;
+        window.UseLayoutRounding = true;
+        window.SnapsToDevicePixels = true;
+
+        void ApplyDwm()
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero)
+            {
+                return;
+            }
+
+            int dark = 1;
+            _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+            int corner = DwmwcpRound;
+            _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref corner, sizeof(int));
+            Color c = DarkDialogBg.Color;
+            int captionColor = c.R | (c.G << 8) | (c.B << 16);
+            _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmwaCaptionColor, ref captionColor, sizeof(int));
         }
 
         if (new WindowInteropHelper(window).Handle != IntPtr.Zero)
@@ -541,7 +587,7 @@ internal sealed class FluentSettingsTheme
         string xaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
             + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='TextBox'>"
-            + "<Border x:Name='chrome' CornerRadius='5' Background='{TemplateBinding Background}'"
+            + "<Border x:Name='chrome' CornerRadius='6' Background='{TemplateBinding Background}'"
             + " BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}'"
             + " SnapsToDevicePixels='True'>"
             + "<ScrollViewer x:Name='PART_ContentHost' Margin='0' VerticalAlignment='{TemplateBinding VerticalContentAlignment}'/>"
@@ -572,7 +618,7 @@ internal sealed class FluentSettingsTheme
         string xaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'"
             + " xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>"
-            + "<Border x:Name='chrome' CornerRadius='5' Background='{TemplateBinding Background}'"
+            + "<Border x:Name='chrome' CornerRadius='6' Background='{TemplateBinding Background}'"
             + " BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}'"
             + " Padding='{TemplateBinding Padding}'>"
             + "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>"

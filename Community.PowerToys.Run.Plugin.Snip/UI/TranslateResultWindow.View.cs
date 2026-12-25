@@ -128,7 +128,7 @@ public sealed partial class TranslateResultWindow
         _imageScroll.ScrollToHorizontalOffset((contentX * clamped) - anchor.X);
         _imageScroll.ScrollToVerticalOffset((contentY * clamped) - anchor.Y);
         UpdateZoomCursor();
-        _status.Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 108));
+        _status.Foreground = _theme.TextSecondary;
         _status.Text = $"{Math.Round(clamped * 100)}%";
     }
 

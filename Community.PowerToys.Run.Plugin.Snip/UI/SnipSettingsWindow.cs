@@ -52,13 +52,19 @@ public sealed partial class SnipSettingsWindow : Window
     private TextBox _beautifyPadding = null!;
     private TextBox _beautifyRadius = null!;
     private CheckBox _beautifyShadow = null!;
+    private TextBox _beautifyShadowIntensity = null!;
+    private ComboBox _beautifyBackgroundPreset = null!;
     private TextBox _beautifyBackground = null!;
+    private Border _beautifyPreviewOuter = null!;
+    private Border _beautifyPreviewInner = null!;
+    private System.Windows.Media.Effects.DropShadowEffect _beautifyPreviewShadow = null!;
     private CheckBox _copyAfter = null!;
     private CheckBox _notifyOnCopy = null!;
     private CheckBox _checkForUpdates = null!;
     private CheckBox _verboseScrollLogging = null!;
     private CheckBox _autoSave = null!;
     private CheckBox _historyEnabled = null!;
+    private TextBox _historyRetentionDays = null!;
     private TextBlock _historyStatus = null!;
     private TextBox _delayMs = null!;
     private TextBox _scrollIntervalMs = null!;
@@ -138,7 +144,7 @@ public sealed partial class SnipSettingsWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = false;
         Topmost = true;
-        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+        FontFamily = FluentSettingsTheme.BodyFont;
         FontSize = 13;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
@@ -661,9 +667,7 @@ public sealed partial class SnipSettingsWindow : Window
         }
 
         _fileNameTemplate.Text = text;
-        _fileNameTemplate.SelectionStart = selectionStart;
-        _fileNameTemplate.SelectionLength = selectionLength;
-        _fileNameTemplate.CaretIndex = selectionStart + selectionLength;
+        _fileNameTemplate.Select(selectionStart, selectionLength);
     }
 
     internal void ApplySettingsSearchForTest(string needle) => ApplySettingsSearch(needle);

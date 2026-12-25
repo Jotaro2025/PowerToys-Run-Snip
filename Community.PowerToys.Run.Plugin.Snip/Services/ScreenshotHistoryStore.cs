@@ -274,7 +274,8 @@ public sealed class ScreenshotHistoryStore
         int pixelHeight,
         ImageEditOrigin origin,
         DateTimeOffset? createdUtc = null,
-        long? expectedGeneration = null)
+        long? expectedGeneration = null,
+        int retentionDays = 0)
     {
         ArgumentNullException.ThrowIfNull(pngBytes);
         ArgumentNullException.ThrowIfNull(thumbnailPngBytes);
@@ -330,7 +331,7 @@ public sealed class ScreenshotHistoryStore
                     var touched = existing with { CreatedUtc = now, Origin = origin };
                     entries.Remove(existing);
                     entries.Add(touched);
-                    PruneAndSave(entries, protectedId: touched.Id, state.Generation);
+                    PruneAndSave(entries, protectedId: touched.Id, state.Generation, retentionDays, now);
                     SweepOrphans(entries);
                     return touched;
                 }
@@ -372,7 +373,7 @@ public sealed class ScreenshotHistoryStore
                     Origin = origin,
                 };
                 entries.Add(entry);
-                PruneAndSave(entries, protectedId: id, state.Generation);
+                PruneAndSave(entries, protectedId: id, state.Generation, retentionDays, now);
                 SweepOrphans(entries);
                 return entry;
             }
@@ -404,7 +405,7 @@ public sealed class ScreenshotHistoryStore
     /// returned but no file is deleted, so the on-disk index never points
     /// at a deleted image.
     /// </summary>
-    public IReadOnlyList<ScreenshotHistoryEntry> List()
+    public IReadOnlyList<ScreenshotHistoryEntry> List(int retentionDays = 0, DateTimeOffset? nowUtc = null)
     {
         lock (_sync)
         {
@@ -428,9 +429,13 @@ public sealed class ScreenshotHistoryStore
             bool changed = entries.Count != state.Entries.Count;
 
             var evictIds = entries
-                .Where(e => EffectiveByteSize(e) > _maxTotalBytes)
+                .Where(e => !e.IsPinned && EffectiveByteSize(e) > _maxTotalBytes)
                 .Select(e => e.Id)
                 .ToList();
+            evictIds.AddRange(SelectExpiredEvictions(
+                entries.Where(e => !evictIds.Contains(e.Id)).ToList(),
+                retentionDays,
+                nowUtc ?? DateTimeOffset.UtcNow));
             var remaining = entries.Where(e => !evictIds.Contains(e.Id)).ToList();
             evictIds.AddRange(SelectEvictions(
                 remaining.OrderBy(e => e.CreatedUtc).ToList(),
@@ -455,7 +460,7 @@ public sealed class ScreenshotHistoryStore
                     Log.Warn(
                         $"Snip history prune could not be persisted: {ex.Message}",
                         typeof(ScreenshotHistoryStore));
-                    return entries.OrderByDescending(e => e.CreatedUtc).ToList();
+                    return entries.OrderByDescending(e => e.IsPinned).ThenByDescending(e => e.CreatedUtc).ToList();
                 }
 
                 foreach (string evictId in evictIds)
@@ -466,8 +471,79 @@ public sealed class ScreenshotHistoryStore
             }
 
             SweepOrphans(entries);
-            return entries.OrderByDescending(e => e.CreatedUtc).ToList();
+            return entries.OrderByDescending(e => e.IsPinned).ThenByDescending(e => e.CreatedUtc).ToList();
         }
+    }
+
+    /// <summary>Stars/pins or unpins one entry. Returns true when it existed.</summary>
+    public bool SetPinned(string id, bool isPinned)
+    {
+        if (!IsValidId(id))
+        {
+            return false;
+        }
+
+        lock (_sync)
+        {
+            using var crossProcess = AcquireCrossProcessLock();
+            if (crossProcess == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                var state = LoadIndex(persistCleanedIndex: true);
+                if (state.ReadFailed)
+                {
+                    return false;
+                }
+
+                int index = state.Entries.FindIndex(e => e.Id == id);
+                if (index < 0)
+                {
+                    return false;
+                }
+
+                var current = state.Entries[index];
+                if (current.IsPinned == isPinned)
+                {
+                    return true;
+                }
+
+                state.Entries[index] = current with { IsPinned = isPinned };
+                SaveIndex(state.Entries, state.Generation);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Warn($"Snip history pin toggle failed: {ex.Message}", typeof(ScreenshotHistoryStore));
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns ids of unpinned entries older than <paramref name="retentionDays"/>
+    /// relative to <paramref name="nowUtc"/>. Zero or negative disables expiry.
+    /// </summary>
+    internal static IReadOnlyList<string> SelectExpiredEvictions(
+        IReadOnlyList<ScreenshotHistoryEntry> entries,
+        int retentionDays,
+        DateTimeOffset nowUtc,
+        string? protectedId = null)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        if (retentionDays <= 0)
+        {
+            return [];
+        }
+
+        DateTimeOffset cutoff = nowUtc.AddDays(-retentionDays);
+        return entries
+            .Where(e => !e.IsPinned && e.Id != protectedId && e.CreatedUtc < cutoff)
+            .Select(e => e.Id)
+            .ToList();
     }
 
     /// <summary>Number of entries currently stored.</summary>
@@ -643,7 +719,7 @@ public sealed class ScreenshotHistoryStore
                 break;
             }
 
-            if (remaining <= 1 || entry.Id == protectedId)
+            if (remaining <= 1 || entry.Id == protectedId || entry.IsPinned)
             {
                 continue;
             }
@@ -756,14 +832,24 @@ public sealed class ScreenshotHistoryStore
     /// evicted files (same safe order as <see cref="Delete"/>).
     /// Caller must hold <c>_sync</c> and the cross-process mutex.
     /// </summary>
-    private void PruneAndSave(List<ScreenshotHistoryEntry> entries, string protectedId, long generation)
+    private void PruneAndSave(
+        List<ScreenshotHistoryEntry> entries,
+        string protectedId,
+        long generation,
+        int retentionDays,
+        DateTimeOffset nowUtc)
     {
         // Legacy single entries over the byte cap go too (the protected,
         // just-recorded entry was already verified within the cap by Add).
         var evictIds = entries
-            .Where(e => e.Id != protectedId && EffectiveByteSize(e) > _maxTotalBytes)
+            .Where(e => e.Id != protectedId && !e.IsPinned && EffectiveByteSize(e) > _maxTotalBytes)
             .Select(e => e.Id)
             .ToList();
+        evictIds.AddRange(SelectExpiredEvictions(
+            entries.Where(e => !evictIds.Contains(e.Id)).ToList(),
+            retentionDays,
+            nowUtc,
+            protectedId));
         var remaining = entries.Where(e => !evictIds.Contains(e.Id)).ToList();
         evictIds.AddRange(SelectEvictions(
             remaining.OrderBy(e => e.CreatedUtc).ToList(),

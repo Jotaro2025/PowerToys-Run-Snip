@@ -46,13 +46,17 @@ public sealed partial class SnipSettingsWindow
         _beautifyPadding.Text = _draft.BeautifyPadding.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _beautifyRadius.Text = _draft.BeautifyCornerRadius.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _beautifyShadow.IsChecked = _draft.BeautifyShadow;
+        _beautifyShadowIntensity.Text = _draft.BeautifyShadowIntensity.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        SelectBeautifyBackgroundPreset(_draft.BeautifyBackgroundPreset);
         _beautifyBackground.Text = _draft.BeautifyBackgroundColorHex ?? string.Empty;
+        UpdateBeautifyPreview();
         _copyAfter.IsChecked = _draft.CopyAfterCapture;
         _notifyOnCopy.IsChecked = _draft.NotifyOnCopy;
         _checkForUpdates.IsChecked = _draft.CheckForUpdates;
         _verboseScrollLogging.IsChecked = _draft.VerboseScrollLogging;
         _autoSave.IsChecked = _draft.AutoSaveAfterCapture;
         _historyEnabled.IsChecked = _draft.HistoryEnabled;
+        _historyRetentionDays.Text = _draft.HistoryRetentionDays.ToString(System.Globalization.CultureInfo.InvariantCulture);
         UpdateHistoryStatus(cleared: false);
         _delayMs.Text = _draft.CaptureDelayMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _scrollIntervalMs.Text = _draft.ScrollIntervalMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -240,6 +244,8 @@ public sealed partial class SnipSettingsWindow
         _draft.BeautifyPadding = ReadNumber(_beautifyPadding, Properties.Resources.opt_beautify_padding_label, 0, 256, _draft.BeautifyPadding);
         _draft.BeautifyCornerRadius = ReadNumber(_beautifyRadius, Properties.Resources.opt_beautify_radius_label, 0, 64, _draft.BeautifyCornerRadius);
         _draft.BeautifyShadow = _beautifyShadow.IsChecked == true;
+        _draft.BeautifyShadowIntensity = ReadNumber(_beautifyShadowIntensity, Properties.Resources.opt_beautify_shadow_intensity_label, 0, 100, _draft.BeautifyShadowIntensity);
+        _draft.BeautifyBackgroundPreset = SelectedBeautifyBackgroundPreset();
         _draft.BeautifyBackgroundColorHex = _beautifyBackground.Text?.Trim() ?? string.Empty;
         _draft.CopyAfterCapture = _copyAfter.IsChecked == true;
         _draft.NotifyOnCopy = _notifyOnCopy.IsChecked == true;
@@ -247,6 +253,7 @@ public sealed partial class SnipSettingsWindow
         _draft.VerboseScrollLogging = _verboseScrollLogging.IsChecked == true;
         _draft.AutoSaveAfterCapture = _autoSave.IsChecked == true;
         _draft.HistoryEnabled = _historyEnabled.IsChecked == true;
+        _draft.HistoryRetentionDays = ReadNumber(_historyRetentionDays, Properties.Resources.opt_history_retention_label, 0, 3650, _draft.HistoryRetentionDays);
         _draft.CaptureDelayMs = delay;
         _draft.ScrollIntervalMs = ReadNumber(_scrollIntervalMs, Properties.Resources.opt_scroll_interval_label, 50, 1000, _draft.ScrollIntervalMs);
         _draft.ScrollMaxTiles = ReadNumber(_scrollMaxTiles, Properties.Resources.opt_scroll_maxtiles_label, 10, 500, _draft.ScrollMaxTiles);
@@ -288,6 +295,70 @@ public sealed partial class SnipSettingsWindow
         _draft.FirefoxNmtSourceLanguage = SelectedFirefoxNmtSourceLanguage();
         _draft.FirefoxNmtOfflineMode = _fnmtOfflineMode.IsChecked == true;
         _draft.FirefoxNmtIdleUnloadMinutes = ReadNumber(_fnmtIdleUnload, Properties.Resources.opt_tr_fnmt_idle_label, 0, FirefoxNmtTranslatorCache.MaxIdleUnloadMinutes, _draft.FirefoxNmtIdleUnloadMinutes);
+    }
+
+    private void SelectBeautifyBackgroundPreset(BeautifyBackgroundPreset preset)
+    {
+        if (_beautifyBackgroundPreset == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < _beautifyBackgroundPreset.Items.Count; i++)
+        {
+            if (_beautifyBackgroundPreset.Items[i] is ComboBoxItem item
+                && item.Tag is BeautifyBackgroundPreset tag
+                && tag == preset)
+            {
+                _beautifyBackgroundPreset.SelectedIndex = i;
+                return;
+            }
+        }
+
+        _beautifyBackgroundPreset.SelectedIndex = 0;
+    }
+
+    private BeautifyBackgroundPreset SelectedBeautifyBackgroundPreset()
+        => _beautifyBackgroundPreset?.SelectedItem is ComboBoxItem item && item.Tag is BeautifyBackgroundPreset preset
+            ? preset
+            : BeautifyBackgroundPreset.Solid;
+
+    private void UpdateBeautifyPreview()
+    {
+        if (_beautifyPreviewOuter == null || _beautifyPreviewInner == null || _beautifyPreviewShadow == null)
+        {
+            return;
+        }
+
+        var preset = SelectedBeautifyBackgroundPreset();
+        int padding = int.TryParse(_beautifyPadding?.Text?.Trim(), out int p) ? Math.Clamp(p, 0, 256) : 32;
+        int radius = int.TryParse(_beautifyRadius?.Text?.Trim(), out int r) ? Math.Clamp(r, 0, 64) : 12;
+        int intensity = int.TryParse(_beautifyShadowIntensity?.Text?.Trim(), out int si) ? Math.Clamp(si, 0, 100) : 50;
+        bool shadowOn = _beautifyShadow?.IsChecked == true && intensity > 0;
+        string bgHex = _beautifyBackground?.Text?.Trim() ?? string.Empty;
+
+        var options = new BeautifyOptions
+        {
+            Padding = padding,
+            CornerRadius = radius,
+            Shadow = shadowOn,
+            ShadowIntensity = intensity,
+            BackgroundPreset = preset,
+            Background = string.IsNullOrWhiteSpace(bgHex)
+                ? null
+                : SnipSettings.ParseColorHexOrDefault(bgHex, Colors.White),
+        };
+
+        var brush = ExportBeautifier.CreateBackgroundBrush(options);
+        _beautifyPreviewOuter.Background = brush ?? Brushes.Transparent;
+        _beautifyPreviewOuter.Padding = new Thickness(Math.Clamp(padding * 0.45, 4, 36));
+        _beautifyPreviewInner.CornerRadius = new CornerRadius(Math.Clamp(radius * 0.75, 0, 28));
+        _beautifyPreviewShadow.Opacity = shadowOn ? (intensity / 100.0) * 0.7 : 0;
+        _beautifyPreviewShadow.BlurRadius = shadowOn ? Math.Clamp(4 + (intensity * 0.22), 4, 28) : 0;
+        if (_beautifyBackground != null)
+        {
+            _beautifyBackground.IsEnabled = preset == BeautifyBackgroundPreset.Solid;
+        }
     }
 
     private void SelectDefaultSaveFormat(ImageFileFormat format)

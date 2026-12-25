@@ -37,10 +37,19 @@ These are **compile-time references only**: the plugin project references
 them with `<Private>false</Private>`, they are never copied into the plugin
 folder or shipped, and at runtime the plugin binds to the host's own copies.
 That is why 0.97.0 references can coexist with the **PowerToys ≥ 0.100**
-runtime requirement (the first .NET 10 host; the plugin targets
-`net10.0-windows`): the references only fix the API surface the code
-compiles against. The trade-off is that host API changes after 0.97.0 are
-not detected by CI — refresh these DLLs from a current (≥ 0.100) PowerToys
-install, update the table above, and re-run the full test suite whenever
-the plugin starts using newer host APIs or a PowerToys release notes a
-breaking plugin-API change.
+runtime requirement (PowerToys 0.100–0.102 run on .NET 10, and PowerToys
+0.103+ runs on .NET 11 — e.g. `0.103.3551.0` references `System.Runtime 11.0.0.0`):
+the references only fix the API surface the code compiles against.
+
+Because referencing a .NET 11 PowerToys 0.103+ install directly from a
+`net10.0-windows` project triggers `MSB3277`/`CS1705` version-conflict errors
+at compile time, all three `.csproj` files (plus `scripts/pack-release.ps1`,
+`build/build-installer.ps1`, and `scripts/deploy-local.ps1`'s build step) now
+default to `build/PowerToysRefs`. The resulting `net10.0-windows` plugin DLL
+loads cleanly in both .NET 10 (0.100–0.102) and .NET 11 (0.103+) hosts.
+
+The trade-off is that host API changes after 0.97.0 are not detected by CI —
+refresh these DLLs (from a .NET 10 PowerToys install, or alongside a future
+target-framework bump to `net11.0-windows`), update the table above, and
+re-run the full test suite whenever the plugin starts using newer host APIs
+or a PowerToys release notes a breaking plugin-API change.

@@ -27,8 +27,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed class OcrResultWindow : Window, IDisposable
 {
-    private static readonly Color ErrorColor = Color.FromRgb(214, 48, 49);
-
     private readonly FluentSettingsTheme _theme = FluentSettingsTheme.Detect();
     private readonly BitmapSource _image;
     private readonly byte[]? _png;
@@ -73,19 +71,33 @@ public sealed class OcrResultWindow : Window, IDisposable
         MinHeight = 260;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = true;
-        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+        FontFamily = FluentSettingsTheme.BodyFont;
         FontSize = 14;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         _theme.ApplyWindowChrome(this);
 
-        var root = new Grid { Margin = new Thickness(14) };
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var root = new DockPanel { LastChildFill = true };
         Content = root;
+
+        // Bottom: Fluent footer bar with status on the left and actions on the right.
+        var bottom = new DockPanel { LastChildFill = true };
+        var footer = new Border
+        {
+            Background = _theme.FooterBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(16, 10, 16, 10),
+            Child = bottom,
+        };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
+
+        var contentGrid = new Grid { Margin = new Thickness(14, 14, 14, 12) };
+        contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        root.Children.Add(contentGrid);
 
         // Left: the captured region, scaled down to fit (never up).
         var imageHost = new Border
@@ -106,14 +118,14 @@ public sealed class OcrResultWindow : Window, IDisposable
         };
         RenderOptions.SetBitmapScalingMode(imageHost.Child, BitmapScalingMode.HighQuality);
         Grid.SetColumn(imageHost, 0);
-        root.Children.Add(imageHost);
+        contentGrid.Children.Add(imageHost);
 
         // Right: recognized QR/barcode banner (when detected) + recognized text, with a busy / error overlay on top.
         var textHost = new Grid();
         textHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         textHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(textHost, 2);
-        root.Children.Add(textHost);
+        contentGrid.Children.Add(textHost);
 
         _qrPayloadText = new TextBlock
         {
@@ -206,12 +218,6 @@ public sealed class OcrResultWindow : Window, IDisposable
         };
         Grid.SetRow(_overlay, 1);
         textHost.Children.Add(_overlay);
-
-        // Bottom: status on the left, actions on the right.
-        var bottom = new DockPanel { Margin = new Thickness(0, 10, 0, 0), LastChildFill = true };
-        Grid.SetRow(bottom, 1);
-        Grid.SetColumnSpan(bottom, 3);
-        root.Children.Add(bottom);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(buttons, Dock.Right);
@@ -553,12 +559,12 @@ public sealed class OcrResultWindow : Window, IDisposable
         try
         {
             ClipboardService.CopyText(text);
-            ShowTransientStatus(Properties.Resources.ocr_copied, Color.FromRgb(48, 175, 85));
+            ShowTransientStatus(Properties.Resources.ocr_copied, _theme.SuccessText.Color);
         }
         catch (Exception ex) when (ex is ExternalException or InvalidOperationException)
         {
             Log.Exception($"Snip OCR clipboard copy failed: {ex.Message}", ex, GetType());
-            ShowTransientStatus(Properties.Resources.ocr_copy_failed, ErrorColor);
+            ShowTransientStatus(Properties.Resources.ocr_copy_failed, _theme.ErrorText.Color);
         }
     }
 
@@ -616,12 +622,12 @@ public sealed class OcrResultWindow : Window, IDisposable
             System.IO.File.WriteAllText(dialog.FileName, OcrExport.Render(_lines, format));
             ShowTransientStatus(
                 $"{Properties.Resources.ocr_export_saved}: {System.IO.Path.GetFileName(dialog.FileName)}",
-                Color.FromRgb(48, 175, 85));
+                _theme.SuccessText.Color);
         }
         catch (Exception ex)
         {
             Log.Exception($"Snip OCR export failed: {ex.Message}", ex, GetType());
-            ShowTransientStatus(ex.Message, ErrorColor);
+            ShowTransientStatus(ex.Message, _theme.ErrorText.Color);
         }
     }
 

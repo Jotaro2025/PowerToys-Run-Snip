@@ -68,7 +68,7 @@ public sealed class TextTranslateWindow : Window
         MinWidth = 540;
         MinHeight = 380;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+        FontFamily = FluentSettingsTheme.BodyFont;
         FontSize = 13;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
@@ -165,8 +165,24 @@ public sealed class TextTranslateWindow : Window
 
     private void BuildUi()
     {
-        var root = new DockPanel { LastChildFill = true, Margin = new Thickness(14) };
+        var root = new DockPanel { LastChildFill = true };
         Content = root;
+
+        // Bottom Fluent footer bar.
+        var statusBar = new DockPanel();
+        var footer = new Border
+        {
+            Background = _theme.FooterBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(16, 10, 16, 10),
+            Child = statusBar,
+        };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
+
+        var body = new DockPanel { LastChildFill = true, Margin = new Thickness(14, 14, 14, 12) };
+        root.Children.Add(body);
 
         // Top toolbar: Source lang <-> Target lang + Translate button.
         var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
@@ -197,11 +213,7 @@ public sealed class TextTranslateWindow : Window
         langBar.Children.Add(_swapBtn);
         langBar.Children.Add(_targetLang);
         topBar.Children.Add(langBar);
-        root.Children.Add(topBar);
-
-        // Bottom status bar.
-        var statusBar = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
-        DockPanel.SetDock(statusBar, Dock.Bottom);
+        body.Children.Add(topBar);
 
         _charCount = new TextBlock
         {
@@ -221,7 +233,6 @@ public sealed class TextTranslateWindow : Window
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         statusBar.Children.Add(_statusText);
-        root.Children.Add(statusBar);
 
         // Main split grid: Source | Target.
         var grid = new Grid();
@@ -250,7 +261,7 @@ public sealed class TextTranslateWindow : Window
         Grid.SetColumn(rightCard, 2);
         grid.Children.Add(rightCard);
 
-        root.Children.Add(grid);
+        body.Children.Add(grid);
         UpdateCharCount();
     }
 

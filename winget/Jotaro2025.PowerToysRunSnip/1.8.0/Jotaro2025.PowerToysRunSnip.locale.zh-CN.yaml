@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+PackageIdentifier: Jotaro2025.PowerToysRunSnip
+PackageVersion: 1.8.0
+PackageLocale: zh-CN
+Publisher: Jotaro2025
+PublisherUrl: https://github.com/Jotaro2025
+PublisherSupportUrl: https://github.com/Jotaro2025/PowerToys-Run-Snip/issues
+Author: Jotaro2025
+PackageName: PowerToys Run Snip
+PackageUrl: https://github.com/Jotaro2025/PowerToys-Run-Snip
+License: MIT
+LicenseUrl: https://github.com/Jotaro2025/PowerToys-Run-Snip/blob/main/LICENSE
+ShortDescription: PowerToys Run 区域截图 / 滚动截图 / OCR / 离线译图插件
+Description: |-
+  采用 Fluent 2 界面的 PowerToys Run 插件，支持区域、窗口、全屏截图与实时重设样式标注、
+  旋转/镜像翻转、渐变导出美化、滚动截图与拼接、二维码/条形码识别、放大镜取色、
+  贴图窗口（支持 OCR / 翻译 / 重新编辑 / 批量隐藏恢复）、截图历史（收藏置顶与自动清理）、
+  内置离线 PaddleOCR，以及 Firefox NMT / 本地 OpenAI 兼容 API 翻译。需要 PowerToys 0.100+。
+Tags:
+  - powertoys
+  - 截图
+  - ocr
+  - 翻译
+ReleaseNotesUrl: https://github.com/Jotaro2025/PowerToys-Run-Snip/releases/tag/v1.8.0
+ManifestType: locale
+ManifestVersion: 1.6.0

@@ -18,4 +18,7 @@ public enum ImageEditOrigin
 
     /// <summary>An entry reopened from the screenshot history.</summary>
     History = 3,
+
+    /// <summary>A pinned floating image reopened for editing.</summary>
+    Pin = 4,
 }

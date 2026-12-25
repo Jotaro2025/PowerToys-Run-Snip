@@ -61,9 +61,25 @@ public sealed class ColorPickerWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
         Topmost = true;
-        Background = new SolidColorBrush(Color.FromRgb(32, 32, 36));
-        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+        Background = new SolidColorBrush(Color.FromRgb(30, 30, 34));
         FontSize = 12;
+        FluentSettingsTheme.ApplyDarkDialogChrome(this);
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                DialogResult = false;
+                Close();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Alt) == 0)
+            {
+                SelectedColor = CurrentColor;
+                DialogResult = true;
+                Close();
+                e.Handled = true;
+            }
+        };
 
         (_hue, _saturation, _value) = ColorMath.RgbToHsv(initial);
 
@@ -373,17 +389,27 @@ public sealed class ColorPickerWindow : Window
             CornerRadius = new CornerRadius(6),
             Margin = new Thickness(8, 0, 0, 0),
             Cursor = Cursors.Hand,
-            Background = new SolidColorBrush(accent ? Color.FromRgb(72, 160, 90) : Color.FromRgb(55, 55, 60)),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(accent ? Color.FromRgb(76, 194, 255) : Color.FromRgb(72, 72, 80)),
+            Background = new SolidColorBrush(accent ? Color.FromRgb(76, 194, 255) : Color.FromRgb(50, 50, 55)),
             Child = new TextBlock
             {
                 Text = text,
-                Foreground = Brushes.White,
+                FontWeight = accent ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = new SolidColorBrush(accent ? Color.FromRgb(0, 27, 46) : Color.FromRgb(245, 245, 247)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
         };
+        var hoverBg = new SolidColorBrush(accent ? Color.FromRgb(96, 205, 255) : Color.FromRgb(59, 59, 65));
+        var normalBg = (SolidColorBrush)button.Background;
+        var pressedBg = new SolidColorBrush(accent ? Color.FromRgb(59, 180, 242) : Color.FromRgb(42, 42, 47));
+        button.MouseEnter += (_, _) => button.Background = hoverBg;
+        button.MouseLeave += (_, _) => button.Background = normalBg;
+        button.MouseLeftButtonDown += (_, _) => button.Background = pressedBg;
         button.MouseLeftButtonUp += (sender, e) =>
         {
+            button.Background = normalBg;
             onClick();
             e.Handled = true;
         };
@@ -396,12 +422,17 @@ public sealed class ColorPickerWindow : Window
         const string xaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
             + "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='TextBox'>"
-            + "<Border Background='{TemplateBinding Background}' "
+            + "<Border x:Name='Chrome' Background='{TemplateBinding Background}' "
             + "BorderBrush='{TemplateBinding BorderBrush}' "
-            + "BorderThickness='{TemplateBinding BorderThickness}' "
+            + "BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='6' "
             + "Padding='{TemplateBinding Padding}' SnapsToDevicePixels='True'>"
             + "<Border x:Name='PART_ContentHost' Background='Transparent' SnapsToDevicePixels='True'/>"
             + "</Border>"
+            + "<ControlTemplate.Triggers>"
+            + "<Trigger Property='IsKeyboardFocused' Value='True'>"
+            + "<Setter TargetName='Chrome' Property='BorderBrush' Value='#FF4CC2FF'/>"
+            + "</Trigger>"
+            + "</ControlTemplate.Triggers>"
             + "</ControlTemplate>";
 
         var style = new Style(typeof(TextBox));

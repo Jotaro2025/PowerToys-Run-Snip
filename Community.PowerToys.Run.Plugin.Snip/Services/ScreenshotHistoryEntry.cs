@@ -43,6 +43,9 @@ public sealed record ScreenshotHistoryEntry
     /// </summary>
     public required ImageEditOrigin Origin { get; init; }
 
+    /// <summary>When true, this entry is starred/pinned and exempt from LRU and age-based eviction.</summary>
+    public bool IsPinned { get; init; }
+
     /// <summary>
     /// Total bytes this entry counts against the history size cap.
     /// Saturating: sizes come from the on-disk index, and a tampered entry

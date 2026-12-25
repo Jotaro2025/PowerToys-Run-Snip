@@ -58,7 +58,7 @@ shopt -s nullglob dotglob
 for entry in "$BUILD_OUT"/*; do
   name="$(basename "$entry")"
   case "$name" in
-    *.pdb) continue ;;
+    *.pdb|*.lib) continue ;;
   esac
   allowed=0
   if [[ -d "$entry" ]]; then
@@ -83,19 +83,19 @@ for entry in "$BUILD_OUT"/*; do
   fi
   cp -a "$entry" "$STAGE_PLUGIN"/
 done
-find "$STAGE_PLUGIN" -name '*.pdb' -type f -delete
 # Link-time import libraries and non-Windows ONNX natives must not ship:
 # the zip targets Windows x64+arm64 only, and runtimes/ otherwise carries
 # android/ios/linux/osx natives (~300 MB) plus *.lib files.
-find "$STAGE_PLUGIN" -name '*.lib' -type f -delete
 if [[ -d "$STAGE_PLUGIN/runtimes" ]]; then
   for rid_dir in "$STAGE_PLUGIN/runtimes"/*; do
+    [[ -d "$rid_dir" ]] || continue
     case "$(basename "$rid_dir")" in
       win-x64|win-arm64) ;;
       *) rm -rf "$rid_dir" ;;
     esac
   done
 fi
+find "$STAGE_PLUGIN" \( -name '*.pdb' -o -name '*.lib' \) -type f -delete
 
 assert_exists() {
   local rel="$1"
@@ -123,8 +123,23 @@ from pathlib import Path
 stage = Path(sys.argv[1])
 deps = json.load(open(stage / "Community.PowerToys.Run.Plugin.Snip.deps.json", encoding="utf-8"))
 libs = deps.get("libraries") or {}
+targets = deps.get("targets") or {}
+# Microsoft.ML.OnnxRuntime 1.32+ is a native-only package: its assets live
+# under runtimeTargets (portable build) or native (RID publish), while the
+# managed assembly lives in Microsoft.ML.OnnxRuntime.Managed.
+ort_keys = [k for k in libs if k.startswith("Microsoft.ML.OnnxRuntime/")]
+if not ort_keys:
+    raise SystemExit("Self-check failed: deps.json does not list Microsoft.ML.OnnxRuntime")
+ort_native = []
+for target in targets.values():
+    for key in ort_keys:
+        entry = target.get(key) or {}
+        ort_native += list((entry.get("runtimeTargets") or {}).keys())
+        ort_native += list((entry.get("native") or {}).keys())
+if not any(a.endswith("onnxruntime.dll") for a in ort_native):
+    raise SystemExit("Self-check failed: deps.json lists no onnxruntime.dll native asset for Microsoft.ML.OnnxRuntime")
+print("  OK  deps.json Microsoft.ML.OnnxRuntime (native)")
 required = [
-    "Microsoft.ML.OnnxRuntime",
     "Microsoft.ML.OnnxRuntime.Managed",
     "Sdcb.SimdPaddleOCR",
     "Sdcb.SimdPaddleOCR.ModelProvider",
@@ -149,7 +164,6 @@ required = [
     "System.Numerics.Tensors",
     "ZstdSharp.Port",
 ]
-targets = deps.get("targets") or {}
 for name in required:
     keys = [k for k in libs if k.startswith(name + "/")]
     if not keys:

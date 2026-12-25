@@ -45,8 +45,11 @@ public partial class Main
     private const string OptionBeautifyPadding = "BeautifyPadding";
     private const string OptionBeautifyCornerRadius = "BeautifyCornerRadius";
     private const string OptionBeautifyShadow = "BeautifyShadow";
+    private const string OptionBeautifyShadowIntensity = "BeautifyShadowIntensity";
+    private const string OptionBeautifyBackgroundPreset = "BeautifyBackgroundPreset";
     private const string OptionBeautifyBackgroundColorHex = "BeautifyBackgroundColorHex";
     private const string OptionHistoryEnabled = "HistoryEnabled";
+    private const string OptionHistoryRetentionDays = "HistoryRetentionDays";
     private const string OptionCaptureDelayMs = "CaptureDelayMs";
     private const string OptionScrollIntervalMs = "ScrollIntervalMs";
     private const string OptionScrollMaxTiles = "ScrollMaxTiles";
@@ -258,6 +261,35 @@ public partial class Main
             },
             new PluginAdditionalOption()
             {
+                Key = OptionBeautifyShadowIntensity,
+                DisplayLabel = Properties.Resources.opt_beautify_shadow_intensity_label,
+                DisplayDescription = Properties.Resources.opt_beautify_shadow_intensity_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.BeautifyShadowIntensity,
+                NumberBoxMin = 0,
+                NumberBoxMax = 100,
+                NumberBoxSmallChange = 5,
+                NumberBoxLargeChange = 10,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionBeautifyBackgroundPreset,
+                DisplayLabel = Properties.Resources.opt_beautify_preset_label,
+                DisplayDescription = Properties.Resources.opt_beautify_preset_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Combobox,
+                ComboBoxValue = (int)settings.BeautifyBackgroundPreset,
+                ComboBoxItems =
+                [
+                    new KeyValuePair<string, string>(Properties.Resources.beautify_preset_solid, "0"),
+                    new KeyValuePair<string, string>(Properties.Resources.beautify_preset_ocean, "1"),
+                    new KeyValuePair<string, string>(Properties.Resources.beautify_preset_sunset, "2"),
+                    new KeyValuePair<string, string>(Properties.Resources.beautify_preset_aurora, "3"),
+                    new KeyValuePair<string, string>(Properties.Resources.beautify_preset_lavender, "4"),
+                    new KeyValuePair<string, string>(Properties.Resources.beautify_preset_graphite, "5"),
+                ],
+            },
+            new PluginAdditionalOption()
+            {
                 Key = OptionBeautifyBackgroundColorHex,
                 DisplayLabel = Properties.Resources.opt_beautify_bg_label,
                 PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Textbox,
@@ -271,6 +303,18 @@ public partial class Main
                 DisplayDescription = Properties.Resources.opt_history_desc,
                 PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Checkbox,
                 Value = settings.HistoryEnabled,
+            },
+            new PluginAdditionalOption()
+            {
+                Key = OptionHistoryRetentionDays,
+                DisplayLabel = Properties.Resources.opt_history_retention_label,
+                DisplayDescription = Properties.Resources.opt_history_retention_desc,
+                PluginOptionType = PluginAdditionalOption.AdditionalOptionType.Numberbox,
+                NumberValue = settings.HistoryRetentionDays,
+                NumberBoxMin = 0,
+                NumberBoxMax = 3650,
+                NumberBoxSmallChange = 1,
+                NumberBoxLargeChange = 30,
             },
             new PluginAdditionalOption()
             {
@@ -628,6 +672,12 @@ public partial class Main
             ScreenshotHistoryStore.Default.InvalidatePendingAdds();
         }
 
+        var historyRetention = options.FirstOrDefault(x => x.Key == OptionHistoryRetentionDays)?.NumberValue;
+        if (historyRetention.HasValue)
+        {
+            next.HistoryRetentionDays = ClampOption(historyRetention.Value, 0, 3650, next.HistoryRetentionDays);
+        }
+
         var delay = options.FirstOrDefault(x => x.Key == OptionCaptureDelayMs)?.NumberValue;
         if (delay.HasValue && delay.Value >= 0)
         {
@@ -704,6 +754,18 @@ public partial class Main
         if (beautifyShadow != null)
         {
             next.BeautifyShadow = beautifyShadow.Value;
+        }
+
+        var beautifyShadowIntensity = options.FirstOrDefault(x => x.Key == OptionBeautifyShadowIntensity)?.NumberValue;
+        if (beautifyShadowIntensity.HasValue)
+        {
+            next.BeautifyShadowIntensity = ClampOption(beautifyShadowIntensity.Value, 0, 100, next.BeautifyShadowIntensity);
+        }
+
+        var beautifyPresetOpt = options.FirstOrDefault(x => x.Key == OptionBeautifyBackgroundPreset);
+        if (beautifyPresetOpt != null && Enum.IsDefined(typeof(BeautifyBackgroundPreset), beautifyPresetOpt.ComboBoxValue))
+        {
+            next.BeautifyBackgroundPreset = (BeautifyBackgroundPreset)beautifyPresetOpt.ComboBoxValue;
         }
 
         var beautifyBg = options.FirstOrDefault(x => x.Key == OptionBeautifyBackgroundColorHex)?.TextValue;

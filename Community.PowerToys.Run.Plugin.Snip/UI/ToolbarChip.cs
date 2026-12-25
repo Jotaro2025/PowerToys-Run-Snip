@@ -56,7 +56,7 @@ public sealed class ToolbarChip : ToolbarControlBase
 
     private static Brush CreateFocusBrush()
     {
-        var brush = new SolidColorBrush(Color.FromRgb(72, 210, 110));
+        var brush = new SolidColorBrush(Color.FromRgb(76, 194, 255));
         brush.Freeze();
         return brush;
     }

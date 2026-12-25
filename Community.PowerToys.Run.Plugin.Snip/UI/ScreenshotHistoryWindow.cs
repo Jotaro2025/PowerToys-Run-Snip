@@ -45,7 +45,9 @@ public sealed class ScreenshotHistoryWindow : Window
     private readonly Dictionary<string, BitmapSource?> _thumbnailCache = new(StringComparer.Ordinal);
     private readonly object _thumbnailCacheGate = new();
 
-    private readonly TextBox _searchBox = new TextBox();
+    private readonly TextBox _searchBox;
+    private readonly Button _starredToggleBtn;
+    private volatile bool _starredOnly;
     private volatile string _searchQuery = string.Empty;
     private SnipSettings _settings;
     private Action<string, string> _notify;
@@ -73,17 +75,34 @@ public sealed class ScreenshotHistoryWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = true;
         AllowDrop = true;
-        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+        FontFamily = FluentSettingsTheme.BodyFont;
         FontSize = 13;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         _theme.ApplyWindowChrome(this);
 
-        var root = new Grid { Margin = new Thickness(14) };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var root = new DockPanel { LastChildFill = true };
+        Content = root;
+
+        _status.Foreground = _theme.TextSecondary;
+        _status.FontSize = 12;
+        _status.TextWrapping = TextWrapping.Wrap;
+        var footer = new Border
+        {
+            Background = _theme.FooterBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(16, 10, 16, 10),
+            Child = _status,
+        };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
+
+        var body = new Grid { Margin = new Thickness(14, 14, 14, 10) };
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.Children.Add(body);
 
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var clearAll = _theme.CreateSecondaryButton(Properties.Resources.history_clear_all);
@@ -99,9 +118,9 @@ public sealed class ScreenshotHistoryWindow : Window
             TextWrapping = TextWrapping.Wrap,
         });
         Grid.SetRow(header, 0);
-        root.Children.Add(header);
+        body.Children.Add(header);
 
-        // Keyword search over date / size / source (ScreenshotHistoryFilter).
+        // Keyword search over date / size / source / favorite (ScreenshotHistoryFilter).
         var searchRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var searchLabel = new TextBlock
         {
@@ -112,6 +131,24 @@ public sealed class ScreenshotHistoryWindow : Window
         };
         DockPanel.SetDock(searchLabel, Dock.Left);
         searchRow.Children.Add(searchLabel);
+
+        _starredToggleBtn = _theme.CreateSecondaryButton(Properties.Resources.history_filter_starred);
+        _starredToggleBtn.Margin = new Thickness(8, 0, 0, 0);
+        _starredToggleBtn.Click += (_, _) =>
+        {
+            _starredOnly = !_starredOnly;
+            _starredToggleBtn.Background = _starredOnly ? _theme.Accent : _theme.ControlBg;
+            _starredToggleBtn.Foreground = _starredOnly ? _theme.AccentText : _theme.TextPrimary;
+            _starredToggleBtn.BorderBrush = _starredOnly ? _theme.Accent : _theme.ControlBorder;
+            SafeFireAndForget.Run(
+                () => RefreshAsync(),
+                "ScreenshotHistoryWindow.RefreshAsync (starred)",
+                typeof(ScreenshotHistoryWindow));
+        };
+        DockPanel.SetDock(_starredToggleBtn, Dock.Right);
+        searchRow.Children.Add(_starredToggleBtn);
+
+        _searchBox = _theme.CreateTextBox();
         _searchBox.ToolTip = Properties.Resources.history_search_hint;
         System.Windows.Automation.AutomationProperties.SetName(
             _searchBox,
@@ -126,7 +163,7 @@ public sealed class ScreenshotHistoryWindow : Window
         };
         searchRow.Children.Add(_searchBox);
         Grid.SetRow(searchRow, 1);
-        root.Children.Add(searchRow);
+        body.Children.Add(searchRow);
 
         var scroll = new ScrollViewer
         {
@@ -134,15 +171,7 @@ public sealed class ScreenshotHistoryWindow : Window
             Content = _list,
         };
         Grid.SetRow(scroll, 2);
-        root.Children.Add(scroll);
-
-        _status.Foreground = _theme.TextSecondary;
-        _status.Margin = new Thickness(0, 8, 0, 0);
-        _status.TextWrapping = TextWrapping.Wrap;
-        Grid.SetRow(_status, 3);
-        root.Children.Add(_status);
-
-        Content = root;
+        body.Children.Add(scroll);
 
         DragOver += OnDragOver;
         Drop += OnDrop;
@@ -217,9 +246,13 @@ public sealed class ScreenshotHistoryWindow : Window
         var refresh = await Task.Run(() =>
         {
             var store = ScreenshotHistoryStore.Default;
-            var allEntries = store.List();
+            var allEntries = store.List(_settings.HistoryRetentionDays);
             string query = _searchQuery;
-            var entries = ScreenshotHistoryFilter.Filter(allEntries, query, DateTimeOffset.Now);
+            bool starredOnly = _starredOnly;
+            var filteredByQuery = ScreenshotHistoryFilter.Filter(allEntries, query, DateTimeOffset.Now);
+            var entries = starredOnly
+                ? filteredByQuery.Where(e => e.IsPinned).ToList()
+                : filteredByQuery;
 
             // Settle the legacy history-default migration so the status
             // line reflects the resolved opt-in state, not a stale
@@ -235,7 +268,7 @@ public sealed class ScreenshotHistoryWindow : Window
             // when the listed entries and the status inputs are unchanged,
             // the displayed rows are already correct — skip re-decoding
             // thumbnails and rebuilding every row.
-            string signature = BuildRefreshSignature(entries, _settings.HistoryEnabled, _settings.UiLanguage)
+            string signature = BuildRefreshSignature(entries, _settings.HistoryEnabled, _settings.UiLanguage, starredOnly, _settings.HistoryRetentionDays)
                 + "|" + query + "|" + allEntries.Count.ToString(CultureInfo.InvariantCulture);
             if (signature == _lastRefreshSignature)
             {
@@ -316,9 +349,10 @@ public sealed class ScreenshotHistoryWindow : Window
         Grid.SetColumn(thumbHost, 0);
         grid.Children.Add(thumbHost);
 
+        string prefix = entry.IsPinned ? "★ " : string.Empty;
         string meta = string.Create(
             CultureInfo.CurrentCulture,
-            $"{entry.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm} · {entry.PixelWidth}×{entry.PixelHeight} · {FormatSize(entry.ByteSize)} · {OriginLabel(entry.Origin)}");
+            $"{prefix}{entry.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm} · {entry.PixelWidth}×{entry.PixelHeight} · {FormatSize(entry.ByteSize)} · {OriginLabel(entry.Origin)}");
         var metaText = new TextBlock
         {
             Text = meta,
@@ -334,8 +368,18 @@ public sealed class ScreenshotHistoryWindow : Window
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
-            MaxWidth = 210,
+            MaxWidth = 230,
         };
+        var pinToggleBtn = ActionButton(
+            entry.IsPinned ? Properties.Resources.history_action_unstar : Properties.Resources.history_action_star,
+            () => SafeFireAndForget.Run(() => TogglePinnedAsync(entry), "ScreenshotHistoryWindow.TogglePinnedAsync", typeof(ScreenshotHistoryWindow)));
+        if (entry.IsPinned)
+        {
+            pinToggleBtn.BorderBrush = _theme.Accent;
+            pinToggleBtn.Foreground = _theme.Accent;
+        }
+
+        actions.Children.Add(pinToggleBtn);
         actions.Children.Add(ActionButton(Properties.Resources.history_action_edit, () => EditEntry(entry)));
         actions.Children.Add(ActionButton(
             Properties.Resources.history_action_copy,
@@ -355,13 +399,24 @@ public sealed class ScreenshotHistoryWindow : Window
         return new Border
         {
             Background = _theme.CardBg,
-            BorderBrush = _theme.CardBorder,
+            BorderBrush = entry.IsPinned ? _theme.Accent : _theme.CardBorder,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(8),
             Margin = new Thickness(0, 0, 0, 8),
             Child = grid,
         };
+    }
+
+    private async Task TogglePinnedAsync(ScreenshotHistoryEntry entry)
+    {
+        bool ok = await Task.Run(() => ScreenshotHistoryStore.Default.SetPinned(entry.Id, !entry.IsPinned)).ConfigureAwait(true);
+        if (!ok)
+        {
+            _notify(Properties.Resources.msg_history_entry_unavailable, string.Empty);
+        }
+
+        await RefreshAsync().ConfigureAwait(true);
     }
 
     private Button ActionButton(string text, Action onClick)
@@ -505,10 +560,12 @@ public sealed class ScreenshotHistoryWindow : Window
     private static string BuildRefreshSignature(
         IReadOnlyList<ScreenshotHistoryEntry> entries,
         bool historyEnabled,
-        string uiLanguage)
+        string uiLanguage,
+        bool starredOnly,
+        int retentionDays)
         => string.Create(
             CultureInfo.InvariantCulture,
-            $"{historyEnabled}|{uiLanguage}|{CultureInfo.CurrentCulture.Name}|{string.Join('|', entries.Select(e => e.Id))}");
+            $"{historyEnabled}|{uiLanguage}|{starredOnly}|{retentionDays}|{CultureInfo.CurrentCulture.Name}|{string.Join('|', entries.Select(e => e.IsPinned ? e.Id + "*" : e.Id))}");
 
     private BitmapSource? GetOrDecodeThumbnail(ScreenshotHistoryStore store, string id)
     {

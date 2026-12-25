@@ -57,6 +57,14 @@ internal static class ScreenshotHistoryFilter
             case "month":
             case "本月":
                 return createdLocal.Year == nowLocal.Year && createdLocal.Month == nowLocal.Month;
+            case "pinned":
+            case "starred":
+            case "fav":
+            case "favorite":
+            case "收藏":
+            case "置顶":
+            case "星标":
+                return entry.IsPinned;
         }
 
         // Date/size spellings users actually type: ISO and slash dates,

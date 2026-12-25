@@ -1211,6 +1211,8 @@ G — 滚动截屏       Shift+G — 向上滚动截屏
 Shift+R — 录制 GIF     Shift+T — 文字背景
 R — 循环宽高比锁定（拖拽时 Shift：1:1；右键 chip 输入自定义）
 方向键 — 微调选区 1px（Ctrl：10px，Shift：改大小，Ctrl+Shift：改大小 10px）
+Ctrl+R / Ctrl+Shift+R — 顺时针 / 逆时针旋转 90°
+Ctrl+H / Ctrl+Shift+H — 水平 / 垂直翻转
 C / Shift+C — 复制放大镜取色值（十六进制 / RGB）
 文字编辑：Enter / Ctrl+Enter 提交，Shift+Enter 换行，Esc 取消编辑
 Tab / 方向键 — 在工具栏按钮间移动；Enter / 空格激活
@@ -1299,5 +1301,101 @@ Tab / 方向键 — 在工具栏按钮间移动；Enter / 空格激活
   </data>
   <data name="settings_section_history" xml:space="preserve">
     <value>截图历史</value>
+  </data>
+  <data name="toolbar_rotate_cw" xml:space="preserve">
+    <value>顺时针旋转 90° (Ctrl+R)</value>
+  </data>
+  <data name="toolbar_rotate_ccw" xml:space="preserve">
+    <value>逆时针旋转 90° (Ctrl+Shift+R)</value>
+  </data>
+  <data name="toolbar_flip_h" xml:space="preserve">
+    <value>水平翻转 (Ctrl+H)</value>
+  </data>
+  <data name="toolbar_flip_v" xml:space="preserve">
+    <value>垂直翻转 (Ctrl+Shift+H)</value>
+  </data>
+  <data name="opt_beautify_shadow_intensity_label" xml:space="preserve">
+    <value>阴影强度（%）</value>
+  </data>
+  <data name="opt_beautify_shadow_intensity_desc" xml:space="preserve">
+    <value>阴影不透明度与模糊强度（0–100%）。默认 50。</value>
+  </data>
+  <data name="opt_beautify_preset_label" xml:space="preserve">
+    <value>背景预设</value>
+  </data>
+  <data name="opt_beautify_preset_desc" xml:space="preserve">
+    <value>选择纯色/透明背景，或内置渐变背景风格。</value>
+  </data>
+  <data name="beautify_preset_solid" xml:space="preserve">
+    <value>纯色 / 透明</value>
+  </data>
+  <data name="beautify_preset_ocean" xml:space="preserve">
+    <value>深海渐变</value>
+  </data>
+  <data name="beautify_preset_sunset" xml:space="preserve">
+    <value>晚霞渐变</value>
+  </data>
+  <data name="beautify_preset_aurora" xml:space="preserve">
+    <value>极光渐变</value>
+  </data>
+  <data name="beautify_preset_lavender" xml:space="preserve">
+    <value>薰衣草渐变</value>
+  </data>
+  <data name="beautify_preset_graphite" xml:space="preserve">
+    <value>石墨渐变</value>
+  </data>
+  <data name="opt_history_retention_label" xml:space="preserve">
+    <value>保留天数（0 = 永不过期）</value>
+  </data>
+  <data name="opt_history_retention_desc" xml:space="preserve">
+    <value>自动清理超过指定天数且未收藏的记录（0–3650）。已收藏条目始终保留。</value>
+  </data>
+  <data name="history_filter_starred" xml:space="preserve">
+    <value>★ 仅看收藏</value>
+  </data>
+  <data name="history_action_star" xml:space="preserve">
+    <value>☆ 收藏</value>
+  </data>
+  <data name="history_action_unstar" xml:space="preserve">
+    <value>★ 取消收藏</value>
+  </data>
+  <data name="pin_menu_ocr" xml:space="preserve">
+    <value>文字提取 (O)</value>
+  </data>
+  <data name="pin_menu_translate" xml:space="preserve">
+    <value>图片翻译 (T)</value>
+  </data>
+  <data name="pin_menu_edit" xml:space="preserve">
+    <value>重新标注 / 编辑 (E)</value>
+  </data>
+  <data name="pin_menu_opacity" xml:space="preserve">
+    <value>不透明度</value>
+  </data>
+  <data name="pin_menu_hide_others" xml:space="preserve">
+    <value>隐藏其他贴图</value>
+  </data>
+  <data name="pin_menu_hide_all" xml:space="preserve">
+    <value>隐藏全部贴图 (H)</value>
+  </data>
+  <data name="pin_menu_restore_all" xml:space="preserve">
+    <value>恢复已隐藏贴图（{0}）</value>
+  </data>
+  <data name="pin_restore_pill" xml:space="preserve">
+    <value>📌 已隐藏 {0} 张贴图 · 点击恢复</value>
+  </data>
+  <data name="pin_opacity_badge" xml:space="preserve">
+    <value>不透明度 {0}%</value>
+  </data>
+  <data name="cmd_pins_hide_title" xml:space="preserve">
+    <value>隐藏全部贴图</value>
+  </data>
+  <data name="cmd_pins_hide_subtitle" xml:space="preserve">
+    <value>暂时隐藏所有置顶的 Snip 贴图浮窗</value>
+  </data>
+  <data name="cmd_pins_restore_title" xml:space="preserve">
+    <value>恢复已隐藏贴图</value>
+  </data>
+  <data name="cmd_pins_restore_subtitle" xml:space="preserve">
+    <value>恢复显示 {0} 张已隐藏的 Snip 贴图浮窗</value>
   </data>
 </root>

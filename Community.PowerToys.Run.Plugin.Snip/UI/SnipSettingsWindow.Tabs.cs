@@ -169,11 +169,75 @@ public sealed partial class SnipSettingsWindow
     {
         _beautify = CreateToggle(Properties.Resources.opt_beautify_label);
         _beautifyPadding = NumberBox();
+        _beautifyPadding.TextChanged += (_, _) => UpdateBeautifyPreview();
         _beautifyRadius = NumberBox();
+        _beautifyRadius.TextChanged += (_, _) => UpdateBeautifyPreview();
         _beautifyShadow = CreateToggle(Properties.Resources.opt_beautify_shadow_label);
+        _beautifyShadow.Checked += (_, _) => UpdateBeautifyPreview();
+        _beautifyShadow.Unchecked += (_, _) => UpdateBeautifyPreview();
+        _beautifyShadowIntensity = NumberBox();
+        _beautifyShadowIntensity.TextChanged += (_, _) => UpdateBeautifyPreview();
+        _beautifyBackgroundPreset = CreateCombo();
+        _beautifyBackgroundPreset.Items.Add(new ComboBoxItem { Content = Properties.Resources.beautify_preset_solid, Tag = BeautifyBackgroundPreset.Solid });
+        _beautifyBackgroundPreset.Items.Add(new ComboBoxItem { Content = Properties.Resources.beautify_preset_ocean, Tag = BeautifyBackgroundPreset.Ocean });
+        _beautifyBackgroundPreset.Items.Add(new ComboBoxItem { Content = Properties.Resources.beautify_preset_sunset, Tag = BeautifyBackgroundPreset.Sunset });
+        _beautifyBackgroundPreset.Items.Add(new ComboBoxItem { Content = Properties.Resources.beautify_preset_aurora, Tag = BeautifyBackgroundPreset.Aurora });
+        _beautifyBackgroundPreset.Items.Add(new ComboBoxItem { Content = Properties.Resources.beautify_preset_lavender, Tag = BeautifyBackgroundPreset.Lavender });
+        _beautifyBackgroundPreset.Items.Add(new ComboBoxItem { Content = Properties.Resources.beautify_preset_graphite, Tag = BeautifyBackgroundPreset.Graphite });
+        _beautifyBackgroundPreset.SelectionChanged += (_, _) => UpdateBeautifyPreview();
         _beautifyBackground = CreateTextBox();
         _beautifyBackground.Width = 120;
         _beautifyBackground.HorizontalAlignment = HorizontalAlignment.Right;
+        _beautifyBackground.TextChanged += (_, _) => UpdateBeautifyPreview();
+
+        _beautifyPreviewShadow = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            Color = Colors.Black,
+            Direction = 270,
+            ShadowDepth = 4,
+            BlurRadius = 12,
+            Opacity = 0.35,
+        };
+        _beautifyPreviewInner = new Border
+        {
+            Width = 148,
+            Height = 76,
+            CornerRadius = new CornerRadius(8),
+            Background = _theme.CardBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(1),
+            Effect = _beautifyPreviewShadow,
+            Child = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new Border { Width = 96, Height = 8, CornerRadius = new CornerRadius(4), Background = _theme.Accent, Margin = new Thickness(0, 0, 0, 6) },
+                    new Border { Width = 72, Height = 6, CornerRadius = new CornerRadius(3), Background = _theme.TextTertiary, HorizontalAlignment = HorizontalAlignment.Left },
+                    new Border { Width = 104, Height = 6, CornerRadius = new CornerRadius(3), Background = _theme.CardBorder, Margin = new Thickness(0, 5, 0, 0) },
+                },
+            },
+        };
+        _beautifyPreviewOuter = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(18),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _beautifyPreviewInner,
+        };
+        var beautifyPreviewHost = new Border
+        {
+            Background = _theme.SubCardBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12),
+            MinHeight = 132,
+            Margin = new Thickness(0, 8, 0, 0),
+            Child = _beautifyPreviewOuter,
+        };
 
         _textBackground = CreateToggle(Properties.Resources.opt_text_bg_label);
         _textBackgroundColor = CreateTextBox();
@@ -182,12 +246,18 @@ public sealed partial class SnipSettingsWindow
         _textBackgroundOpacity = NumberBox();
 
         _historyEnabled = CreateToggle(Properties.Resources.opt_history_label);
+        _historyRetentionDays = NumberBox();
         _historyStatus = Hint(string.Empty);
 
         return TabPage(
             SectionHeader(Properties.Resources.settings_section_beautify),
             SettingsCard(
-                SettingsRow("\uE790", Properties.Resources.opt_beautify_label, _beautify, Properties.Resources.opt_beautify_desc)),
+                SettingsRow("\uE790", Properties.Resources.opt_beautify_label, _beautify, Properties.Resources.opt_beautify_desc),
+                beautifyPreviewHost),
+            SettingsCard(
+                SettingsRow("\uE91B", Properties.Resources.opt_beautify_preset_label, _beautifyBackgroundPreset, Properties.Resources.opt_beautify_preset_desc)),
+            SettingsCard(
+                SettingsRow("\uE790", Properties.Resources.opt_beautify_bg_label, _beautifyBackground)),
             SettingsCard(
                 SettingsRow("\uE91B", Properties.Resources.opt_beautify_padding_label, _beautifyPadding)),
             SettingsCard(
@@ -195,7 +265,7 @@ public sealed partial class SnipSettingsWindow
             SettingsCard(
                 SettingsRow("\uE790", Properties.Resources.opt_beautify_shadow_label, _beautifyShadow)),
             SettingsCard(
-                SettingsRow("\uE790", Properties.Resources.opt_beautify_bg_label, _beautifyBackground)),
+                SettingsRow("\uE91B", Properties.Resources.opt_beautify_shadow_intensity_label, _beautifyShadowIntensity, Properties.Resources.opt_beautify_shadow_intensity_desc)),
             SectionHeader(Properties.Resources.settings_section_annotation),
             SettingsCard(
                 SettingsRow("\uE8D2", Properties.Resources.opt_text_bg_label, _textBackground, Properties.Resources.opt_text_bg_desc)),
@@ -206,7 +276,9 @@ public sealed partial class SnipSettingsWindow
             SectionHeader(Properties.Resources.settings_section_history),
             SettingsCard(
                 SettingsRow("\uE81C", Properties.Resources.opt_history_label, _historyEnabled, Properties.Resources.opt_history_desc),
-                new StackPanel { Margin = new Thickness(30, 8, 0, 0), Children = { BuildHistoryRow(), _historyStatus } }));
+                new StackPanel { Margin = new Thickness(30, 8, 0, 0), Children = { BuildHistoryRow(), _historyStatus } }),
+            SettingsCard(
+                SettingsRow("\uE823", Properties.Resources.opt_history_retention_label, _historyRetentionDays, Properties.Resources.opt_history_retention_desc)));
     }
 
     private UIElement BuildSaveDirectoryRow()

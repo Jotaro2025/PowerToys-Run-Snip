@@ -299,9 +299,9 @@ public class MainTests
         main.UpdateSettings(null);
 
         // Keep in sync with the option list in Main.AdditionalOptions:
-        // 24 general/save/editor/history/scroll/UI options + 6 per-action global hotkeys
+        // 27 general/save/editor/history/scroll/UI options + 6 per-action global hotkeys
         // + 17 OCR/translation/API/diagnostics options.
-        Assert.HasCount(47, main.AdditionalOptions.ToList());
+        Assert.HasCount(50, main.AdditionalOptions.ToList());
     }
 
     [TestMethod]

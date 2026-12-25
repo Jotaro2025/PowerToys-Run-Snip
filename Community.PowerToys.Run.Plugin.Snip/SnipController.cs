@@ -282,6 +282,34 @@ public static class SnipController
     }
 
     /// <summary>
+    /// Opens a frozen pinned bitmap in the fullscreen editor (does not record
+    /// into screenshot history because origin is <see cref="ImageEditOrigin.Pin"/>).
+    /// Invokes <paramref name="onCompleted"/> after the editor session ends.
+    /// </summary>
+    public static void StartPinnedBitmapEdit(
+        SnipSettings settings,
+        Action<string, string> notify,
+        System.Windows.Media.Imaging.BitmapSource frozenBitmap,
+        Action? onCompleted = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(notify);
+        ArgumentNullException.ThrowIfNull(frozenBitmap);
+
+        StartImageEdit(settings, notify, async () =>
+        {
+            try
+            {
+                await RunImageEditorAsync(frozenBitmap, settings, notify, ImageEditOrigin.Pin).ConfigureAwait(true);
+            }
+            finally
+            {
+                onCompleted?.Invoke();
+            }
+        });
+    }
+
+    /// <summary>
     /// Shows the screenshot-history window on PowerToys Run's WPF dispatcher
     /// (same affinity rule as the settings window). Returns immediately.
     /// </summary>
@@ -2106,7 +2134,8 @@ public static class SnipController
                         width,
                         height,
                         origin,
-                        expectedGeneration: generation);
+                        expectedGeneration: generation,
+                        retentionDays: settings.HistoryRetentionDays);
                 }
                 catch (Exception ex)
                 {

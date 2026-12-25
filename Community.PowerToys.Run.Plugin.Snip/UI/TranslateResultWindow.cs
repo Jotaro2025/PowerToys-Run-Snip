@@ -30,19 +30,6 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed partial class TranslateResultWindow : Window, IDisposable
 {
-    private static readonly Color Accent = Color.FromRgb(72, 210, 110);
-    private static readonly SolidColorBrush SuccessBrush = CreateFrozenBrush(48, 175, 85);
-    private static readonly SolidColorBrush ErrorBrush = CreateFrozenBrush(214, 48, 49);
-    private static readonly SolidColorBrush MutedStatusBrush = CreateFrozenBrush(100, 100, 108);
-    private static readonly SolidColorBrush WarningBrush = CreateFrozenBrush(180, 120, 40);
-
-    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
-    }
-
     private readonly byte[]? _png;
     private readonly BitmapSource _originalImage;
     private readonly SnipSettings _settings;
@@ -118,17 +105,31 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         MinHeight = 280;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = true;
-        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+        FontFamily = FluentSettingsTheme.BodyFont;
         FontSize = 14;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         _theme.ApplyWindowChrome(this);
 
-        var root = new Grid { Margin = new Thickness(14) };
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var root = new DockPanel { LastChildFill = true };
         Content = root;
+
+        var bottom = new DockPanel { LastChildFill = true };
+        var footer = new Border
+        {
+            Background = _theme.FooterBg,
+            BorderBrush = _theme.CardBorder,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(16, 10, 16, 10),
+            Child = bottom,
+        };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
+
+        var contentGrid = new Grid { Margin = new Thickness(14, 14, 14, 12) };
+        contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.Children.Add(contentGrid);
 
         _imageView = new Image
         {
@@ -164,6 +165,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         };
         _imageStage.Children.Add(_dimLayer);
 
+        var accentColor = _theme.Accent.Color;
         _scanTransform = new TranslateTransform();
         _scanLine = new Rectangle
         {
@@ -171,8 +173,8 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             VerticalAlignment = VerticalAlignment.Top,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Fill = new LinearGradientBrush(
-                Color.FromArgb(0, 72, 210, 110),
-                Color.FromArgb(220, 72, 210, 110),
+                Color.FromArgb(0, accentColor.R, accentColor.G, accentColor.B),
+                Color.FromArgb(220, accentColor.R, accentColor.G, accentColor.B),
                 new Point(0, 0.5),
                 new Point(1, 0.5)),
             Opacity = 0.9,
@@ -212,7 +214,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             Height = 3,
             Width = 140,
             Margin = new Thickness(0, 0, 0, 8),
-            Foreground = new SolidColorBrush(Accent),
+            Foreground = _theme.Accent,
         };
         _overlayText = new TextBlock
         {
@@ -280,7 +282,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             Child = _imageStage,
         };
         Grid.SetRow(_imageHost, 0);
-        root.Children.Add(_imageHost);
+        contentGrid.Children.Add(_imageHost);
 
         _linesPanel = new StackPanel();
         _linesScroll = new ScrollViewer
@@ -300,11 +302,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             Content = _linesScroll,
         };
         Grid.SetRow(_editExpander, 1);
-        root.Children.Add(_editExpander);
-
-        var bottom = new DockPanel { Margin = new Thickness(0, 10, 0, 0), LastChildFill = true };
-        Grid.SetRow(bottom, 2);
-        root.Children.Add(bottom);
+        contentGrid.Children.Add(_editExpander);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(buttons, Dock.Right);
@@ -479,7 +477,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             BuildTranslationEditors(_lines, _translations);
             await ShowFinishedImageAsync(rendered);
             UpdateActionButtons(enabled: true);
-            _status.Foreground = string.IsNullOrEmpty(warningText) ? MutedStatusBrush : WarningBrush;
+            _status.Foreground = string.IsNullOrEmpty(warningText) ? _theme.TextSecondary : _theme.WarningText;
             _status.Text = string.IsNullOrEmpty(warningText)
                 ? Properties.Resources.tr_status_done
                     .Replace("{0}", _lines.Count.ToString(System.Globalization.CultureInfo.CurrentCulture), StringComparison.Ordinal)
@@ -571,12 +569,12 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         {
             var card = new Border
             {
-                BorderBrush = new SolidColorBrush(Color.FromRgb(220, 220, 224)),
+                BorderBrush = _theme.CardBorder,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(8),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 8, 10, 8),
                 Margin = new Thickness(0, 0, 0, 8),
-                Background = Brushes.White,
+                Background = _theme.CardBg,
             };
 
             var stack = new StackPanel();
@@ -585,8 +583,8 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             stack.Children.Add(new TextBlock
             {
                 Text = lines[i].Text,
-                Foreground = new SolidColorBrush(Color.FromRgb(150, 150, 156)),
-                FontSize = 11,
+                Foreground = _theme.TextSecondary,
+                FontSize = 11.5,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 4),
             });
@@ -613,7 +611,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         }
     }
 
-    private static TextBox CreateTranslationBox(string? translation, bool withLocalStyle = false)
+    private TextBox CreateTranslationBox(string? translation, bool withLocalStyle = false)
     {
         var box = new TextBox
         {
@@ -623,6 +621,8 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             MinHeight = 28,
             BorderThickness = new Thickness(0),
             Background = Brushes.Transparent,
+            Foreground = _theme.TextPrimary,
+            CaretBrush = _theme.TextPrimary,
             Padding = new Thickness(0),
         };
         if (withLocalStyle)
@@ -678,7 +678,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
 
             if (!_closed)
             {
-                _status.Foreground = ErrorBrush;
+                _status.Foreground = _theme.ErrorText;
                 _status.Text = $"{Properties.Resources.msg_failed} {ex.Message}";
             }
         }
@@ -732,7 +732,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         _overlay.Visibility = Visibility.Visible;
         _busyBadge.Visibility = Visibility.Visible;
         _overlayText.Text = message;
-        _overlayText.Foreground = isError ? ErrorBrush : Brushes.White;
+        _overlayText.Foreground = isError ? _theme.ErrorText : Brushes.White;
         _editExpander.Visibility = Visibility.Collapsed;
         _imageView.BeginAnimation(UIElement.OpacityProperty, null);
         _imageView.Opacity = 0.55;
@@ -774,7 +774,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         _actionBusy = true;
         UpdateActionButtons(enabled: false);
         Cursor = Cursors.AppStarting;
-        _status.Foreground = MutedStatusBrush;
+        _status.Foreground = _theme.TextSecondary;
         _status.Text = Properties.Resources.tr_busy_rerender;
 
         try
@@ -790,7 +790,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             _imageView.BeginAnimation(UIElement.OpacityProperty, null);
             _imageView.Opacity = 1;
             _imageView.Source = rendered;
-            _status.Foreground = SuccessBrush;
+            _status.Foreground = _theme.SuccessText;
             _status.Text = Properties.Resources.tr_status_reapplied;
             UpdateActionButtons(enabled: true);
             Cursor = null;
@@ -805,7 +805,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             if (!_closed)
             {
                 Cursor = null;
-                _status.Foreground = ErrorBrush;
+                _status.Foreground = _theme.ErrorText;
                 _status.Text = $"{Properties.Resources.tr_err_rerender} {ex.Message}";
                 UpdateActionButtons(enabled: true);
             }
@@ -881,7 +881,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             }
 
             ScreenshotFileSaver.MaybeOpenFolderAfterSave(_settings, dialog.FileName);
-            _status.Foreground = SuccessBrush;
+            _status.Foreground = _theme.SuccessText;
             _status.Text = $"{Properties.Resources.tr_image_saved} {dialog.FileName}";
             UpdateActionButtons(enabled: true);
         }
@@ -890,7 +890,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             Log.Exception($"Snip translate save image failed: {ex.Message}", ex, GetType());
             if (!_closed)
             {
-                _status.Foreground = ErrorBrush;
+                _status.Foreground = _theme.ErrorText;
                 _status.Text = $"{Properties.Resources.tr_err_save_image} {ex.Message}";
                 UpdateActionButtons(enabled: true);
             }
@@ -921,13 +921,13 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
         try
         {
             ClipboardService.CopyText(text);
-            _status.Foreground = SuccessBrush;
+            _status.Foreground = _theme.SuccessText;
             _status.Text = Properties.Resources.ocr_copied;
         }
         catch (Exception ex) when (ex is ExternalException or InvalidOperationException)
         {
             Log.Exception($"Snip translate clipboard copy failed: {ex.Message}", ex, GetType());
-            _status.Foreground = ErrorBrush;
+            _status.Foreground = _theme.ErrorText;
             _status.Text = Properties.Resources.ocr_copy_failed;
         }
     }
@@ -950,7 +950,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
                 return;
             }
 
-            _status.Foreground = copied ? SuccessBrush : ErrorBrush;
+            _status.Foreground = copied ? _theme.SuccessText : _theme.ErrorText;
             _status.Text = copied
                 ? Properties.Resources.tr_image_copied
                 : Properties.Resources.ocr_copy_failed;
@@ -961,7 +961,7 @@ public sealed partial class TranslateResultWindow : Window, IDisposable
             Log.Exception($"Snip translate image copy failed: {ex.Message}", ex, GetType());
             if (!_closed)
             {
-                _status.Foreground = ErrorBrush;
+                _status.Foreground = _theme.ErrorText;
                 _status.Text = Properties.Resources.ocr_copy_failed;
                 UpdateActionButtons(enabled: true);
             }

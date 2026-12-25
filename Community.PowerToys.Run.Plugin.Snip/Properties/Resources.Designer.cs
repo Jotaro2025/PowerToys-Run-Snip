@@ -2988,5 +2988,133 @@ namespace Community.PowerToys.Run.Plugin.Snip.Properties {
             }
         }
 
+        public static string toolbar_rotate_cw {
+            get { return ResourceManager.GetString("toolbar_rotate_cw", resourceCulture); }
+        }
+
+        public static string toolbar_rotate_ccw {
+            get { return ResourceManager.GetString("toolbar_rotate_ccw", resourceCulture); }
+        }
+
+        public static string toolbar_flip_h {
+            get { return ResourceManager.GetString("toolbar_flip_h", resourceCulture); }
+        }
+
+        public static string toolbar_flip_v {
+            get { return ResourceManager.GetString("toolbar_flip_v", resourceCulture); }
+        }
+
+        public static string opt_beautify_shadow_intensity_label {
+            get { return ResourceManager.GetString("opt_beautify_shadow_intensity_label", resourceCulture); }
+        }
+
+        public static string opt_beautify_shadow_intensity_desc {
+            get { return ResourceManager.GetString("opt_beautify_shadow_intensity_desc", resourceCulture); }
+        }
+
+        public static string opt_beautify_preset_label {
+            get { return ResourceManager.GetString("opt_beautify_preset_label", resourceCulture); }
+        }
+
+        public static string opt_beautify_preset_desc {
+            get { return ResourceManager.GetString("opt_beautify_preset_desc", resourceCulture); }
+        }
+
+        public static string beautify_preset_solid {
+            get { return ResourceManager.GetString("beautify_preset_solid", resourceCulture); }
+        }
+
+        public static string beautify_preset_ocean {
+            get { return ResourceManager.GetString("beautify_preset_ocean", resourceCulture); }
+        }
+
+        public static string beautify_preset_sunset {
+            get { return ResourceManager.GetString("beautify_preset_sunset", resourceCulture); }
+        }
+
+        public static string beautify_preset_aurora {
+            get { return ResourceManager.GetString("beautify_preset_aurora", resourceCulture); }
+        }
+
+        public static string beautify_preset_lavender {
+            get { return ResourceManager.GetString("beautify_preset_lavender", resourceCulture); }
+        }
+
+        public static string beautify_preset_graphite {
+            get { return ResourceManager.GetString("beautify_preset_graphite", resourceCulture); }
+        }
+
+        public static string opt_history_retention_label {
+            get { return ResourceManager.GetString("opt_history_retention_label", resourceCulture); }
+        }
+
+        public static string opt_history_retention_desc {
+            get { return ResourceManager.GetString("opt_history_retention_desc", resourceCulture); }
+        }
+
+        public static string history_filter_starred {
+            get { return ResourceManager.GetString("history_filter_starred", resourceCulture); }
+        }
+
+        public static string history_action_star {
+            get { return ResourceManager.GetString("history_action_star", resourceCulture); }
+        }
+
+        public static string history_action_unstar {
+            get { return ResourceManager.GetString("history_action_unstar", resourceCulture); }
+        }
+
+        public static string pin_menu_ocr {
+            get { return ResourceManager.GetString("pin_menu_ocr", resourceCulture); }
+        }
+
+        public static string pin_menu_translate {
+            get { return ResourceManager.GetString("pin_menu_translate", resourceCulture); }
+        }
+
+        public static string pin_menu_edit {
+            get { return ResourceManager.GetString("pin_menu_edit", resourceCulture); }
+        }
+
+        public static string pin_menu_opacity {
+            get { return ResourceManager.GetString("pin_menu_opacity", resourceCulture); }
+        }
+
+        public static string pin_menu_hide_others {
+            get { return ResourceManager.GetString("pin_menu_hide_others", resourceCulture); }
+        }
+
+        public static string pin_menu_hide_all {
+            get { return ResourceManager.GetString("pin_menu_hide_all", resourceCulture); }
+        }
+
+        public static string pin_menu_restore_all {
+            get { return ResourceManager.GetString("pin_menu_restore_all", resourceCulture); }
+        }
+
+        public static string pin_restore_pill {
+            get { return ResourceManager.GetString("pin_restore_pill", resourceCulture); }
+        }
+
+        public static string pin_opacity_badge {
+            get { return ResourceManager.GetString("pin_opacity_badge", resourceCulture); }
+        }
+
+        public static string cmd_pins_hide_title {
+            get { return ResourceManager.GetString("cmd_pins_hide_title", resourceCulture); }
+        }
+
+        public static string cmd_pins_hide_subtitle {
+            get { return ResourceManager.GetString("cmd_pins_hide_subtitle", resourceCulture); }
+        }
+
+        public static string cmd_pins_restore_title {
+            get { return ResourceManager.GetString("cmd_pins_restore_title", resourceCulture); }
+        }
+
+        public static string cmd_pins_restore_subtitle {
+            get { return ResourceManager.GetString("cmd_pins_restore_subtitle", resourceCulture); }
+        }
+
     }
 }

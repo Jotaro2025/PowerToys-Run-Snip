@@ -20,7 +20,7 @@
   for example "C:\InnoSetup6\ISCC.exe" inside your WINEPREFIX).
 
 .PARAMETER PowerToysInstallDir
-  PowerToys install (or build/PowerToysRefs) providing Wox.Plugin etc. Default: C:\Program Files\PowerToys
+  PowerToys install (or build/PowerToysRefs) providing Wox.Plugin etc. Default: <repo>/build/PowerToysRefs
 
 .PARAMETER IsccPath
   Path to ISCC.exe. Default: auto-detect (PATH, Inno Setup 6 under Program Files / LocalAppData).
@@ -36,7 +36,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string] $PowerToysInstallDir = "C:\Program Files\PowerToys",
+    [string] $PowerToysInstallDir = "",
     [string] $IsccPath = "",
     [ValidateSet("x64", "arm64")]
     [string[]] $Architectures = @("x64", "arm64"),
@@ -47,6 +47,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if (-not $PowerToysInstallDir) {
+    $PowerToysInstallDir = Join-Path $RepoRoot "build\PowerToysRefs"
+}
 if (-not $OutputDir) {
     $OutputDir = Join-Path $RepoRoot "artifacts/installer"
 }
@@ -157,8 +160,11 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
         }
         Copy-Item -Path $_.FullName -Destination (Join-Path $To $_.Name) -Recurse -Force
     }
-    Get-ChildItem -Path $To -Recurse -Filter "*.pdb" -File | Remove-Item -Force
-    Get-ChildItem -Path $To -Recurse -Filter "*.lib" -File | Remove-Item -Force
+    $runtimesDir = Join-Path $To "runtimes"
+    if (Test-Path $runtimesDir) {
+        Get-ChildItem -Path $runtimesDir -Directory | Where-Object { $_.Name -notin @("win-x64", "win-arm64") } | Remove-Item -Recurse -Force
+    }
+    Get-ChildItem -Path $To -Recurse -Include "*.pdb", "*.lib" -File | Remove-Item -Force
 
     foreach ($rel in @(
             "plugin.json",
@@ -200,7 +206,29 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
     # guessing file names). Keep the list identical in
     # scripts/pack-release.sh/.ps1.
     $deps = Get-Content -Raw -Path (Join-Path $To "Community.PowerToys.Run.Plugin.Snip.deps.json") | ConvertFrom-Json
-    foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Microsoft.ML.OnnxRuntime.Managed", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.ModelProvider", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "Sdcb.SimdPaddleOCR.Models.TextLineOrientation", "Sdcb.SimdCodecs", "Sdcb.SimdCodecs.Abstractions", "Sdcb.SimdCodecs.Bmp", "Sdcb.SimdCodecs.Color.Icc", "Sdcb.SimdCodecs.Gif", "Sdcb.SimdCodecs.Heif", "Sdcb.SimdCodecs.Ico", "Sdcb.SimdCodecs.Jbig2", "Sdcb.SimdCodecs.Jpeg", "Sdcb.SimdCodecs.Jpeg.GainMap", "Sdcb.SimdCodecs.Jpeg2000", "Sdcb.SimdCodecs.Png", "Sdcb.SimdCodecs.Pnm", "Sdcb.SimdCodecs.Qoi", "Sdcb.SimdCodecs.Tiff", "Sdcb.SimdCodecs.Webp", "System.Numerics.Tensors", "ZstdSharp.Port")) {
+    # Microsoft.ML.OnnxRuntime 1.32+ is a native-only package: its assets live
+    # under runtimeTargets (portable build) or native (RID publish), while the
+    # managed assembly lives in Microsoft.ML.OnnxRuntime.Managed.
+    $ortLibKeys = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like "Microsoft.ML.OnnxRuntime/*" })
+    if ($ortLibKeys.Count -eq 0) {
+        throw "Self-check failed: deps.json does not list Microsoft.ML.OnnxRuntime"
+    }
+    $ortNativeAssets = @()
+    foreach ($target in $deps.targets.PSObject.Properties.Value) {
+        foreach ($libKey in $ortLibKeys) {
+            $entry = $target.PSObject.Properties[$libKey].Value
+            if ($entry -and $entry.runtimeTargets) {
+                $ortNativeAssets += $entry.runtimeTargets.PSObject.Properties.Name
+            }
+            if ($entry -and $entry.native) {
+                $ortNativeAssets += $entry.native.PSObject.Properties.Name
+            }
+        }
+    }
+    if (-not ($ortNativeAssets | Where-Object { $_ -like "*onnxruntime.dll" })) {
+        throw "Self-check failed: deps.json lists no onnxruntime.dll native asset for Microsoft.ML.OnnxRuntime"
+    }
+    foreach ($libName in @("Microsoft.ML.OnnxRuntime.Managed", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.ModelProvider", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "Sdcb.SimdPaddleOCR.Models.TextLineOrientation", "Sdcb.SimdCodecs", "Sdcb.SimdCodecs.Abstractions", "Sdcb.SimdCodecs.Bmp", "Sdcb.SimdCodecs.Color.Icc", "Sdcb.SimdCodecs.Gif", "Sdcb.SimdCodecs.Heif", "Sdcb.SimdCodecs.Ico", "Sdcb.SimdCodecs.Jbig2", "Sdcb.SimdCodecs.Jpeg", "Sdcb.SimdCodecs.Jpeg.GainMap", "Sdcb.SimdCodecs.Jpeg2000", "Sdcb.SimdCodecs.Png", "Sdcb.SimdCodecs.Pnm", "Sdcb.SimdCodecs.Qoi", "Sdcb.SimdCodecs.Tiff", "Sdcb.SimdCodecs.Webp", "System.Numerics.Tensors", "ZstdSharp.Port")) {
         $libKeys = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$libName/*" })
         if ($libKeys.Count -eq 0) {
             throw "Self-check failed: deps.json does not list $libName"

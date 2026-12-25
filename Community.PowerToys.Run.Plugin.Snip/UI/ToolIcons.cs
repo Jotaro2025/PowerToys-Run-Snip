@@ -57,4 +57,17 @@ public static class ToolIcons
     // Overflow / more capture menu (three horizontal dots).
     public const string MoreHorizontal =
         "M5,12 A1.5,1.5 0 1 0 5.01,12 M12,12 A1.5,1.5 0 1 0 12.01,12 M19,12 A1.5,1.5 0 1 0 19.01,12";
+
+    // Image rotation & flip icons (16x16–24x24 viewbox style).
+    public const string RotateRight =
+        "M19,12 A7,7 0 1 1 16.95,7.05 M17,3 L17,7.5 L12.5,7.5";
+
+    public const string RotateLeft =
+        "M5,12 A7,7 0 1 0 7.05,7.05 M7,3 L7,7.5 L11.5,7.5";
+
+    public const string FlipHorizontal =
+        "M12,3 L12,21 M9,7 L4,12 L9,17 Z M15,7 L20,12 L15,17 Z";
+
+    public const string FlipVertical =
+        "M3,12 L21,12 M7,9 L12,4 L17,9 Z M7,15 L12,20 L17,15 Z";
 }

@@ -10,6 +10,8 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 
+using Community.PowerToys.Run.Plugin.Snip.Models;
+
 namespace Community.PowerToys.Run.Plugin.Snip.Services;
 
 /// <summary>
@@ -67,6 +69,44 @@ public static class ExportBeautifier
     }
 
     /// <summary>
+    /// Builds the background brush for the configured solid color or gradient preset.
+    /// Returns <c>null</c> for transparent solid background.
+    /// </summary>
+    public static Brush? CreateBackgroundBrush(BeautifyOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        Brush? brush = options.BackgroundPreset switch
+        {
+            BeautifyBackgroundPreset.Ocean => MakeGradient("#0EA5E9", "#2563EB", "#1E1B4B"),
+            BeautifyBackgroundPreset.Sunset => MakeGradient("#F97316", "#EC4899", "#8B5CF6"),
+            BeautifyBackgroundPreset.Aurora => MakeGradient("#10B981", "#06B6D4", "#6366F1"),
+            BeautifyBackgroundPreset.Lavender => MakeGradient("#E0E7FF", "#F3E8FF", "#FCE7F3"),
+            BeautifyBackgroundPreset.Graphite => MakeGradient("#3F3F46", "#27272A", "#09090B"),
+            _ => options.Background is Color solid ? new SolidColorBrush(solid) : null,
+        };
+
+        if (brush != null && brush.CanFreeze)
+        {
+            brush.Freeze();
+        }
+
+        return brush;
+    }
+
+    private static LinearGradientBrush MakeGradient(string startHex, string midHex, string endHex)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(1, 1),
+        };
+        brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(startHex), 0.0));
+        brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(midHex), 0.5));
+        brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(endHex), 1.0));
+        return brush;
+    }
+
+    /// <summary>
     /// Returns the beautified bitmap (frozen, so it can cross threads), or
     /// <paramref name="source"/> unchanged when the options are a no-op.
     /// The source must be frozen or owned by the calling thread; prefer
@@ -89,21 +129,23 @@ public static class ExportBeautifier
 
         var root = new ContainerVisual();
 
-        if (options.Background is Color background)
+        if (CreateBackgroundBrush(options) is Brush backgroundBrush)
         {
             var bgVisual = new DrawingVisual();
             using (var dc = bgVisual.RenderOpen())
             {
-                dc.DrawRectangle(new SolidColorBrush(background), null, new Rect(0, 0, outW, outH));
+                dc.DrawRectangle(backgroundBrush, null, new Rect(0, 0, outW, outH));
             }
 
             root.Children.Add(bgVisual);
         }
 
-        if (options.Shadow)
+        int clampedIntensity = Math.Clamp(options.ShadowIntensity, 0, 100);
+        if (options.Shadow && clampedIntensity > 0)
         {
-            double blur = Math.Clamp(offset * 0.6, 4, 40);
+            double blur = Math.Clamp(offset * (0.35 + (0.50 * clampedIntensity / 100.0)), 4, 56);
             double shiftY = Math.Max(2, offset / 6.0);
+            byte alpha = (byte)Math.Round(clampedIntensity / 100.0 * 180.0);
             var shadowVisual = new DrawingVisual
             {
                 Effect = new BlurEffect { Radius = blur, KernelType = KernelType.Gaussian },
@@ -112,7 +154,7 @@ public static class ExportBeautifier
             {
                 var shadowRect = new Rect(imageRect.X, imageRect.Y + shiftY, w, h);
                 dc.DrawRoundedRectangle(
-                    new SolidColorBrush(Color.FromArgb(90, 0, 0, 0)),
+                    new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0)),
                     null,
                     shadowRect,
                     radius,

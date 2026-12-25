@@ -11,7 +11,7 @@
   %LOCALAPPDATA%\Microsoft\PowerToys\PowerToys Run\Plugins\Snip\.
 
 .PARAMETER PowerToysInstallDir
-  Path to a PowerToys install that provides Wox.Plugin etc. Default: C:\Program Files\PowerToys
+  Path to a PowerToys install or build/PowerToysRefs that provides Wox.Plugin etc. Default: <repo>/build/PowerToysRefs
 
 .PARAMETER Configuration
   Build configuration. Default: Release
@@ -21,13 +21,16 @@
 #>
 [CmdletBinding()]
 param(
-    [string] $PowerToysInstallDir = "C:\Program Files\PowerToys",
+    [string] $PowerToysInstallDir = "",
     [string] $Configuration = "Release",
     [string] $OutputDir = ""
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
+if (-not $PowerToysInstallDir) {
+    $PowerToysInstallDir = Join-Path $RepoRoot "build\PowerToysRefs"
+}
 if (-not $OutputDir) {
     $OutputDir = Join-Path $RepoRoot "artifacts"
 }
@@ -78,7 +81,7 @@ $allowedDirs = @("Images", "runtimes")
 $allowedFilePatterns = @("*.dll", "*.json")
 Get-ChildItem -Path $BuildOut -Force | ForEach-Object {
     $name = $_.Name
-    if ($name -like "*.pdb") {
+    if ($name -like "*.pdb" -or $name -like "*.lib") {
         return
     }
     $allowed = $false
@@ -101,15 +104,14 @@ Get-ChildItem -Path $BuildOut -Force | ForEach-Object {
     }
     Copy-Item -Path $_.FullName -Destination (Join-Path $StagePlugin $name) -Recurse -Force
 }
-Get-ChildItem -Path $StagePlugin -Recurse -Filter "*.pdb" -File | Remove-Item -Force
 # Link-time import libraries and non-Windows ONNX natives must not ship:
 # the zip targets Windows x64+arm64 only, and runtimes/ otherwise carries
 # android/ios/linux/osx natives (~300 MB) plus *.lib files.
-Get-ChildItem -Path $StagePlugin -Recurse -Filter "*.lib" -File | Remove-Item -Force
 $runtimesDir = Join-Path $StagePlugin "runtimes"
 if (Test-Path $runtimesDir) {
     Get-ChildItem -Path $runtimesDir -Directory | Where-Object { $_.Name -notin @("win-x64", "win-arm64") } | Remove-Item -Recurse -Force
 }
+Get-ChildItem -Path $StagePlugin -Recurse -Include "*.pdb", "*.lib" -File | Remove-Item -Force
 # Removed engines must not sneak back in via a stale build directory
 # (HyMT translator, WeChat OCR). A stale wco_data folder already fails
 # the staging whitelist above.
@@ -138,7 +140,30 @@ Assert-Exists "Community.PowerToys.Run.Plugin.Snip.deps.json"
 # Sdcb.SimdPaddleOCR.dll / ChineseV6Tiny model assembly without guessing
 # file names). Keep the list identical in pack-release.sh / build-installer.ps1.
 $deps = Get-Content -Raw -Path (Join-Path $StagePlugin "Community.PowerToys.Run.Plugin.Snip.deps.json") | ConvertFrom-Json
-foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Microsoft.ML.OnnxRuntime.Managed", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.ModelProvider", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "Sdcb.SimdPaddleOCR.Models.TextLineOrientation", "Sdcb.SimdCodecs", "Sdcb.SimdCodecs.Abstractions", "Sdcb.SimdCodecs.Bmp", "Sdcb.SimdCodecs.Color.Icc", "Sdcb.SimdCodecs.Gif", "Sdcb.SimdCodecs.Heif", "Sdcb.SimdCodecs.Ico", "Sdcb.SimdCodecs.Jbig2", "Sdcb.SimdCodecs.Jpeg", "Sdcb.SimdCodecs.Jpeg.GainMap", "Sdcb.SimdCodecs.Jpeg2000", "Sdcb.SimdCodecs.Png", "Sdcb.SimdCodecs.Pnm", "Sdcb.SimdCodecs.Qoi", "Sdcb.SimdCodecs.Tiff", "Sdcb.SimdCodecs.Webp", "System.Numerics.Tensors", "ZstdSharp.Port")) {
+# Microsoft.ML.OnnxRuntime 1.32+ is a native-only package: its assets live
+# under runtimeTargets (portable build) or native (RID publish), while the
+# managed assembly lives in Microsoft.ML.OnnxRuntime.Managed.
+$ortLibKeys = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like "Microsoft.ML.OnnxRuntime/*" })
+if ($ortLibKeys.Count -eq 0) {
+    throw "Self-check failed: deps.json does not list Microsoft.ML.OnnxRuntime"
+}
+$ortNativeAssets = @()
+foreach ($target in $deps.targets.PSObject.Properties.Value) {
+    foreach ($libKey in $ortLibKeys) {
+        $entry = $target.PSObject.Properties[$libKey].Value
+        if ($entry -and $entry.runtimeTargets) {
+            $ortNativeAssets += $entry.runtimeTargets.PSObject.Properties.Name
+        }
+        if ($entry -and $entry.native) {
+            $ortNativeAssets += $entry.native.PSObject.Properties.Name
+        }
+    }
+}
+if (-not ($ortNativeAssets | Where-Object { $_ -like "*onnxruntime.dll" })) {
+    throw "Self-check failed: deps.json lists no onnxruntime.dll native asset for Microsoft.ML.OnnxRuntime"
+}
+Write-Host "  OK  deps.json Microsoft.ML.OnnxRuntime (native)"
+foreach ($libName in @("Microsoft.ML.OnnxRuntime.Managed", "Sdcb.SimdPaddleOCR", "Sdcb.SimdPaddleOCR.ModelProvider", "Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny", "Sdcb.SimdPaddleOCR.Models.TextLineOrientation", "Sdcb.SimdCodecs", "Sdcb.SimdCodecs.Abstractions", "Sdcb.SimdCodecs.Bmp", "Sdcb.SimdCodecs.Color.Icc", "Sdcb.SimdCodecs.Gif", "Sdcb.SimdCodecs.Heif", "Sdcb.SimdCodecs.Ico", "Sdcb.SimdCodecs.Jbig2", "Sdcb.SimdCodecs.Jpeg", "Sdcb.SimdCodecs.Jpeg.GainMap", "Sdcb.SimdCodecs.Jpeg2000", "Sdcb.SimdCodecs.Png", "Sdcb.SimdCodecs.Pnm", "Sdcb.SimdCodecs.Qoi", "Sdcb.SimdCodecs.Tiff", "Sdcb.SimdCodecs.Webp", "System.Numerics.Tensors", "ZstdSharp.Port")) {
     $libKeys = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -like "$libName/*" })
     if ($libKeys.Count -eq 0) {
         throw "Self-check failed: deps.json does not list $libName"

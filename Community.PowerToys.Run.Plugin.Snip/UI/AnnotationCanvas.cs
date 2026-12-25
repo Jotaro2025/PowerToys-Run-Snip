@@ -26,7 +26,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed partial class AnnotationCanvas : FrameworkElement
 {
-    private static readonly Color SelectionColor = Color.FromRgb(72, 210, 110);
+    private static readonly Color SelectionColor = Color.FromRgb(76, 194, 255);
     private static readonly Typeface TextTypeface = new Typeface("Segoe UI");
     private readonly List<Point> _penPoints = new();
 
@@ -221,7 +221,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
                 && ActiveTool == ToolIds.Select
                 && SelectedIndex is int idx
                 && idx >= 0 && idx < Items.Count
-                && Items[idx] is not TextAnnotation and not MosaicAnnotation
+                && Items[idx] is not TextAnnotation
                 && !Items[idx].StrokeWidth.Equals(value))
             {
                 ModifyAt(idx, WithStrokeWidth(Items[idx], value));
@@ -249,6 +249,24 @@ public sealed partial class AnnotationCanvas : FrameworkElement
             {
                 _inlineBackgroundEnabled = value;
                 _inlineTextBox.Background = InlineTextBackgroundBrush();
+                return;
+            }
+
+            if (!_dragging
+                && ActiveTool == ToolIds.Select
+                && SelectedIndex is int idx
+                && idx >= 0 && idx < Items.Count
+                && Items[idx] is TextAnnotation selectedText)
+            {
+                Color? nextBg = value ? _textBackgroundColor : null;
+                if (selectedText.BackgroundColor != nextBg)
+                {
+                    ModifyAt(idx, selectedText with
+                    {
+                        BackgroundColor = nextBg,
+                        BackgroundOpacity = _textBackgroundOpacity,
+                    });
+                }
             }
         }
     }
@@ -394,11 +412,37 @@ public sealed partial class AnnotationCanvas : FrameworkElement
     /// <summary>Logical-to-physical scale when sampling <see cref="SourceBitmap"/> (1.0 = 100% DPI).</summary>
     public double SourceDpiScale { get; set; } = 1.0;
 
-    public MosaicEffectKind CurrentMosaicEffect { get; set; } = MosaicEffectKind.Pixelate;
+    private MosaicEffectKind _currentMosaicEffect = MosaicEffectKind.Pixelate;
+
+    public MosaicEffectKind CurrentMosaicEffect
+    {
+        get => _currentMosaicEffect;
+        set
+        {
+            _currentMosaicEffect = value;
+            if (!_dragging
+                && _inlineTextBox == null
+                && ActiveTool == ToolIds.Select
+                && SelectedIndex is int idx
+                && idx >= 0 && idx < Items.Count
+                && Items[idx] is MosaicAnnotation selectedMosaic
+                && selectedMosaic.Effect != value)
+            {
+                ModifyAt(idx, selectedMosaic with { Effect = value });
+            }
+        }
+    }
 
     public List<Annotation> Items { get; } = new();
 
     public int? SelectedIndex { get; private set; }
+
+    /// <summary>The currently selected annotation, or null when nothing is selected.</summary>
+    public Annotation? SelectedAnnotation
+        => SelectedIndex is int idx && idx >= 0 && idx < Items.Count ? Items[idx] : null;
+
+    /// <summary>Raised whenever the selected annotation or its style changes.</summary>
+    public event EventHandler<Annotation?>? SelectedAnnotationChanged;
 
     /// <summary>
     /// Maximum number of undoable operations kept. Exceeding it drops the
@@ -465,6 +509,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         _redoHistory.Add(entry);
         TrimHistory(_redoHistory);
         NotifyHistory();
+        NotifySelectionChanged();
         InvalidateVisual();
         return true;
     }
@@ -481,6 +526,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         _undoHistory.Add(entry);
         TrimHistory(_undoHistory);
         NotifyHistory();
+        NotifySelectionChanged();
         InvalidateVisual();
         return true;
     }
@@ -511,6 +557,7 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         AdjustSelectionForRemove(index);
         Record(new HistoryEntry(HistoryKind.Remove, index, Before: removed, After: null));
         NotifyHistory();
+        NotifySelectionChanged();
         InvalidateVisual();
     }
 
@@ -534,6 +581,29 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         Items[index] = replacement;
         Record(new HistoryEntry(HistoryKind.Modify, index, before, replacement));
         NotifyHistory();
+        if (SelectedIndex == index)
+        {
+            NotifySelectionChanged();
+        }
+
+        InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Replaces all annotations after a whole-canvas transform (rotation/flip)
+    /// and clears undo/redo history so prior un-transformed snapshots cannot
+    /// be restored onto the rotated bitmap.
+    /// </summary>
+    internal void ReplaceAllTransformed(System.Collections.Generic.IEnumerable<Annotation> transformed)
+    {
+        ArgumentNullException.ThrowIfNull(transformed);
+        Items.Clear();
+        Items.AddRange(transformed);
+        SelectedIndex = null;
+        _undoHistory.Clear();
+        _redoHistory.Clear();
+        NotifyHistory();
+        NotifySelectionChanged();
         InvalidateVisual();
     }
 
@@ -652,19 +722,22 @@ public sealed partial class AnnotationCanvas : FrameworkElement
         RectAnnotation rect => rect with { StrokeWidth = width },
         EllipseAnnotation ellipse => ellipse with { StrokeWidth = width },
         HighlightAnnotation highlight => highlight with { StrokeWidth = width },
-        StepAnnotation step => step with { StrokeWidth = width },
+        StepAnnotation step => step with { StrokeWidth = width, Radius = Math.Max(12, (width * 3) + 8) },
         TextAnnotation text => text with { StrokeWidth = width },
-        MosaicAnnotation mosaic => mosaic with { StrokeWidth = width },
+        MosaicAnnotation mosaic => mosaic with { StrokeWidth = width, BlockSize = MosaicBlockSizeFromStroke(width) },
         _ => a,
     };
 
     private void NotifyHistory() => HistoryChanged?.Invoke(this, EventArgs.Empty);
+
+    private void NotifySelectionChanged() => SelectedAnnotationChanged?.Invoke(this, SelectedAnnotation);
 
     public void ClearSelection() => Select(null);
 
     public void Select(int? index)
     {
         SelectedIndex = index;
+        NotifySelectionChanged();
         InvalidateVisual();
     }
 

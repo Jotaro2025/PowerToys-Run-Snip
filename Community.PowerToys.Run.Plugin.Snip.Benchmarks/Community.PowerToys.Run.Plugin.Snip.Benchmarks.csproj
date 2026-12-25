@@ -23,8 +23,8 @@
     <WarningLevel>4</WarningLevel>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 
-    <!-- Install of the PowerToys build this plugin targets. -->
-    <PowerToysInstallDir Condition="'$(PowerToysInstallDir)' == ''">C:\Program Files\PowerToys</PowerToysInstallDir>
+    <!-- Compile-time host references; defaults to build/PowerToysRefs so net10.0 builds work even on PowerToys 0.103+ (.NET 11) machines. -->
+    <PowerToysInstallDir Condition="'$(PowerToysInstallDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\build\PowerToysRefs'))</PowerToysInstallDir>
   </PropertyGroup>
 
   <ItemGroup>

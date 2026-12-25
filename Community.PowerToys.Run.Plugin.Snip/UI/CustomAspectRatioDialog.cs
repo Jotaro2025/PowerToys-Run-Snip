@@ -63,19 +63,19 @@ public sealed class CustomAspectRatioDialog : Window
             : WindowStartupLocation.Manual;
         ShowInTaskbar = false;
         Topmost = true;
-        Background = new SolidColorBrush(Color.FromRgb(32, 32, 36));
-        Foreground = new SolidColorBrush(Color.FromRgb(230, 230, 234));
-        FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI");
+        Background = new SolidColorBrush(Color.FromRgb(30, 30, 34));
+        Foreground = new SolidColorBrush(Color.FromRgb(245, 245, 247));
         FontSize = 13;
+        FluentSettingsTheme.ApplyDarkDialogChrome(this);
 
         _input = new TextBox
         {
             Text = initialLabel,
             FontSize = 15,
             Padding = new Thickness(8, 6, 8, 6),
-            Background = new SolidColorBrush(Color.FromRgb(45, 45, 50)),
+            Background = new SolidColorBrush(Color.FromRgb(50, 50, 55)),
             Foreground = Foreground,
-            BorderBrush = new SolidColorBrush(Color.FromArgb(80, 200, 200, 210)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)),
             CaretBrush = Foreground,
             Style = CreateLocalTextBoxStyle(),
         };
@@ -102,8 +102,9 @@ public sealed class CustomAspectRatioDialog : Window
             MinWidth = 72,
             Padding = new Thickness(12, 5, 12, 5),
             Margin = new Thickness(8, 0, 0, 0),
+            FontWeight = FontWeights.SemiBold,
             IsDefault = true,
-            Style = CreateLocalButtonStyle(),
+            Style = CreateLocalPrimaryButtonStyle(),
         };
         _okButton.Click += (_, _) => Accept();
 
@@ -113,7 +114,7 @@ public sealed class CustomAspectRatioDialog : Window
             MinWidth = 72,
             Padding = new Thickness(12, 5, 12, 5),
             IsCancel = true,
-            Style = CreateLocalButtonStyle(),
+            Style = CreateLocalSecondaryButtonStyle(),
         };
 
         var buttons = new StackPanel
@@ -223,12 +224,17 @@ public sealed class CustomAspectRatioDialog : Window
         const string xaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
             + "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='TextBox'>"
-            + "<Border Background='{TemplateBinding Background}' "
+            + "<Border x:Name='Chrome' Background='{TemplateBinding Background}' "
             + "BorderBrush='{TemplateBinding BorderBrush}' "
-            + "BorderThickness='1' CornerRadius='4' "
+            + "BorderThickness='1' CornerRadius='6' "
             + "Padding='{TemplateBinding Padding}' SnapsToDevicePixels='True'>"
             + "<Border x:Name='PART_ContentHost' Background='Transparent' SnapsToDevicePixels='True'/>"
             + "</Border>"
+            + "<ControlTemplate.Triggers>"
+            + "<Trigger Property='IsKeyboardFocused' Value='True'>"
+            + "<Setter TargetName='Chrome' Property='BorderBrush' Value='#FF4CC2FF'/>"
+            + "</Trigger>"
+            + "</ControlTemplate.Triggers>"
             + "</ControlTemplate>";
 
         var style = new Style(typeof(TextBox));
@@ -237,25 +243,27 @@ public sealed class CustomAspectRatioDialog : Window
         return style;
     }
 
-    private static Style CreateLocalButtonStyle()
+    private static Style CreateLocalPrimaryButtonStyle()
     {
         const string xaml =
             "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
             + "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>"
-            + "<Border x:Name='Chrome' Background='#FF3A3A40' BorderBrush='#50C8C8D2' "
-            + "BorderThickness='1' CornerRadius='4' Padding='{TemplateBinding Padding}' "
+            + "<Border x:Name='Chrome' Background='#FF4CC2FF' BorderBrush='#FF4CC2FF' "
+            + "BorderThickness='1' CornerRadius='6' Padding='{TemplateBinding Padding}' "
             + "SnapsToDevicePixels='True'>"
             + "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>"
             + "</Border>"
             + "<ControlTemplate.Triggers>"
             + "<Trigger Property='IsMouseOver' Value='True'>"
-            + "<Setter TargetName='Chrome' Property='Background' Value='#FF4A4A52'/>"
+            + "<Setter TargetName='Chrome' Property='Background' Value='#FF60CDFF'/>"
+            + "<Setter TargetName='Chrome' Property='BorderBrush' Value='#FF60CDFF'/>"
             + "</Trigger>"
             + "<Trigger Property='IsPressed' Value='True'>"
-            + "<Setter TargetName='Chrome' Property='Background' Value='#FF2E2E34'/>"
+            + "<Setter TargetName='Chrome' Property='Background' Value='#FF3BB4F2'/>"
+            + "<Setter TargetName='Chrome' Property='BorderBrush' Value='#FF3BB4F2'/>"
             + "</Trigger>"
             + "<Trigger Property='IsKeyboardFocused' Value='True'>"
-            + "<Setter TargetName='Chrome' Property='BorderBrush' Value='#FF48D26E'/>"
+            + "<Setter TargetName='Chrome' Property='BorderBrush' Value='#FFF5F5F7'/>"
             + "</Trigger>"
             + "<Trigger Property='IsEnabled' Value='False'>"
             + "<Setter TargetName='Chrome' Property='Opacity' Value='0.45'/>"
@@ -265,7 +273,40 @@ public sealed class CustomAspectRatioDialog : Window
 
         var style = new Style(typeof(Button));
         style.Setters.Add(new Setter(FrameworkElement.OverridesDefaultStyleProperty, true));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, new SolidColorBrush(Color.FromRgb(230, 230, 234))));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, CreateFrozenBrush(Color.FromRgb(0, 27, 46))));
+        style.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
+        return style;
+    }
+
+    private static Style CreateLocalSecondaryButtonStyle()
+    {
+        const string xaml =
+            "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' "
+            + "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>"
+            + "<Border x:Name='Chrome' Background='#FF323237' BorderBrush='#40FFFFFF' "
+            + "BorderThickness='1' CornerRadius='6' Padding='{TemplateBinding Padding}' "
+            + "SnapsToDevicePixels='True'>"
+            + "<ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>"
+            + "</Border>"
+            + "<ControlTemplate.Triggers>"
+            + "<Trigger Property='IsMouseOver' Value='True'>"
+            + "<Setter TargetName='Chrome' Property='Background' Value='#FF3B3B41'/>"
+            + "</Trigger>"
+            + "<Trigger Property='IsPressed' Value='True'>"
+            + "<Setter TargetName='Chrome' Property='Background' Value='#FF2A2A2F'/>"
+            + "</Trigger>"
+            + "<Trigger Property='IsKeyboardFocused' Value='True'>"
+            + "<Setter TargetName='Chrome' Property='BorderBrush' Value='#FF4CC2FF'/>"
+            + "</Trigger>"
+            + "<Trigger Property='IsEnabled' Value='False'>"
+            + "<Setter TargetName='Chrome' Property='Opacity' Value='0.45'/>"
+            + "</Trigger>"
+            + "</ControlTemplate.Triggers>"
+            + "</ControlTemplate>";
+
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(FrameworkElement.OverridesDefaultStyleProperty, true));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, CreateFrozenBrush(Color.FromRgb(245, 245, 247))));
         style.Setters.Add(new Setter(Control.TemplateProperty, (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml)));
         return style;
     }

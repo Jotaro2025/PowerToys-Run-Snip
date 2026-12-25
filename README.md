@@ -54,7 +54,8 @@ PowerToys Run（PowerToys 启动器）的**截屏与离线翻译**插件：区�
 - **滚动截屏**（思路来自 TDS）：框选后点工具栏「滚动截屏」，选区挖洞露出桌面并自动滚轮逐帧捕获（含实时预览），停止后点完成/保存一次性拼接长图。滚轮优先 `SendInput(MOUSEEVENTF_WHEEL)`（Chromium/Edge 可用），失败再回退 UIA / `WM_MOUSEWHEEL`；会话内遮罩一次隐藏减闪，可用浮动「停止」条 / Esc / 空格中途停并保留已截帧。原始分片保留预算为 256 MiB，达到内存或长图高度上限会自动停止并提示保存
 - **GIF 录制**：内置零依赖 GIF89a 编码器，选区按比例缩小至最长边 960 px（设置可调 240–2560），目标采样间隔 80 ms（可调 20–1000），按实测时间记录帧延迟。点浮动「停止」条或按 Esc / 空格保存；最多 300 帧（可调 10–600）、保留帧预算 24–256 MiB，达到上限自动保存。保存期间禁止重复录制；关闭截图窗口会取消在途采集和编码
 - **文字提取（OCR）与扫码**：并行执行 OCR 识别与零依赖二维码（含多码递归识别）/ Code-128B 条形码扫描；结果窗可编辑、复制（`Ctrl+C`）或导出为 Markdown 表格 / JSON（`Ctrl+E`）；关闭后回到遮罩可继续标注
-- **钉住图片**：置顶轻量浮窗（拖动移动；Esc / 双击 / 右键关闭；Ctrl+C 复制、Ctrl+S 保存、Ctrl+T 切换鼠标穿透、Ctrl+0 重置缩放与不透明度），复制/保存后显示自消失状态徽标；不结束截屏会话
+- **钉住图片**：置顶轻量浮窗（拖动移动；滚轮缩放、`Ctrl`/`Alt`+滚轮调不透明度、`Ctrl+Shift`+滚轮 1% 精调；右键菜单含 OCR / 翻译 / 重新编辑 / 不透明度预设 / 隐藏其他或全部贴图 / 恢复；Esc / 双击 / 右键关闭；`O` 提取文字、`T` 图片翻译、`E` 重新编辑、`H` 隐藏全部贴图、`Ctrl+C` 复制、`Ctrl+S` 保存、`Ctrl+T` 切换鼠标穿透、`Ctrl+0` 重置缩放与不透明度；Run 输入 `snip pins` 或 `snip 贴图` 可切换全部贴图显隐），不结束截屏会话
+- **编辑器增强**：选中已有图形/步骤/文字/马赛克标注后可直接修改颜色、粗细/半径/块大小、文字背景与马赛克效果（支持撤销/重做）；支持顺时针/逆时针 90° 旋转（`Ctrl+R` / `Ctrl+Shift+R`）与水平/垂直翻转（`Ctrl+H` / `Ctrl+Shift+H`），并同步变换所有标注坐标；导出美化内置深海/晚霞/极光/薰衣草/石墨渐变预设、阴影强度（0–100%）与设置页实时缩略预览
 - **图片翻译**：OCR 取框后本地翻译，按字形级背景模型精准擦除原文并重绘译文（保留纯色/渐变/行内代码底色、继承字色粗细与对齐、长译文按段落回流）；结果窗支持滚轮缩放、拖拽平移、自适应尺寸（Ctrl+0 复位）、编辑译文并「重新贴图」、复制译文/原文/双语、钉住与保存图片（Ctrl+S）
 - **会话保持**：OCR / 翻译时先隐藏遮罩，关闭结果窗后恢复同一选区与标注；钉住不关遮罩
 - **多显示器 + 高 DPI**：单显示器时只捕获该屏；多显示器时遮罩覆盖整个虚拟桌面，**选区可跨显示器**，按物理像素捕获并在混合缩放（如 100% + 150%）下统一换算；工具栏与滚动提示留在选区所在显示器内。显示器尺寸不同时，虚拟桌面中无显示器的空白区域截出来为黑色
@@ -141,7 +142,7 @@ Snip\
 
 ### 专用设置窗口（推荐）
 
-PowerToys Run → `snip` → **设置**。采用侧边导航 Fluent 布局，包含 **常规 / 快捷键 / 翻译 / 关于** 四页，支持「应用」即时生效、实时启停本地翻译 API 并查看运行状态/请求统计/兼容端点，以及管理已安装的 Firefox NMT 语言包。保存时原子写回 PowerToys Run `settings.json`，与系统设置页同步。
+PowerToys Run → `snip` → **设置**。采用侧边导航 Fluent 2 布局，包含 **常规 / 保存与导出 / 标注与美化 / 快捷键 / OCR 与翻译 / 关于** 六页（含一体化标题栏与文件名模板占位符芯片），支持「应用」即时生效、导出美化实时预览、实时启停本地翻译 API 并查看运行状态/请求统计/兼容端点，以及管理已安装的 Firefox NMT 语言包。保存时原子写回 PowerToys Run `settings.json`，与系统设置页同步。
 
 ### PowerToys 系统设置页
 
@@ -158,8 +159,8 @@ PowerToys 设置 → PowerToys Run → Snip 的 **AdditionalOptions** 同样可�
 | JPEG / WebP 质量 | 默认 92 |
 | GIF 帧间隔 / 最大边长 / 最大帧数 | 默认 80 ms / 960 px / 300 帧 |
 | 文字标注背景（开关 / 颜色 / 不透明度） | 默认关；颜色默认 `#000000`，不透明度默认 55% |
-| 导出美化（开关 / 留白 / 圆角 / 阴影 / 背景色） | 默认关；留白默认 32px、圆角 12px、阴影默认开、背景默认 `#FFFFFF`（留空透明） |
-| 保留截图历史 | 默认关（手动开启）；仅新截取；最近 50 张 / 200 MB，DPAPI 加密存 LocalAppData，可在专用设置窗口关闭或清空 |
+| 导出美化（开关 / 预设渐变 / 留白 / 圆角 / 阴影与强度 / 背景色） | 默认关；内置深海/晚霞/极光/薰衣草/石墨渐变预设，留白默认 32px、圆角 12px、阴影默认开（强度 50%）、背景默认 `#FFFFFF`（留空透明） |
+| 保留截图历史 / 保留天数 | 默认关（手动开启）；仅新截取；最近 50 张 / 200 MB，DPAPI 加密存 LocalAppData；支持收藏（免淘汰/免过期）与按天数自动清理（0 = 永不过期），可在专用设置窗口关闭或清空 |
 | 截屏延迟（毫秒） | 默认 150，给 Run 隐藏窗口的时间；> 0 时显示倒计时浮层 |
 | 滚动截屏间隔 / 最大分片数 | 默认 200 ms / 200 片 |
 | 界面语言 | `system` / `en` / `zh-CN` |
@@ -258,9 +259,9 @@ curl -X POST http://127.0.0.1:17853/v1/translate \
 
 ## 构建、测试与本地部署
 
-需要 .NET 10 SDK 和已安装的 PowerToys（引用其 `Wox.Plugin` 等）。CI / 无完整安装时可用仓库内 `build/PowerToysRefs` 作为 `-p:PowerToysInstallDir=...`（见 `.github/workflows/ci.yml`；该目录是 PowerToys 0.97.0 的编译期引用，来源/哈希及与运行时 ≥ 0.100 的关系见 [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md)）。
+需要 .NET 10 SDK。三个工程、`scripts/pack-release.ps1`、`build/build-installer.ps1` 及 `scripts/deploy-local.ps1` 的编译步骤已默认引用仓库内 `build/PowerToysRefs`（PowerToys 0.97.0 编译期引用），可直接在 PowerToys 0.100–0.102（.NET 10）与 0.103+（.NET 11）本机上零冲突构建；详见 [`build/PowerToysRefs/README.md`](build/PowerToysRefs/README.md)。新一代启动器 Command Palette（CmdPal）适配评估见 [`docs/cmdpal-evaluation.md`](docs/cmdpal-evaluation.md)。
 
-三个工程均启用了 NuGet 锁文件（`RestorePackagesWithLockFile`），各工程目录下的 `packages.lock.json` 已提交入仓以固定传递依赖版本；增删/升级依赖后重新 `dotnet restore` 并一并提交更新后的锁文件。本地可用 `dotnet restore -p:RestoreLockedMode=true` 强制锁文件恢复、漂移即失败（CI workflow 尚未启用该强制，待 workflows 更新应用后生效）。
+三个工程均启用了 NuGet 锁文件（`RestorePackagesWithLockFile`），各工程目录下的 `packages.lock.json` 已提交入仓以固定传递依赖版本；增删/升级依赖后重新 `dotnet restore` 并一并提交更新后的锁文件。CI 与本地均支持 `-p:RestoreLockedMode=true` 强制锁文件恢复、漂移即失败。
 
 ```powershell
 dotnet build Community.PowerToys.Run.Plugin.Snip
@@ -308,7 +309,7 @@ dotnet test Community.PowerToys.Run.Plugin.Snip.UnitTests
 
 脚本分别以 `win-x64` / `win-arm64` 构建并暂存，再用 `installer/Snip.iss` 编译 2 个安装程序到 `artifacts/installer/`。版本号取自 `plugin.json`，经 `ISCC /DAppVersion=…` 传入。Linux 上可通过 wine 运行 ISCC（`-IsccPath` 填 wine 内的 Windows 路径）。
 
-CI（`.github/workflows/installer.yml`）在 Windows 上构建 2 个安装程序与 zip 并上传为 artifact；推送 `v*` 标签时一并附加到 GitHub Release。（`SHA256SUMS` 校验文件与构建来源证明 attestation 尚待 workflows 更新应用后才会随 Release 附带，当前 workflow 仅附加安装程序与 zip。）
+CI（`.github/workflows/installer.yml`）在 Windows 上构建 2 个安装程序与 zip 并上传为 artifact；推送 `v*` 标签时一并生成 `SHA256SUMS.txt`、附加构建来源证明（attestation）并上传到 GitHub Release。
 
 Windows 手工验收见 [docs/windows-e2e-checklist.md](docs/windows-e2e-checklist.md)。
 

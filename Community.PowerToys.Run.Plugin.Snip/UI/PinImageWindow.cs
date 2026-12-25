@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -35,8 +36,8 @@ public sealed class PinImageWindow : Window
     private const double ZoomStep = 1.1;
     private const double OpacityStep = 0.05;
 
-    private static readonly SolidColorBrush NormalBorderBrush = CreateFrozenBrush(72, 210, 110);
-    private static readonly SolidColorBrush ClickThroughBorderBrush = CreateFrozenBrush(56, 189, 248);
+    private static readonly SolidColorBrush NormalBorderBrush = CreateFrozenBrush(76, 194, 255);
+    private static readonly SolidColorBrush ClickThroughBorderBrush = CreateFrozenBrush(245, 158, 11);
 
     // Total-pixel budget across all live pins (full-resolution bitmaps stay
     // resident): registering a pin over budget closes the oldest pins.
@@ -44,6 +45,8 @@ public sealed class PinImageWindow : Window
     private static readonly Dictionary<long, PinImageWindow> LivePins = new();
     private static readonly object LivePinsLock = new();
     private static long _nextPinId;
+    private static Window? _restoreAllPill;
+    private static TextBlock? _restoreAllPillText;
 
     private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
     {
@@ -58,14 +61,19 @@ public sealed class PinImageWindow : Window
     private readonly Image _imageView;
     private readonly ScaleTransform _scale = new(1, 1);
     private readonly MenuItem _clickThroughMenuItem;
+    private readonly MenuItem _hideOthersMenuItem;
+    private readonly MenuItem _restoreAllMenuItem;
     private Point _dragStart;
     private bool _dragging;
     private double _zoom = 1.0;
     private bool _isClickThrough;
+    private bool _hiddenByBatch;
     private long _baseExStyle;
     private bool _baseExStyleCaptured;
     private Window? _clickThroughBadge;
     private Window? _statusBadge;
+    private Border? _statusBadgeBorder;
+    private TextBlock? _statusBadgeText;
     private System.Windows.Threading.DispatcherTimer? _statusBadgeTimer;
 
     public PinImageWindow(BitmapSource image, SnipSettings? settings = null)
@@ -121,6 +129,31 @@ public sealed class PinImageWindow : Window
         saveItem.Click += (sender, e) => SafeFireAndForget.Run(() => SaveImageAsync(), "PinImageWindow.SaveImageAsync", typeof(PinImageWindow));
         menu.Items.Add(saveItem);
 
+        var ocrItem = new MenuItem { Header = Properties.Resources.pin_menu_ocr };
+        ocrItem.Click += (sender, e) => OpenOcrWindow();
+        menu.Items.Add(ocrItem);
+
+        var translateItem = new MenuItem { Header = Properties.Resources.pin_menu_translate };
+        translateItem.Click += (sender, e) => OpenTranslateWindow();
+        menu.Items.Add(translateItem);
+
+        var editItem = new MenuItem { Header = Properties.Resources.pin_menu_edit };
+        editItem.Click += (sender, e) => OpenInEditor();
+        menu.Items.Add(editItem);
+
+        menu.Items.Add(new Separator());
+
+        var opacityMenu = new MenuItem { Header = Properties.Resources.pin_menu_opacity };
+        foreach (int pct in new[] { 100, 80, 60, 40, 20 })
+        {
+            var presetItem = new MenuItem { Header = $"{pct}%" };
+            double targetOpacity = pct / 100.0;
+            presetItem.Click += (sender, e) => SetOpacityWithBadge(targetOpacity);
+            opacityMenu.Items.Add(presetItem);
+        }
+
+        menu.Items.Add(opacityMenu);
+
         var resetItem = new MenuItem { Header = Properties.Resources.pin_menu_reset_zoom };
         resetItem.Click += (sender, e) => ResetZoomAndOpacity();
         menu.Items.Add(resetItem);
@@ -132,6 +165,32 @@ public sealed class PinImageWindow : Window
         };
         _clickThroughMenuItem.Click += (sender, e) => SetClickThrough(!_isClickThrough);
         menu.Items.Add(_clickThroughMenuItem);
+
+        menu.Items.Add(new Separator());
+
+        _hideOthersMenuItem = new MenuItem { Header = Properties.Resources.pin_menu_hide_others };
+        _hideOthersMenuItem.Click += (sender, e) => HideOtherPins(this);
+        menu.Items.Add(_hideOthersMenuItem);
+
+        var hideAllItem = new MenuItem { Header = Properties.Resources.pin_menu_hide_all };
+        hideAllItem.Click += (sender, e) => HideAllPins();
+        menu.Items.Add(hideAllItem);
+
+        _restoreAllMenuItem = new MenuItem { Header = Properties.Resources.pin_menu_restore_all };
+        _restoreAllMenuItem.Click += (sender, e) => RestoreAllHiddenPins();
+        menu.Items.Add(_restoreAllMenuItem);
+
+        menu.Opened += (sender, e) =>
+        {
+            int liveCount = LivePinCount;
+            int hiddenCount = HiddenPinCount;
+            _hideOthersMenuItem.IsEnabled = liveCount > 1;
+            _restoreAllMenuItem.Visibility = hiddenCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _restoreAllMenuItem.Header = Properties.Resources.pin_menu_restore_all.Replace(
+                "{0}",
+                hiddenCount.ToString(System.Globalization.CultureInfo.CurrentCulture),
+                StringComparison.Ordinal);
+        };
 
         menu.Items.Add(new Separator());
 
@@ -262,25 +321,328 @@ public sealed class PinImageWindow : Window
 
     private void UnregisterPin()
     {
+        int remainingHidden;
         lock (LivePinsLock)
         {
             LivePins.Remove(_pinId);
             PixelBudget.Unregister(_pinId);
+            remainingHidden = LivePins.Values.Count(p => p._hiddenByBatch);
+        }
+
+        if (remainingHidden == 0)
+        {
+            CloseRestoreAllPill();
         }
     }
 
-    /// <summary>Applies a mouse-wheel zoom factor; clamps to <see cref="MinZoom"/>..<see cref="MaxZoom"/>.</summary>
-    internal static double ApplyZoom(double current, int wheelDelta)
+    internal static int LivePinCount
     {
-        double factor = wheelDelta > 0 ? ZoomStep : 1.0 / ZoomStep;
-        return Math.Clamp(current * factor, MinZoom, MaxZoom);
+        get
+        {
+            lock (LivePinsLock)
+            {
+                return LivePins.Count;
+            }
+        }
     }
 
-    /// <summary>Applies a Ctrl+wheel opacity step; clamps to <see cref="MinOpacity"/>..<see cref="MaxOpacity"/>.</summary>
-    internal static double ApplyOpacity(double current, int wheelDelta)
+    internal static int HiddenPinCount
     {
-        double step = wheelDelta > 0 ? OpacityStep : -OpacityStep;
-        return Math.Clamp(current + step, MinOpacity, MaxOpacity);
+        get
+        {
+            lock (LivePinsLock)
+            {
+                return LivePins.Values.Count(p => p._hiddenByBatch);
+            }
+        }
+    }
+
+    /// <summary>Hides every live pin window and optionally shows a floating restore pill.</summary>
+    public static int HideAllPins(bool showRestorePill = true)
+    {
+        List<PinImageWindow> snapshot;
+        lock (LivePinsLock)
+        {
+            snapshot = LivePins.Values.ToList();
+        }
+
+        int hidden = 0;
+        foreach (var pin in snapshot)
+        {
+            if (pin.HideForBatch())
+            {
+                hidden++;
+            }
+        }
+
+        int totalHidden = HiddenPinCount;
+        if (showRestorePill && totalHidden > 0)
+        {
+            ShowOrUpdateRestoreAllPill(totalHidden);
+        }
+
+        return hidden;
+    }
+
+    /// <summary>Hides all other live pins while keeping <paramref name="keep"/> visible.</summary>
+    public static int HideOtherPins(PinImageWindow keep)
+    {
+        ArgumentNullException.ThrowIfNull(keep);
+        List<PinImageWindow> snapshot;
+        lock (LivePinsLock)
+        {
+            snapshot = LivePins.Values.Where(p => !ReferenceEquals(p, keep)).ToList();
+        }
+
+        int hidden = 0;
+        foreach (var pin in snapshot)
+        {
+            if (pin.HideForBatch())
+            {
+                hidden++;
+            }
+        }
+
+        return hidden;
+    }
+
+    /// <summary>Restores every pin window hidden via batch hide and closes the restore pill.</summary>
+    public static int RestoreAllHiddenPins()
+    {
+        List<PinImageWindow> snapshot;
+        lock (LivePinsLock)
+        {
+            snapshot = LivePins.Values.Where(p => p._hiddenByBatch).ToList();
+        }
+
+        int restored = 0;
+        foreach (var pin in snapshot)
+        {
+            if (pin.RestoreFromBatch())
+            {
+                restored++;
+            }
+        }
+
+        CloseRestoreAllPill();
+        return restored;
+    }
+
+    /// <summary>Toggles all live pins between hidden and visible.</summary>
+    public static void ToggleAllPinsVisibility()
+    {
+        if (HiddenPinCount > 0)
+        {
+            _ = RestoreAllHiddenPins();
+        }
+        else
+        {
+            _ = HideAllPins();
+        }
+    }
+
+    private bool HideForBatch()
+    {
+        if (_hiddenByBatch)
+        {
+            return false;
+        }
+
+        _hiddenByBatch = true;
+        void DoHide()
+        {
+            try
+            {
+                Hide();
+                _clickThroughBadge?.Hide();
+                _statusBadge?.Hide();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Snip pin batch hide failed: {ex.Message}", GetType());
+            }
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            DoHide();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(new Action(DoHide));
+        }
+
+        return true;
+    }
+
+    private bool RestoreFromBatch()
+    {
+        if (!_hiddenByBatch)
+        {
+            return false;
+        }
+
+        _hiddenByBatch = false;
+        void DoShow()
+        {
+            try
+            {
+                Show();
+                if (_isClickThrough)
+                {
+                    _clickThroughBadge?.Show();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Snip pin batch restore failed: {ex.Message}", GetType());
+            }
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            DoShow();
+        }
+        else
+        {
+            _ = Dispatcher.BeginInvoke(new Action(DoShow));
+        }
+
+        return true;
+    }
+
+    private static void ShowOrUpdateRestoreAllPill(int hiddenCount)
+    {
+        void ShowOnDispatcher()
+        {
+            string label = Properties.Resources.pin_restore_pill.Replace(
+                "{0}",
+                hiddenCount.ToString(System.Globalization.CultureInfo.CurrentCulture),
+                StringComparison.Ordinal);
+
+            if (_restoreAllPill != null && _restoreAllPillText != null)
+            {
+                _restoreAllPillText.Text = label;
+                _restoreAllPill.Show();
+                return;
+            }
+
+            var text = new TextBlock
+            {
+                Text = label,
+                Foreground = Brushes.White,
+                FontFamily = FluentSettingsTheme.BodyFont,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+            };
+            var border = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(235, 30, 30, 34)),
+                BorderBrush = NormalBorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14, 8, 14, 8),
+                Cursor = Cursors.Hand,
+                Child = text,
+            };
+            var pill = new Window
+            {
+                WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                Topmost = true,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                SizeToContent = SizeToContent.WidthAndHeight,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Content = border,
+            };
+            pill.MouseLeftButtonUp += (_, _) => _ = RestoreAllHiddenPins();
+            pill.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape)
+                {
+                    _ = RestoreAllHiddenPins();
+                    e.Handled = true;
+                }
+            };
+            pill.Loaded += (_, _) =>
+            {
+                var work = SystemParameters.WorkArea;
+                pill.Left = work.Right - pill.ActualWidth - 20;
+                pill.Top = work.Bottom - pill.ActualHeight - 20;
+            };
+            pill.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_restoreAllPill, pill))
+                {
+                    _restoreAllPill = null;
+                    _restoreAllPillText = null;
+                }
+            };
+            _restoreAllPillText = text;
+            _restoreAllPill = pill;
+            pill.Show();
+        }
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.CheckAccess())
+        {
+            ShowOnDispatcher();
+        }
+        else
+        {
+            _ = dispatcher.BeginInvoke(new Action(ShowOnDispatcher));
+        }
+    }
+
+    private static void CloseRestoreAllPill()
+    {
+        var pill = _restoreAllPill;
+        if (pill == null)
+        {
+            return;
+        }
+
+        void CloseIt()
+        {
+            if (ReferenceEquals(_restoreAllPill, pill))
+            {
+                _restoreAllPill = null;
+                _restoreAllPillText = null;
+            }
+
+            try
+            {
+                pill.Close();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Snip pin restore pill close failed: {ex.Message}", typeof(PinImageWindow));
+            }
+        }
+
+        if (pill.Dispatcher.CheckAccess())
+        {
+            CloseIt();
+        }
+        else
+        {
+            _ = pill.Dispatcher.BeginInvoke(new Action(CloseIt));
+        }
+    }
+
+    /// <summary>Applies a Ctrl/Alt+wheel opacity step; clamps to <see cref="MinOpacity"/>..<see cref="MaxOpacity"/>.</summary>
+    internal static double ApplyOpacity(double current, int wheelDelta)
+        => ApplyOpacity(current, wheelDelta, fineStep: false);
+
+    /// <summary>Applies an opacity wheel step (5% coarse or 1% fine); clamps to <see cref="MinOpacity"/>..<see cref="MaxOpacity"/>.</summary>
+    internal static double ApplyOpacity(double current, int wheelDelta, bool fineStep)
+    {
+        double stepSize = fineStep ? 0.01 : OpacityStep;
+        double step = wheelDelta > 0 ? stepSize : -stepSize;
+        return Math.Clamp(Math.Round((current + step) * 100.0) / 100.0, MinOpacity, MaxOpacity);
     }
 
     /// <summary>
@@ -412,33 +774,165 @@ public sealed class PinImageWindow : Window
         }
     }
 
+    /// <summary>Applies a mouse-wheel zoom factor; clamps to <see cref="MinZoom"/>..<see cref="MaxZoom"/>.</summary>
+    internal static double ApplyZoom(double current, int wheelDelta)
+    {
+        double factor = wheelDelta > 0 ? ZoomStep : 1.0 / ZoomStep;
+        return Math.Clamp(current * factor, MinZoom, MaxZoom);
+    }
+
+    private SnipSettings EffectiveSettings() => _settings?.Clone() ?? new SnipSettings();
+
+    private void SetOpacityWithBadge(double value)
+    {
+        Opacity = Math.Clamp(value, MinOpacity, MaxOpacity);
+        int pct = (int)Math.Round(Opacity * 100.0);
+        ShowTransientBadge(
+            Properties.Resources.pin_opacity_badge.Replace(
+                "{0}",
+                pct.ToString(System.Globalization.CultureInfo.CurrentCulture),
+                StringComparison.Ordinal),
+            NormalBorderBrush.Color);
+    }
+
+    private void OpenOcrWindow()
+    {
+        var settings = EffectiveSettings();
+        var host = Application.Current?.Dispatcher;
+        void Show()
+        {
+            try
+            {
+                var window = new OcrResultWindow(_bitmap, png: null, settings);
+                window.Show();
+                window.Activate();
+            }
+            catch (Exception ex)
+            {
+                Log.Exception($"Pin window OCR failed: {ex.Message}", ex, GetType());
+            }
+        }
+
+        if (host == null || host.CheckAccess())
+        {
+            Show();
+        }
+        else
+        {
+            _ = host.BeginInvoke(new Action(Show));
+        }
+    }
+
+    private void OpenTranslateWindow()
+    {
+        var settings = EffectiveSettings();
+        string? error = TranslatorFactory.Validate(settings);
+        if (error != null)
+        {
+            ShowTransientBadge(error, Color.FromRgb(214, 48, 49));
+            return;
+        }
+
+        var host = Application.Current?.Dispatcher;
+        void Show()
+        {
+            try
+            {
+                var window = new TranslateResultWindow(_bitmap, png: null, settings);
+                window.Show();
+                window.Activate();
+            }
+            catch (Exception ex)
+            {
+                Log.Exception($"Pin window translate failed: {ex.Message}", ex, GetType());
+            }
+        }
+
+        if (host == null || host.CheckAccess())
+        {
+            Show();
+        }
+        else
+        {
+            _ = host.BeginInvoke(new Action(Show));
+        }
+    }
+
+    private void OpenInEditor()
+    {
+        var settings = EffectiveSettings();
+        try
+        {
+            Hide();
+            _clickThroughBadge?.Hide();
+            _statusBadge?.Hide();
+            SnipController.StartPinnedBitmapEdit(
+                settings,
+                (title, _) =>
+                {
+                    Dispatcher.BeginInvoke(new Action(() => ShowTransientBadge(title, NormalBorderBrush.Color)));
+                },
+                _bitmap,
+                onCompleted: () =>
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (!_hiddenByBatch && IsLoaded)
+                        {
+                            Show();
+                            if (_isClickThrough)
+                            {
+                                _clickThroughBadge?.Show();
+                            }
+                        }
+                    }));
+                });
+        }
+        catch (Exception ex)
+        {
+            Log.Exception($"Pin window reopen editor failed: {ex.Message}", ex, GetType());
+            if (!_hiddenByBatch)
+            {
+                Show();
+            }
+        }
+    }
+
     /// <summary>
     /// Shows a small self-dismissing status pill at the pin's bottom edge
-    /// (success / failure of copy and save), matching the click-through badge style.
+    /// (success / failure of copy and save, or opacity feedback). Updates the
+    /// existing pill in place when open so wheel stepping never churns HWNDs.
     /// </summary>
     private void ShowTransientBadge(string message, Color color)
     {
-        if (_statusBadge != null)
+        if (_statusBadge != null && _statusBadgeBorder != null && _statusBadgeText != null)
         {
-            _statusBadge.Close();
-            _statusBadge = null;
+            _statusBadgeText.Text = message;
+            _statusBadgeBorder.BorderBrush = new SolidColorBrush(color);
+            _statusBadge.Show();
+            RepositionStatusBadge();
+            _statusBadgeTimer?.Stop();
+            _statusBadgeTimer?.Start();
+            return;
         }
 
+        var text = new TextBlock
+        {
+            Text = message,
+            Foreground = Brushes.White,
+            FontFamily = FluentSettingsTheme.BodyFont,
+            FontSize = 12,
+            MaxWidth = 320,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
         var pill = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(230, 20, 24, 32)),
+            Background = new SolidColorBrush(Color.FromArgb(235, 30, 30, 34)),
             BorderBrush = new SolidColorBrush(color),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 4, 10, 4),
-            Child = new TextBlock
-            {
-                Text = message,
-                Foreground = Brushes.White,
-                FontSize = 12,
-                MaxWidth = 320,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            },
+            Child = text,
         };
 
         var badge = new Window
@@ -460,6 +954,8 @@ public sealed class PinImageWindow : Window
             CloseStatusBadge();
         };
         badge.MouseLeftButtonDown += (sender, e) => CloseStatusBadge();
+        _statusBadgeBorder = pill;
+        _statusBadgeText = text;
         _statusBadge = badge;
 
         badge.Show();
@@ -507,6 +1003,8 @@ public sealed class PinImageWindow : Window
     {
         var badge = _statusBadge;
         _statusBadge = null;
+        _statusBadgeBorder = null;
+        _statusBadgeText = null;
         if (badge == null)
         {
             return;
@@ -534,9 +1032,10 @@ public sealed class PinImageWindow : Window
         {
             Content = Properties.Resources.pin_badge_exit_click_through,
             Padding = new Thickness(8, 3, 8, 3),
+            FontFamily = FluentSettingsTheme.BodyFont,
             FontSize = 11,
             Foreground = Brushes.White,
-            Background = new SolidColorBrush(Color.FromArgb(220, 20, 24, 32)),
+            Background = new SolidColorBrush(Color.FromArgb(235, 30, 30, 34)),
             BorderBrush = ClickThroughBorderBrush,
             BorderThickness = new Thickness(1),
             Cursor = Cursors.Hand,
@@ -602,9 +1101,12 @@ public sealed class PinImageWindow : Window
 
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (Keyboard.Modifiers == ModifierKeys.Control)
+        var mods = Keyboard.Modifiers;
+        if ((mods & ModifierKeys.Control) == ModifierKeys.Control
+            || (mods & ModifierKeys.Alt) == ModifierKeys.Alt)
         {
-            Opacity = ApplyOpacity(Opacity, e.Delta);
+            bool fine = (mods & ModifierKeys.Shift) == ModifierKeys.Shift;
+            SetOpacityWithBadge(ApplyOpacity(Opacity, e.Delta, fine));
         }
         else
         {
@@ -732,6 +1234,39 @@ public sealed class PinImageWindow : Window
                 {
                     e.Handled = true;
                     SetClickThrough(!_isClickThrough);
+                }
+                else if (e.Key == Key.O)
+                {
+                    e.Handled = true;
+                    OpenOcrWindow();
+                }
+                else if (e.Key == Key.E)
+                {
+                    e.Handled = true;
+                    OpenInEditor();
+                }
+            }
+            else if (Keyboard.Modifiers == ModifierKeys.None)
+            {
+                if (e.Key == Key.O)
+                {
+                    e.Handled = true;
+                    OpenOcrWindow();
+                }
+                else if (e.Key == Key.T)
+                {
+                    e.Handled = true;
+                    OpenTranslateWindow();
+                }
+                else if (e.Key == Key.E)
+                {
+                    e.Handled = true;
+                    OpenInEditor();
+                }
+                else if (e.Key == Key.H)
+                {
+                    e.Handled = true;
+                    _ = HideAllPins();
                 }
             }
         }

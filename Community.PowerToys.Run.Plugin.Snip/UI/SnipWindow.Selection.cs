@@ -899,6 +899,18 @@ public sealed partial class SnipWindow
             case EditorShortcutKind.RecordGif when _hasSelection && _toolbar.EnableGifRecording:
                 OnRecordGifToggled(this, EventArgs.Empty);
                 break;
+            case EditorShortcutKind.RotateClockwise when _hasSelection:
+                ApplyImageTransform(ImageTransformKind.RotateClockwise);
+                break;
+            case EditorShortcutKind.RotateCounterClockwise when _hasSelection:
+                ApplyImageTransform(ImageTransformKind.RotateCounterClockwise);
+                break;
+            case EditorShortcutKind.FlipHorizontal when _hasSelection:
+                ApplyImageTransform(ImageTransformKind.FlipHorizontal);
+                break;
+            case EditorShortcutKind.FlipVertical when _hasSelection:
+                ApplyImageTransform(ImageTransformKind.FlipVertical);
+                break;
             default:
                 return false;
         }

@@ -125,8 +125,8 @@ internal static class PixelMagnifier
         int c0 = half * zoomFactor;
         int c1 = c0 + zoomFactor - 1;
 
-        // App-wide accent RGB(72, 210, 110) packed little-endian BGRA (B=110=0x6E, G=210=0xD2, R=72=0x48).
-        const uint accentPacked = 0xFF48D26Eu;
+        // Fluent 2 dark accent RGB(76, 194, 255) packed little-endian BGRA (B=255=0xFF, G=194=0xC2, R=76=0x4C).
+        const uint accentPacked = 0xFF4CC2FFu;
         for (int i = c0; i <= c1; i++)
         {
             *(uint*)(dest + (c0 * destStride) + (i * 4)) = accentPacked;

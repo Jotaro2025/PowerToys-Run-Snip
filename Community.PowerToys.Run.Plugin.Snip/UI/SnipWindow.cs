@@ -30,7 +30,7 @@ namespace Community.PowerToys.Run.Plugin.Snip.UI;
 /// </summary>
 public sealed partial class SnipWindow : Window
 {
-    private static readonly SolidColorBrush SnapHoverStroke = CreateFrozenBrush(72, 210, 110);
+    private static readonly SolidColorBrush SnapHoverStroke = CreateFrozenBrush(76, 194, 255);
 
     private static readonly SolidColorBrush SnapWindowStroke = CreateFrozenBrush(0, 183, 255);
 
@@ -241,6 +241,14 @@ public sealed partial class SnipWindow : Window
         };
         _annoCanvas.HistoryChanged += (sender, e) =>
             _toolbar?.NotifyHistory(_annoCanvas.UndoDepth, _annoCanvas.RedoDepth);
+        _annoCanvas.SelectedAnnotationChanged += (sender, selected) =>
+        {
+            _toolbar?.SyncSelectedAnnotation(selected);
+            if (_toolbar?.Visibility == Visibility.Visible)
+            {
+                PositionToolbar();
+            }
+        };
         _toolbar = new SnipToolbar(request) { Visibility = Visibility.Collapsed };
         if (_toolbar.ActiveTool != null)
         {
@@ -358,6 +366,7 @@ public sealed partial class SnipWindow : Window
             _annoCanvas.CommitInlineText();
             OnRecordGifToggled(sender, e);
         };
+        _toolbar.ImageTransformRequested += (sender, kind) => ApplyImageTransform(kind);
         _toolbar.AspectRatioChanged += OnAspectRatioChanged;
 
         _root = new Canvas { ClipToBounds = true, Background = Brushes.Transparent };

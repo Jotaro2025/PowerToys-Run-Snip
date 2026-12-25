@@ -92,6 +92,8 @@ internal static class EditorShortcuts
             {
                 Key.OemPlus or Key.Add => new EditorShortcut(EditorShortcutKind.FontSizeLarger),
                 Key.OemMinus or Key.Subtract => new EditorShortcut(EditorShortcutKind.FontSizeSmaller),
+                Key.R => new EditorShortcut(shift ? EditorShortcutKind.RotateCounterClockwise : EditorShortcutKind.RotateClockwise),
+                Key.H => new EditorShortcut(shift ? EditorShortcutKind.FlipVertical : EditorShortcutKind.FlipHorizontal),
                 _ => default,
             };
         }
@@ -201,6 +203,10 @@ internal enum EditorShortcutKind
     RecordGif,
     ToggleTextBackground,
     Help,
+    RotateClockwise,
+    RotateCounterClockwise,
+    FlipHorizontal,
+    FlipVertical,
 }
 
 /// <summary>A resolved keyboard shortcut; <see cref="ToolId"/>/<see cref="ColorIndex"/> carry the payload.</summary>

@@ -133,11 +133,13 @@ public sealed partial class AnnotationCanvas
             _editDelta = default;
             ResetTextPreview();
             _dragging = true;
+            NotifySelectionChanged();
             InvalidateVisual();
             return;
         }
 
         SelectedIndex = null;
+        NotifySelectionChanged();
         InvalidateVisual();
     }
 

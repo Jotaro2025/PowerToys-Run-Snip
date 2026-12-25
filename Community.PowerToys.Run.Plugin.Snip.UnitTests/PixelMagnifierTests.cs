@@ -60,12 +60,13 @@ public class PixelMagnifierTests
         Assert.AreEqual(30, dest[2]);
         Assert.AreEqual(255, dest[3]);
 
-        // Crosshair border at (50, 50) has accent green (B=110, G=210, R=72).
+        // Crosshair border at (50, 50) has Fluent 2 accent blue #4CC2FF (B=255, G=194, R=76, A=255).
         int c0 = (PixelMagnifier.GridSize / 2) * PixelMagnifier.ZoomFactor;
         int crossOff = (c0 * destStride) + (c0 * 4);
-        Assert.AreEqual(110, dest[crossOff + 0]);
-        Assert.AreEqual(210, dest[crossOff + 1]);
-        Assert.AreEqual(72, dest[crossOff + 2]);
+        Assert.AreEqual(255, dest[crossOff + 0]);
+        Assert.AreEqual(194, dest[crossOff + 1]);
+        Assert.AreEqual(76, dest[crossOff + 2]);
+        Assert.AreEqual(255, dest[crossOff + 3]);
     }
 
     [TestMethod]

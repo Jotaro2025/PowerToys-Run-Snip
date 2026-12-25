@@ -1,8 +1,19 @@
-# winget 清单（1.7.0 就绪；1.8.0 待 Release 资产）
+# winget 清单（1.7.0 就绪；1.8.0 清单已预备，待 Release 发布后同步 SHA256）
 
 本目录为 [winget-pkgs](https://github.com/microsoft/winget-pkgs) 就绪的清单，包标识符：`Jotaro2025.PowerToysRunSnip`。
 
-## 当前状态（1.7.0）
+## 当前状态（1.8.0 预备）
+
+- `1.8.0/` 四个清单文件已创建完成（无 `-slim` 后缀，`InstallerSwitches.Custom` 已配置 `/CLOSEPOWERTOYS` 以支持 PowerToys 运行时的静默安装/升级）：
+
+  | 架构 | 当前本地构建 SHA256（仅供参考） |
+  |---|---|
+  | x64 | `529C1FA4E21889ECC6B4ED56A1A17C4C4E98F3D84F2ADA3A96AFB2BE9E42F694` |
+  | arm64 | `6D88D706A0990DC4E546A261C2607FED83928678588FFC6DD24769DCD429C1CD` |
+
+- **重要提醒**：推送 `v1.8.0` tag 后，GitHub Actions CI 会在云端 runner 上重新执行 ReadyToRun 发布并生成 `SHA256SUMS.txt`；由于不同构建机的 PE/R2R 时间戳不同，提交 `microsoft/winget-pkgs` PR 前 **必须使用 GitHub Release 资产中的 `SHA256SUMS.txt` 刷新 `1.8.0/Jotaro2025.PowerToysRunSnip.installer.yaml` 的 `InstallerSha256`**。
+
+## 已发布版本（1.7.0）
 
 - `1.7.0/` 四个清单文件已填入 **真实 SHA256**（取自 GitHub Release 资产 digest） 与 Inno `ProductCode`，可提交上游：
 
