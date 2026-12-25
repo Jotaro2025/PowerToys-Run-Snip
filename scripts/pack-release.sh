@@ -34,6 +34,7 @@ echo "    PowerToysInstallDir=$POWERTOYS_INSTALL_DIR"
 
 dotnet build "$PROJECT" \
   -c "$CONFIGURATION" \
+  -p:RestoreLockedMode=true \
   -p:EnableWindowsTargeting=true \
   -p:PowerToysInstallDir="$POWERTOYS_INSTALL_DIR" \
   -v:m
@@ -83,6 +84,18 @@ for entry in "$BUILD_OUT"/*; do
   cp -a "$entry" "$STAGE_PLUGIN"/
 done
 find "$STAGE_PLUGIN" -name '*.pdb' -type f -delete
+# Link-time import libraries and non-Windows ONNX natives must not ship:
+# the zip targets Windows x64+arm64 only, and runtimes/ otherwise carries
+# android/ios/linux/osx natives (~300 MB) plus *.lib files.
+find "$STAGE_PLUGIN" -name '*.lib' -type f -delete
+if [[ -d "$STAGE_PLUGIN/runtimes" ]]; then
+  for rid_dir in "$STAGE_PLUGIN/runtimes"/*; do
+    case "$(basename "$rid_dir")" in
+      win-x64|win-arm64) ;;
+      *) rm -rf "$rid_dir" ;;
+    esac
+  done
+fi
 
 assert_exists() {
   local rel="$1"
@@ -142,11 +155,19 @@ for name in required:
     if not keys:
         raise SystemExit(f"Self-check failed: deps.json does not list {name}")
     assets = []
+    native_assets = []
     for target in targets.values():
         for key in keys:
-            assets += list(((target.get(key) or {}).get("runtime") or {}).keys())
-    if not assets:
+            entry = target.get(key) or {}
+            assets += list((entry.get("runtime") or {}).keys())
+            native_assets += list((entry.get("native") or {}).keys())
+            native_assets += list((entry.get("runtimeTargets") or {}).keys())
+    if not assets and not native_assets:
         raise SystemExit(f"Self-check failed: deps.json lists no runtime asset for {name}")
+    # Meta packages (Microsoft.ML.OnnxRuntime) carry only native assets;
+    # their managed DLL comes from the .Managed package checked separately,
+    # and the Windows natives are asserted below. Link-time *.lib assets
+    # are stripped during staging and never ship.
     for asset in assets:
         if not (stage / Path(asset).name).exists():
             raise SystemExit(f"Self-check failed: {name} runtime asset {asset} not staged")
