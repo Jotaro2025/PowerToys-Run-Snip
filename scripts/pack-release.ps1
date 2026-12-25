@@ -48,6 +48,7 @@ Write-Host "==> Building $Configuration (version $Version)"
 $buildArgs = @(
     "build", $Project,
     "-c", $Configuration,
+    "-p:RestoreLockedMode=true",
     "-p:EnableWindowsTargeting=true",
     "-p:PowerToysInstallDir=$PowerToysInstallDir",
     "-v:m"
@@ -101,6 +102,14 @@ Get-ChildItem -Path $BuildOut -Force | ForEach-Object {
     Copy-Item -Path $_.FullName -Destination (Join-Path $StagePlugin $name) -Recurse -Force
 }
 Get-ChildItem -Path $StagePlugin -Recurse -Filter "*.pdb" -File | Remove-Item -Force
+# Link-time import libraries and non-Windows ONNX natives must not ship:
+# the zip targets Windows x64+arm64 only, and runtimes/ otherwise carries
+# android/ios/linux/osx natives (~300 MB) plus *.lib files.
+Get-ChildItem -Path $StagePlugin -Recurse -Filter "*.lib" -File | Remove-Item -Force
+$runtimesDir = Join-Path $StagePlugin "runtimes"
+if (Test-Path $runtimesDir) {
+    Get-ChildItem -Path $runtimesDir -Directory | Where-Object { $_.Name -notin @("win-x64", "win-arm64") } | Remove-Item -Recurse -Force
+}
 # Removed engines must not sneak back in via a stale build directory
 # (HyMT translator, WeChat OCR). A stale wco_data folder already fails
 # the staging whitelist above.
@@ -135,15 +144,26 @@ foreach ($libName in @("Microsoft.ML.OnnxRuntime", "Microsoft.ML.OnnxRuntime.Man
         throw "Self-check failed: deps.json does not list $libName"
     }
     $assets = @()
+    $nativeAssets = @()
     foreach ($target in $deps.targets.PSObject.Properties.Value) {
         foreach ($libKey in $libKeys) {
             $entry = $target.PSObject.Properties[$libKey].Value
             if ($entry -and $entry.runtime) {
                 $assets += $entry.runtime.PSObject.Properties.Name
             }
+            if ($entry -and $entry.native) {
+                $nativeAssets += $entry.native.PSObject.Properties.Name
+            }
+            if ($entry -and $entry.runtimeTargets) {
+                $nativeAssets += $entry.runtimeTargets.PSObject.Properties.Name
+            }
         }
     }
-    if ($assets.Count -eq 0) {
+    # Meta packages (Microsoft.ML.OnnxRuntime) carry only native assets;
+    # their managed DLL comes from the .Managed package checked separately,
+    # and the Windows natives are asserted below. Link-time *.lib assets
+    # are stripped during staging and never ship.
+    if ($assets.Count -eq 0 -and $nativeAssets.Count -eq 0) {
         throw "Self-check failed: deps.json lists no runtime asset for $libName"
     }
     foreach ($asset in $assets) {

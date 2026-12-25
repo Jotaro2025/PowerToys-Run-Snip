@@ -133,7 +133,9 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
     $allowedDirs = @("Images", "runtimes")
     $allowedFilePatterns = @("*.dll", "*.json")
     Get-ChildItem -Path $From -Force | ForEach-Object {
-        if ($_.Name -like "*.pdb") {
+        if ($_.Name -like "*.pdb" -or $_.Name -like "*.lib") {
+            # Link-time import libraries (onnxruntime*.lib from the RID
+            # publish) never ship in the installer.
             return
         }
         $allowed = $false
@@ -156,6 +158,7 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
         Copy-Item -Path $_.FullName -Destination (Join-Path $To $_.Name) -Recurse -Force
     }
     Get-ChildItem -Path $To -Recurse -Filter "*.pdb" -File | Remove-Item -Force
+    Get-ChildItem -Path $To -Recurse -Filter "*.lib" -File | Remove-Item -Force
 
     foreach ($rel in @(
             "plugin.json",
@@ -203,15 +206,26 @@ function Copy-Stage([string] $From, [string] $To, [string] $Arch) {
             throw "Self-check failed: deps.json does not list $libName"
         }
         $assets = @()
+        $nativeAssets = @()
         foreach ($target in $deps.targets.PSObject.Properties.Value) {
             foreach ($libKey in $libKeys) {
                 $entry = $target.PSObject.Properties[$libKey].Value
                 if ($entry -and $entry.runtime) {
                     $assets += $entry.runtime.PSObject.Properties.Name
                 }
+                if ($entry -and $entry.native) {
+                    $nativeAssets += $entry.native.PSObject.Properties.Name
+                }
+                if ($entry -and $entry.runtimeTargets) {
+                    $nativeAssets += $entry.runtimeTargets.PSObject.Properties.Name
+                }
             }
         }
-        if ($assets.Count -eq 0) {
+        # Meta packages (Microsoft.ML.OnnxRuntime) carry only native
+        # assets; their managed DLL comes from the .Managed package
+        # checked separately, and the native onnxruntime.dll is asserted
+        # above. Link-time *.lib assets are stripped and never ship.
+        if ($assets.Count -eq 0 -and $nativeAssets.Count -eq 0) {
             throw "Self-check failed: deps.json lists no runtime asset for $libName"
         }
         foreach ($asset in $assets) {
@@ -261,6 +275,7 @@ foreach ($arch in $Architectures) {
             # IL as AnyCPU; the RID still selects ARM64/x64 assets and R2R code.
             "-p:PlatformTarget=AnyCPU",
             "-p:SelfContained=false",
+            "-p:RestoreLockedMode=true",
             "-p:EnableWindowsTargeting=true",
             "-p:PowerToysInstallDir=$PowerToysInstallDir",
             # ReadyToRun: precompiled native code trims JIT time when PowerToys

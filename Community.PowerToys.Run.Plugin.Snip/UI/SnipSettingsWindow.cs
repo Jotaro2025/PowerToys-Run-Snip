@@ -653,6 +653,23 @@ public sealed partial class SnipSettingsWindow : Window
 
     internal string FileNameTemplateText => _fileNameTemplate?.Text ?? string.Empty;
 
+    internal void SetFileNameTemplateForTest(string text, int selectionStart, int selectionLength)
+    {
+        if (_fileNameTemplate == null)
+        {
+            return;
+        }
+
+        _fileNameTemplate.Text = text;
+        _fileNameTemplate.SelectionStart = selectionStart;
+        _fileNameTemplate.SelectionLength = selectionLength;
+        _fileNameTemplate.CaretIndex = selectionStart + selectionLength;
+    }
+
+    internal void ApplySettingsSearchForTest(string needle) => ApplySettingsSearch(needle);
+
+    internal Visibility HotkeyStatusVisibility => _hotkeyStatus?.Visibility ?? Visibility.Collapsed;
+
     internal void InsertTemplatePlaceholder(string token)
     {
         if (_fileNameTemplate == null || string.IsNullOrEmpty(token))
@@ -661,11 +678,16 @@ public sealed partial class SnipSettingsWindow : Window
         }
 
         string current = _fileNameTemplate.Text ?? string.Empty;
-        int caret = Math.Clamp(_fileNameTemplate.CaretIndex, 0, current.Length);
-        int selLen = Math.Clamp(_fileNameTemplate.SelectionLength, 0, current.Length - caret);
-        string updated = current.Remove(caret, selLen).Insert(caret, token);
+
+        // Replace the selection, not the text after the caret: with a
+        // left-to-right selection CaretIndex sits at the selection END,
+        // so deleting from the caret ate the following characters (and
+        // Ctrl+A + chip appended instead of replacing).
+        int start = Math.Clamp(_fileNameTemplate.SelectionStart, 0, current.Length);
+        int selLen = Math.Clamp(_fileNameTemplate.SelectionLength, 0, current.Length - start);
+        string updated = current.Remove(start, selLen).Insert(start, token);
         _fileNameTemplate.Text = updated;
-        _fileNameTemplate.CaretIndex = caret + token.Length;
+        _fileNameTemplate.CaretIndex = start + token.Length;
         _fileNameTemplate.Focus();
     }
 
@@ -723,7 +745,17 @@ public sealed partial class SnipSettingsWindow : Window
     private UIElement SettingsRow(string? glyph, string title, UIElement control, string? description = null)
         => _theme.CreateSettingsRow(glyph, title, control, description);
 
-    private TextBlock SectionHeader(string title) => _theme.CreateSectionTitle(title);
+    // Tag marks real section headers for FilterPage: status/hint
+    // TextBlocks that are direct page children must not be treated as
+    // section headers (search used to collapse them permanently).
+    private TextBlock SectionHeader(string title)
+    {
+        var header = _theme.CreateSectionTitle(title);
+        header.Tag = SectionHeaderTag;
+        return header;
+    }
+
+    private const string SectionHeaderTag = "settings-section-header";
 
     /// <summary>Label + control + optional hint, with uniform spacing.</summary>
     private UIElement Field(string? label, UIElement control, string? hint = null)
@@ -952,7 +984,7 @@ public sealed partial class SnipSettingsWindow : Window
         bool sectionHasVisibleCard = false;
         foreach (UIElement child in panel.Children)
         {
-            if (child is TextBlock section)
+            if (child is TextBlock section && section.Tag as string == SectionHeaderTag)
             {
                 if (pendingSection != null)
                 {

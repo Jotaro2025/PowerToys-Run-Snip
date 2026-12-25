@@ -555,6 +555,25 @@ public sealed partial class SnipWindow
             return;
         }
 
+        // Toolbar popover is the top keyboard layer: Esc closes only the
+        // popover (not the whole session), and Enter/Space/Up/Down belong
+        // to the focused menu item instead of confirming the image.
+        if (_toolbar.HasOpenPopover)
+        {
+            if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                _toolbar.CloseOpenPopover();
+                e.Handled = true;
+                return;
+            }
+
+            if (Keyboard.Modifiers == ModifierKeys.None
+                && e.Key is Key.Enter or Key.Space or Key.Up or Key.Down)
+            {
+                return;
+            }
+        }
+
         if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None && _gifSession != null)
         {
             SafeFireAndForget.Run(

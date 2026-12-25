@@ -28,6 +28,12 @@
       after changing dependencies, re-restore locally and commit the lock.
     -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!--
+      Declared so packages.lock.json carries both RID sections and the
+      installer publish can restore with RestoreLockedMode=true instead
+      of re-resolving (NU1004 otherwise).
+    -->
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
 
     <!--
       Copy NuGet dependencies (Sdcb.SimdPaddleOCR, Microsoft.ML.OnnxRuntime,

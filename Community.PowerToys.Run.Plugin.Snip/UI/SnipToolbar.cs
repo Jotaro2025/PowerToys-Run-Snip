@@ -692,6 +692,11 @@ public sealed class SnipToolbar : Border
     {
         _gifRecording = recording;
         _gifSaving = saving;
+
+        // The secondary bar collapses while recording/saving; without
+        // this it stayed expanded through the encode phase and only
+        // caught up on the next tool switch.
+        UpdateSecondaryBarVisibility();
         if (_recordButton == null)
         {
             return;
@@ -950,6 +955,20 @@ public sealed class SnipToolbar : Border
         }
     }
 
+    internal bool HasOpenPopover => _popovers.Any(popup => popup.IsOpen);
+
+    /// <summary>Close any open popover; true when one was open (Esc layer).</summary>
+    internal bool CloseOpenPopover()
+    {
+        if (!HasOpenPopover)
+        {
+            return false;
+        }
+
+        CloseAllPopovers();
+        return true;
+    }
+
     private void TogglePopup(Popup target)
     {
         bool willOpen = !target.IsOpen;
@@ -958,6 +977,17 @@ public sealed class SnipToolbar : Border
         {
             UpdatePopupHighlights();
             target.IsOpen = true;
+
+            // Keyboard users land on the active item (or the first) so
+            // Up/Down + Enter work without the mouse; Esc is layered in
+            // SnipWindow and closes only the popover.
+            if (target.Child is Border border && border.Child is StackPanel panel)
+            {
+                var items = panel.Children.OfType<Border>().ToList();
+                var focusTarget = items.FirstOrDefault(item => item.Tag as string == "active")
+                    ?? items.FirstOrDefault();
+                focusTarget?.Focus();
+            }
         }
     }
 
@@ -1107,6 +1137,51 @@ public sealed class SnipToolbar : Border
             BorderThickness = new Thickness(1),
             Cursor = Cursors.Hand,
             Child = content,
+
+            // Grouped tools were mouse-only after the Fluent 2 regroup:
+            // make each item focusable, named for screen readers, and
+            // activatable with Enter/Space + Up/Down navigation.
+            Focusable = true,
+        };
+        AutomationProperties.SetName(row, label);
+        row.GotKeyboardFocus += (sender, e) =>
+        {
+            if (row.Tag as string != "active")
+            {
+                row.Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255));
+            }
+
+            row.BorderBrush = new SolidColorBrush(ActiveBorder);
+        };
+        row.LostKeyboardFocus += (sender, e) =>
+        {
+            if (row.Tag as string != "active")
+            {
+                row.Background = Brushes.Transparent;
+                row.BorderBrush = Brushes.Transparent;
+            }
+        };
+        row.KeyDown += (sender, e) =>
+        {
+            if (e.Key is Key.Enter or Key.Space)
+            {
+                onClick();
+                e.Handled = true;
+            }
+            else if (e.Key is Key.Up or Key.Down)
+            {
+                if (row.Parent is StackPanel panel)
+                {
+                    var items = panel.Children.OfType<Border>().ToList();
+                    int index = items.IndexOf(row);
+                    int next = e.Key == Key.Down
+                        ? Math.Min(index + 1, items.Count - 1)
+                        : Math.Max(index - 1, 0);
+                    items[next].Focus();
+                }
+
+                e.Handled = true;
+            }
         };
         row.MouseEnter += (sender, e) =>
         {
@@ -1256,9 +1331,20 @@ public sealed class SnipToolbar : Border
 
     private void UpdateSecondaryBarVisibility()
     {
+        // Park keyboard focus before collapsing the panel that holds it:
+        // a collapsed focused chip drops focus to nothing and the next
+        // Enter confirms the whole image instead of activating a control.
+        bool focusInSecondary = Keyboard.FocusedElement is DependencyObject focused
+            && IsWithin(focused, _secondaryBar);
+
         if (_scrollActive || _gifRecording || _gifSaving || ActiveTool == ToolIds.Select)
         {
             _secondaryBar.Visibility = Visibility.Collapsed;
+            if (focusInSecondary)
+            {
+                ActiveToolButton().Focus();
+            }
+
             return;
         }
 
@@ -1290,6 +1376,38 @@ public sealed class SnipToolbar : Border
             _widthPanel.Visibility = Visibility.Visible;
             _fontPanel.Visibility = Visibility.Collapsed;
         }
+
+        if (focusInSecondary
+            && Keyboard.FocusedElement is DependencyObject stillFocused
+            && IsWithin(stillFocused, _secondaryBar)
+            && !IsEffectivelyVisible(stillFocused))
+        {
+            ActiveToolButton().Focus();
+        }
+    }
+
+    private ToolbarButton ActiveToolButton() => ActiveTool switch
+    {
+        ToolIds.Select => _selectButton,
+        ToolIds.Arrow => _arrowButton,
+        ToolIds.Text => _textButton,
+        _ when IsShapeTool(ActiveTool) => _shapeSlot,
+        _ when IsPenTool(ActiveTool) => _penSlot,
+        _ when IsMarkTool(ActiveTool) => _markSlot,
+        _ => _selectButton,
+    };
+
+    private static bool IsEffectivelyVisible(DependencyObject element)
+    {
+        for (DependencyObject? current = element; current != null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is UIElement ui && ui.Visibility != Visibility.Visible)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>
