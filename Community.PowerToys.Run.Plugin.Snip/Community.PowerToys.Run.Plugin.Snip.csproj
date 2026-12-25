@@ -102,7 +102,7 @@
       ZstdSharp.Port provides pure-C# Zstd decompression on .NET 10 (PowerToys host).
     -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
-    <PackageReference Include="ZstdSharp.Port" Version="0.8.5" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
 
   </ItemGroup>
 
